@@ -164,6 +164,7 @@ ateam exec "review the diff" --profile sandbox/nono,dev/go --read ~/.ssh/config 
 - The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`.
 - When one of those lies inside the user's ateam directory (the agent's config folder, the output of a run without a project), it is opened inside that directory, which stays closed as a whole: its configuration, secrets, state database, logs and the other agents' folders.
 - The agent uses its host login (`ateam login`). Unlike Docker, no secret has to be configured up front.
+- ateam compares `.git/config` and `.git/hooks` after the command, as for an attended launch: once for the whole command, around all its runs, since they share the working folder and may overlap. A change is listed, the versions from before are kept, and the command exits with code 3.
 - `container_extra` does not apply, and every run of a command shares the working folder of the launch.
 
 ### Running ateam inside the sandbox

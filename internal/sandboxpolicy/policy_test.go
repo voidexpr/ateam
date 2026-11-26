@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -393,5 +394,16 @@ func TestGrantInsideAteamHome(t *testing.T) {
 	prof, err := RenderNono(p, NonoInfo{}, "darwin")
 	if err != nil || !slices.Contains(prof.Filesystem.BypassProtection, runtime) {
 		t.Errorf("nono lifts the grant inside the denied folder: %+v, %v", prof, err)
+	}
+}
+
+func TestExpandPathUserID(t *testing.T) {
+	uid := strconv.Itoa(os.Getuid())
+	got, err := ExpandPath("/tmp/claude-$UID", "/home/u")
+	if err != nil || got != "/tmp/claude-"+uid {
+		t.Errorf("ExpandPath = %q, %v", got, err)
+	}
+	if got, _ := ExpandPath("~/run-$UID/x", "/home/u"); got != "/home/u/run-"+uid+"/x" {
+		t.Errorf("ExpandPath below the home = %q", got)
 	}
 }

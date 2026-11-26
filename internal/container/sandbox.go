@@ -25,6 +25,11 @@ type SandboxContainer struct {
 	Kind    string   // the container type: "nono" or "fence"
 	Prefix  []string // the backend's command line up to and including "--"
 	WorkDir string   // the folder the profile makes writable; the command's cwd
+	// OnPrepare runs before each run starts, and not for a dry run: what
+	// must be in place around sandboxed runs. It is called from pool
+	// workers, on every clone, so it must be safe to call concurrently and
+	// more than once.
+	OnPrepare func(context.Context) error
 }
 
 func (n *SandboxContainer) Type() string { return n.Kind }
@@ -51,7 +56,12 @@ func (n *SandboxContainer) DebugCommand(opts RunOpts) string {
 	return strings.Join(append(append(append([]string{}, n.Prefix...), opts.Command), opts.Args...), " ")
 }
 
-func (n *SandboxContainer) Prepare(context.Context) error { return nil }
+func (n *SandboxContainer) Prepare(ctx context.Context) error {
+	if n.OnPrepare == nil {
+		return nil
+	}
+	return n.OnPrepare(ctx)
+}
 
 func (n *SandboxContainer) GetContainerName() string { return "" }
 
@@ -71,5 +81,5 @@ func (n *SandboxContainer) ApplyAgentEnv(map[string]string) {}
 func (n *SandboxContainer) ApplyContainerExtra(_, _ []string, _ map[string]string) {}
 
 func (n *SandboxContainer) Clone() Container {
-	return &SandboxContainer{Kind: n.Kind, Prefix: append([]string{}, n.Prefix...), WorkDir: n.WorkDir}
+	return &SandboxContainer{Kind: n.Kind, Prefix: append([]string{}, n.Prefix...), WorkDir: n.WorkDir, OnPrepare: n.OnPrepare}
 }

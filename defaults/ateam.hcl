@@ -919,8 +919,10 @@ profile "agent/secrets" {
 
 // Claude Code: its own files (it edits them) and the login keychain, which
 // it needs to sign in. A launch adds agent/<type> for the agent it runs.
+// /tmp/claude-$UID: where its shell tool keeps the files of each command;
+// without it no shell command runs under fence on macOS.
 profile "agent/claude" {
-  write = ["agent/claude-write"]
+  write = ["agent/claude-write", "/tmp/claude-$UID"]
   // mcp-proxy: the claude.ai connectors. Telemetry hosts are left closed.
   domains = ["api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"]
 }

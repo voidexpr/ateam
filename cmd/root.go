@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/ateam/internal/container"
 	"github.com/spf13/cobra"
@@ -57,7 +58,14 @@ func parseBoolFlag(name, value string) (bool, error) {
 }
 
 func Execute() error {
-	return rootCmd.Execute()
+	err := rootCmd.Execute()
+	// The git check of the command's unattended sandboxed runs, whatever
+	// the command: a command that ran to its end but changed the guarded
+	// files fails.
+	if runGitChecks.finish(os.Stderr) && err == nil {
+		return &ExitError{Code: gitCheckExitCode}
+	}
+	return err
 }
 
 func init() {

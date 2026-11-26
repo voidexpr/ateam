@@ -470,35 +470,17 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	return nil
 }
 
-// runGuarded runs argv attached to this terminal and returns its exit
-// code. What a command plants in .git/config or .git/hooks runs outside
-// the sandbox later. The policy keeps them read-only; they are also
-// compared after the run, in case a backend could not, and a change is
-// reported with the copy to restore from.
+// runGuarded runs argv attached to this terminal, with a git check around
+// it, and returns its exit code.
 func runGuarded(argv []string, workDir, backupDir string) int {
-	guard, guarded := sandboxpolicy.SnapshotGit(workDir)
-	if guarded {
-		if err := guard.Backup(backupDir); err != nil {
-			fmt.Fprintf(os.Stderr, "ateam: cannot back up .git/config and .git/hooks: %v\n", err)
-			return 1
-		}
+	check, err := startGitCheck(workDir, backupDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ateam: %v\n", err)
+		return 1
 	}
 	code := runAttached(exec.Command(argv[0], argv[1:]...))
-	if !guarded {
-		return code
-	}
-	changed := guard.Changed()
-	if len(changed) == 0 {
-		_ = os.RemoveAll(backupDir)
-		return code
-	}
-	fmt.Fprintf(os.Stderr, "\nateam: the command changed files git runs or reads outside the sandbox:\n")
-	for _, name := range changed {
-		fmt.Fprintf(os.Stderr, "  %s\n", name)
-	}
-	fmt.Fprintf(os.Stderr, "Review them before using git here. The versions from before the run are in:\n  %s\n", backupDir)
-	if code == 0 {
-		code = 3
+	if check.finish(os.Stderr) && code == 0 {
+		code = gitCheckExitCode
 	}
 	return code
 }

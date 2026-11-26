@@ -617,7 +617,10 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if err != nil {
 		return nil, err
 	}
-	return &container.SandboxContainer{Kind: cc.Type, Prefix: prefix, WorkDir: policy.WorkDir}, nil
+	return &container.SandboxContainer{
+		Kind: cc.Type, Prefix: prefix, WorkDir: policy.WorkDir,
+		OnPrepare: func(context.Context) error { return runGitChecks.start(policy.WorkDir, dir) },
+	}, nil
 }
 
 // configDirGrant returns the folder to make writable for an agent's

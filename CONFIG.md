@@ -702,7 +702,7 @@ profile "myproject" {
 - Lists add up across `use`, in order, then the profile's own entries. For `agent`, `container`, `model`, `effort`, `max_budget_usd` and `command`, the profile's own value wins, then the later `use` entry.
 - A profile without an agent or a container runs with the `default` profile's.
 - An unknown name or a cycle in `use` is a load error.
-- Paths start with `~` or `/`. Reading is open below the home, except what is excluded.
+- Paths start with `~` or `/`. Reading is open below the home, except what is excluded. `$UID` in a path is your numeric user id, for per-user folders outside the home (`/tmp/claude-$UID`).
 - The rules need a sandbox backend. Any run, attended or not, on a container that cannot enforce them is refused. `nono` enforces all of them. `fence` enforces them too (as built into ateam; the upstream `fence` command keeps a folder closed as a whole).
 - Each layer also loads `profiles/*.hcl` after its `ateam.hcl`: where `ateam profile save` writes.
 

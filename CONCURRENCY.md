@@ -156,6 +156,7 @@ them via `c.Env` on their per-agent exec clone; containers receive them via
 | `progress` / `completed` channels | Go channels. Payloads are value types or owned-once maps. |
 | `cmd/table_reporter.go:tableReporter` internal state | `tableReporter.mu sync.Mutex`. Reporter callbacks fire from worker goroutines. |
 | Flow reporters (`BundleLogReporter`, `JSONReporter`, ...) | Each carries its own `sync.Mutex`. Mandatory: callbacks are invoked concurrently. |
+| `cmd/gitcheck.go:runGitChecks` | `gitChecks.mu sync.Mutex`. `SandboxContainer.OnPrepare` starts the git check of a working folder from worker goroutines, once per folder; the pointer itself never changes. |
 | `AgentExecutor.LogFile` | Append-only. Best-effort; may interleave on long lines. |
 | `os.Stderr` verbose/warn writes | Kernel-serialized per `write(2)`; long multi-write messages may interleave cosmetically. |
 

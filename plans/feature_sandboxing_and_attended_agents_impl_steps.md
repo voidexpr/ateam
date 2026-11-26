@@ -44,7 +44,7 @@ Not checked:
 ## Known gaps
 
 - macOS only. On Linux the launch is refused.
-- Unattended runs: one working folder and one nono profile per command; `container_extra` ignored; no git comparison after the run (the read-only rule applies).
+- Unattended runs: one working folder and one nono profile per command; `container_extra` ignored. (The git comparison after the run exists since 2026-11-25, once per command.)
 - `chat`, `run`, `shell` refuse `docker` and `docker-exec` containers.
 - Network rules name hosts only; no ports, methods or paths. Secrets are not brokered.
 - Seen and left: `~/.claude.json.lock` is not writable when it does not exist at launch (nono skips a grant of a missing file; Claude works); nono reports a blocked macOS preference read for Claude.
@@ -243,6 +243,7 @@ Wanted next in the fork, by value for ateam:
 - First build step, independent of the broker: every sandboxed command becomes a session leader, with a pseudo-terminal relay in the outer ateam for attended launches.
 - Second review the same day (layering, updated research): callers are recognised by the process tree, the terminal relay is deferred, and a refactoring comes first (one container constructor, one flag set for attended and unattended commands).
 - **Terminal multiplexers** (tmux, Herdr, Rex) must be closed by default on every system: a sandboxed process that reaches their control socket types into an unsandboxed pane. macOS refuses every socket not listed, so it holds there today. Linux: tmux's default socket is not reachable (run in the container), Herdr's folder in the home and a tmux socket in the home are. To build: section "Terminal multiplexers: closed by default" of the spec. Its own item, not the broker.
+- `make test-sandbox-live` (2026-11-26): real agent runs with a cheap model under each backend, in a project and without one. It passes on macOS. It found that Claude Code could run no shell command under fence on macOS (its `/tmp/claude-UID` was not writable; fixed in `agent/claude`), and that an unattended run outside a project had no sandbox (fixed the day before).
 - Found on the way: `.ateam/cache/` is writable by every sandboxed session and holds `bin/ateam`, which agents run. Notes in `plans/fix_project_discover_cmd_using_cache.md`.
 
 ## Direct connections on macOS under fence
@@ -344,7 +345,6 @@ Tasks for later, not ordered:
 - Attended sessions in the metrics database (usage and cost). `chat` already waits for the agent under a sandbox, so the row can be written there.
 - A profile per run for unattended commands (a worktree per role).
 - `chat`, `run`, `shell` on Docker containers.
-- The git comparison after an unattended run (`finalizeCall`), as a second check.
 - Fold `ateam claude` into `ateam chat`.
 - Move the shared filters to autoversion's built-ins once the set is stable.
 

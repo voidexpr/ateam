@@ -5,7 +5,7 @@ GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
 GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
 
-.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-nono test-sandbox-fence test-sandbox-docker test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
+.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-nono test-sandbox-fence test-sandbox-docker test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
 BUILD_TIME := $(shell python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)
 VERSION := $(shell cat VERSION 2>/dev/null || echo dev)
@@ -109,6 +109,23 @@ test-sandbox-fence: build-binary
 # script). Runs from macOS and from an agent's sandbox.
 test-sandbox-docker: companion
 	./test/sandbox/run-probes-in-docker.sh build/ateam-linux-$(HOST_ARCH)
+
+# Real agent runs under each sandbox backend, with a cheap model (a few
+# cents): the sandbox holds for what the agent's shell tool runs, in and
+# outside a project, and the tool's processes are found from outside (what
+# the command broker relies on). Run from a plain terminal. Auth as for
+# test-docker-live; the user's own agent login and files are not used.
+# LIVE_BACKENDS="fence" picks backends, LIVE_CLAUDE_MODEL the model. Not
+# part of test-all.
+test-sandbox-live: build-binary
+	@OAUTH=$$(./ateam secret CLAUDE_CODE_OAUTH_TOKEN --get 2>/dev/null || true); \
+	APIKEY=$$(./ateam secret ANTHROPIC_API_KEY --get 2>/dev/null || true); \
+	if [ -z "$$OAUTH" ] && [ -z "$$APIKEY" ]; then \
+		echo "ERROR: No API authentication configured: ateam secret CLAUDE_CODE_OAUTH_TOKEN --set, or ANTHROPIC_API_KEY"; \
+		exit 1; \
+	fi; \
+	CLAUDE_CODE_OAUTH_TOKEN="$$OAUTH" ANTHROPIC_API_KEY="$$APIKEY" ATEAM="$(CURDIR)/$(BINARY)" \
+		$(GO) test -tags sandbox_live -count=1 -v ./test/sandbox/live/
 
 # Real runs of `ateam probe`: in place, compared with a profile, inside
 # each sandbox backend, with the active probe scripts, and the Linux binary

@@ -462,8 +462,11 @@ func implicitExcludes(in Input) []Rule {
 }
 
 // ExpandPath resolves a profile entry to an absolute path: "~", "~/x" or
-// "/x". Anything else is refused.
+// "/x". Anything else is refused. "$UID" in an entry is the user's numeric
+// id, for the per-user folders programs keep outside the home
+// (/tmp/claude-$UID).
 func ExpandPath(entry, home string) (string, error) {
+	entry = strings.ReplaceAll(entry, "$UID", strconv.Itoa(os.Getuid()))
 	switch {
 	case entry == "~":
 		return home, nil

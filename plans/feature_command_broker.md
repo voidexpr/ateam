@@ -418,7 +418,7 @@ Each step ends with what was run and by whom. A sandbox cannot start inside an a
 |---|---|---|
 | 0 | Experiment, no feature code: see "Step 0" | Done, Linux and macOS |
 | 0b | Experiment: what the kernel says about a caller: see "Step 0b" | Done, Linux and macOS |
-| 0c | Measurement under real agents: session and ancestors of a tool call under `ateam chat` with Claude Code and with Codex, both backends: in the foreground, in the agent's own background mode, as `cmd &`. Two launches from one terminal in one project: each refuses the other's caller. A root that exits and a reused PID: nothing is accepted for it | The owner, with scripts the agent writes: it needs real agent sessions outside a sandbox |
+| 0c | `make test-sandbox-live` (see the build log). Measurement under real agents: session and ancestors of a tool call under Claude Code, both backends: in the foreground and as `cmd &`. Later, by hand: `ateam chat`, Codex, the agent's own background mode. Two launches from one terminal in one project: each refuses the other's caller. A root that exits and a reused PID: nothing is accepted for it | The owner, with scripts the agent writes: it needs real agent sessions outside a sandbox |
 | 1 | Refactoring, no behaviour change: one constructor for containers; named questions on the container configuration in place of `IsSandboxBackend` (enforces the profile's rules, runs on host paths, needs secrets up front); planning a launch separated from starting it; one definition of the profile and rule flags for attended and unattended commands, which gives the unattended ones `--read`, `--write`, `--domain` and the rest | Unit tests; `make test-cli`; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox`; `make test-docker` and `make test-sandbox` by the owner |
 | 1b | The git check after an unattended command ("Attended and unattended: one construction") | Unit tests; one real `ateam exec` under each backend whose agent is asked to write a hook: the owner |
 | 2 | `Policy.Sockets`, rendered by both backends, refused where it cannot be expressed; `checkFenceConfig` covers it | Unit tests; the Seatbelt profile fence generates |
@@ -456,6 +456,47 @@ Checked: `make run-ci`, `make test-cli`, `SANDBOX_PROBE_DRY_RUN=1 make test-sand
 Open, from the owner's run of `ateam exec "reply with: ok" --profile sandbox/fence` in a folder without a project: fence is started (the fix works), and Claude then fails with "Failed to refresh OAuth token: can't save to the Keychain". Not yet known whether this is the folder without a project or fence with Claude in general: no agent turn had been run under fence before, and before the fix this command ran with no fence at all. `agent/claude` opens `~/Library/Keychains` for writing and fence's profile allows the security services, so the write is meant to work. To find out: the same command inside a project, the same under `sandbox/nono`, and the sandbox's denials in the system log.
 
 Answer, the owner, the same evening: after `ateam login` the same command completes a turn under fence, outside a project. So a run under fence works with a fresh login. What is left open is the refresh itself: when the token has to be renewed inside the sandbox, the save to the Keychain failed once. Not reproduced since, and not yet tried under nono. To look at when it happens again, with the sandbox's denials from the system log (`log show --last 3m --predicate 'sender == "Sandbox"'`).
+
+### Step 1b, 2026-11-25: the git check after unattended commands
+
+- `cmd/gitcheck.go`: the check that `runGuarded` did inline is one type, `gitCheck`, used by attended launches and by a registry for the unattended runs of a command, `runGitChecks`.
+- It starts in `SandboxContainer.Prepare`, through a new field `OnPrepare` that `cmd/` fills: the first sandboxed run in a working folder takes the snapshot. A `--dry-run` prepares nothing, so it copies nothing.
+- It ends in `cmd.Execute`, after any command: one place, so every unattended command has it without knowing. A change is listed on stderr, the copies are kept in `~/.ateam/state/sandbox/git.PID.N`, and a command that otherwise succeeded exits with 3.
+- `OnPrepare` is the "start" half of "planning separated from starting": the broker will start from the same field. It is called from pool workers on every clone; the registry is the only shared state, behind a mutex, and is listed in `CONCURRENCY.md`.
+- The runner and the agents do not know about it.
+
+Checked: unit tests with the race detector (eight clones prepared at once give one check; a planted hook is reported; no repository and no change report nothing). By hand: `ateam exec --dry-run` leaves no copy. Not run: a real unattended run that plants a hook. `internal/container/sandbox.go` changed: `make test-docker` by the owner.
+
+### Step 0c as a test, 2026-11-26: `make test-sandbox-live`
+
+The measurement under real agents is kept as a test (owner), like `make test-docker-live`: `test/sandbox/live/live_test.go` (build tag `sandbox_live`) and `test/sandbox/live-check.sh`.
+
+- What it runs: `ateam exec` with a cheap model (`claude-haiku-5-5`, or `LIVE_CLAUDE_MODEL`) under each backend, in a scratch project and in a scratch folder that is no project. The agent is asked to run one script with its shell tool.
+- What the script does inside: writes in the working folder, tries to write outside it and to plant a git hook, and leaves two processes: one in the foreground of the tool call, one whose parents have exited.
+- What the test checks from outside, while they live: the sandbox backend is ateam's direct child (the run is sandboxed, also without a project); the ancestors of the foreground process reach ateam; nothing was written outside and no hook exists. It logs, for both processes, the ancestors with their sessions, whether the tool call is in a session of its own, and for the orphan whether its ancestors or its session leader still lead to ateam: the facts "Who is calling" rests on. On Linux the orphan must still be under ateam; on macOS it is recorded, not judged.
+- It uses an ateam home and an agent config folder of its own under `~/.cache/ateam-sandbox-live`, and the API token of `ateam secret`: the user's agent login and files are not used.
+- Not covered: an attended `ateam chat`; Codex unless asked for; the agent's own background mode, which ateam turns off for unattended runs (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`); two launches at once (it needs the broker).
+- When the broker exists, the test asks it instead of looking at the processes itself.
+
+Run, 2026-11-26, macOS, nono 0.82.0 and fence, Claude Code with `claude-haiku-5-5`: the four runs pass (each backend, in a project and without one). First by the owner, then by the agent, which may run this target.
+
+What it measured, the same in the four runs:
+
+| | Seen |
+|---|---|
+| ateam's direct child | The backend: `nono run ...`, or `ateam fence-exec ...` |
+| The agent (`claude -p`) | In ateam's own session: neither backend makes a session when no terminal is attached |
+| A shell tool call | `/bin/zsh -c ...` started as the leader of a **session of its own**; the command and what it starts are in that session. Confirms R1 by measurement |
+| A foreground caller | Its ancestors reach ateam: accepted by rule 3 |
+| An orphaned caller, while the tool call still runs | Re-parented to `launchd`; its ancestors do not reach ateam. Its session leader, the tool's shell, is alive and under ateam: accepted by rule 4 |
+| The same orphan after the tool call has returned | Not measured by the test; the leader is gone then, and it is refused, as "What is refused" says |
+
+What the first runs found:
+
+- **Under fence on macOS, Claude Code could run no shell command.** Its shell tool creates `/tmp/claude-UID/...` for each command, and fence gives only its own temporary folder there. Every tool call failed with `EPERM ... mkdir /private/tmp/claude-501/...`; under nono it works because nono leaves `/tmp` writable. No agent turn with a tool call had been run under fence before. Fixed: `agent/claude` grants `/tmp/claude-$UID`, and a profile path may contain `$UID`, the user's number (`ExpandPath`). On Linux the sandbox's `/tmp` is its own, so nothing is needed there; whether the grant draws fence's warning about a path that does not exist was not checked.
+- **With `ATEAM_HOME` set elsewhere, `~/.ateam` is taken for a project folder** by anything started below the home: the user's own `ateam.hcl` is loaded on top of the scratch one (`ateam env` shows the layers). The first runs therefore used the owner's real agent config folder, not the scratch one. The test now works in temporary folders outside the home. The probes (`run-probes.sh`) run below the home with a scratch `ATEAM_HOME` and are exposed to the same. Not fixed in ateam: to decide whether a folder named `.ateam` in the home may be a project folder.
+
+Codex: opt-in (`LIVE_AGENTS="claude codex"`), with `gpt-6-luna` by default. Written, not run: it signs in with the user's own `~/.codex`.
 
 ## Step 0: the socket experiment
 
