@@ -18,6 +18,7 @@ var (
 	parallelCommonPromptFirst string
 	parallelCommonPromptLast  string
 	parallelProfile           string
+	parallelRules             ruleFlags
 	parallelAgent             string
 	parallelModel             string
 	parallelEffort            string
@@ -67,6 +68,7 @@ func init() {
 	_ = parallelCmd.Flags().MarkDeprecated("common-prompt-first", "use --pre-prompt instead")
 	_ = parallelCmd.Flags().MarkDeprecated("common-prompt-last", "use --post-prompt instead")
 	addProfileFlags(parallelCmd, &parallelProfile, &parallelAgent)
+	addRuleFlags(parallelCmd, &parallelRules)
 	parallelCmd.Flags().StringVar(&parallelModel, "model", "", "model override")
 	parallelCmd.Flags().StringVar(&parallelEffort, "effort", "", "reasoning effort override, passed verbatim to the agent CLI")
 	addBudgetFlags(parallelCmd, &parallelMaxBudgetUSD, &parallelMaxBudgetBatch,
@@ -144,6 +146,7 @@ func runParallel(cmd *cobra.Command, args []string) error {
 	}
 	r, _, err := buildRunner(env, RunnerSpec{
 		Profile:         parallelProfile,
+		Rules:           parallelRules.profile(),
 		Agent:           parallelAgent,
 		Action:          runner.ActionParallel,
 		DockerAutoSetup: parallelDockerAutoSetup,

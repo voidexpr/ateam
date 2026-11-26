@@ -77,6 +77,9 @@ type CommonExecFlags struct {
 	Model           string
 	Effort          string
 	MaxBudgetUSD    string
+	// Rules are registered apart, with addRuleFlags: `ateam code` has none
+	// (its --profile is for the sub-runs it asks its supervisor to start).
+	Rules ruleFlags
 }
 
 // commonFlagUsage carries the per-command usage strings for the flags

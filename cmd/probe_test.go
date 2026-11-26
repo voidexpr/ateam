@@ -44,7 +44,7 @@ func TestBuiltinSecretsComeFromTheBinary(t *testing.T) {
 // a profile whose container enforces nothing, which a launch refuses.
 func TestProbePolicyNeedsNoSandbox(t *testing.T) {
 	launchFixture(t)
-	f := &launchFlags{profiles: []string{"dev/go"}, exclude: []string{"~/private"}}
+	f := &launchFlags{profiles: []string{"dev/go"}, ruleFlags: ruleFlags{exclude: []string{"~/private"}}}
 	if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil {
 		t.Fatal("a launch of dev/go without a sandbox backend must be refused: the test's premise")
 	}
@@ -60,10 +60,10 @@ func TestProbePolicyNeedsNoSandbox(t *testing.T) {
 func TestProbeChecksOfAProfile(t *testing.T) {
 	work := launchFixture(t)
 	t.Setenv("SHELL", "/bin/zsh")
-	o := &probeOptions{launch: launchFlags{
-		profiles: []string{"dev/go"}, write: []string{"~/scratch", "~/.claude"}, exclude: []string{"~/private"},
+	o := &probeOptions{launch: launchFlags{profiles: []string{"dev/go"}, ruleFlags: ruleFlags{
+		write: []string{"~/scratch", "~/.claude"}, exclude: []string{"~/private"},
 		domains: []string{"example.net"}, listen: []string{"3000"},
-	}}
+	}}}
 	policy, err := probePolicy(&o.launch)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestProbePayloadRoundTrip(t *testing.T) {
 
 func TestProbeDryRunChecksNothing(t *testing.T) {
 	work := launchFixture(t)
-	o := &probeOptions{launch: launchFlags{exclude: []string{"~/private"}}}
+	o := &probeOptions{launch: launchFlags{ruleFlags: ruleFlags{exclude: []string{"~/private"}}}}
 	policy, err := probePolicy(&o.launch)
 	if err != nil {
 		t.Fatal(err)

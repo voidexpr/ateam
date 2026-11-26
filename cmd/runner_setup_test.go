@@ -85,7 +85,7 @@ profile "` + profileName + `" {
 				WorkDir:    filepath.Dir(projectDir),
 			}
 
-			_, _, err := newRunner(env, profileName, "", false)
+			_, _, err := newRunner(env, profileName, noRules, "", false)
 			if err == nil {
 				t.Fatalf("expected host-only rejection error, got nil")
 			}
@@ -117,7 +117,7 @@ func TestCodexTmuxAllowedWithNoneContainer(t *testing.T) {
 	}
 
 	// The embedded defaults define profile "codex-tmux" with container "none".
-	r, _, err := newRunner(env, "codex-tmux", "", false)
+	r, _, err := newRunner(env, "codex-tmux", noRules, "", false)
 	if err != nil {
 		t.Fatalf("newRunner: unexpected error: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestCodexTmuxAllowedWithNoneContainer(t *testing.T) {
 // project): the profile's model/budget pins reach the agent.
 func TestScratchRunnerAppliesProfilePins(t *testing.T) {
 	env := &root.ResolvedEnv{HomeDir: t.TempDir()}
-	r, _, err := resolveRunnerMinimal(env, "cheap", "")
+	r, _, err := resolveRunnerMinimal(env, "cheap", "", noRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestScratchRunnerAppliesContextBlock(t *testing.T) {
 	}
 	env := &root.ResolvedEnv{HomeDir: t.TempDir()}
 	for _, tc := range []struct{ profile, agentName string }{{"codex", ""}, {"", "codex"}} {
-		r, _, err := resolveRunnerMinimal(env, tc.profile, tc.agentName)
+		r, _, err := resolveRunnerMinimal(env, tc.profile, tc.agentName, noRules)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ profile "envtest-docker" {
 				t.Fatal(err)
 			}
 
-			stderr := captureStderr(t, func() { _, _, err = newRunner(env, tc.profile, "", false) })
+			stderr := captureStderr(t, func() { _, _, err = newRunner(env, tc.profile, noRules, "", false) })
 
 			if tc.wantErr {
 				if err == nil {

@@ -1964,3 +1964,33 @@ func TestTraceOfListIncludesAdditions(t *testing.T) {
 		t.Errorf("keys: %v", keys)
 	}
 }
+
+func TestContainerConfigQuestions(t *testing.T) {
+	cases := []struct {
+		cc                             *ContainerConfig
+		launches, enforces, runsOnHost bool
+	}{
+		{nil, false, false, true},
+		{&ContainerConfig{Type: ""}, false, false, true},
+		{&ContainerConfig{Type: "none"}, false, false, true},
+		{&ContainerConfig{Type: "docker"}, true, false, false},
+		{&ContainerConfig{Type: "docker-exec"}, true, false, false},
+		{&ContainerConfig{Type: ContainerTypeNono}, true, true, true},
+		{&ContainerConfig{Type: ContainerTypeFence}, true, true, true},
+	}
+	for _, tc := range cases {
+		name := "nil"
+		if tc.cc != nil {
+			name = tc.cc.Type
+		}
+		if got := tc.cc.Launches(); got != tc.launches {
+			t.Errorf("%q Launches = %v, want %v", name, got, tc.launches)
+		}
+		if got := tc.cc.EnforcesPolicy(); got != tc.enforces {
+			t.Errorf("%q EnforcesPolicy = %v, want %v", name, got, tc.enforces)
+		}
+		if got := tc.cc.RunsOnHost(); got != tc.runsOnHost {
+			t.Errorf("%q RunsOnHost = %v, want %v", name, got, tc.runsOnHost)
+		}
+	}
+}

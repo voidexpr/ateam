@@ -12,6 +12,7 @@ import (
 	"github.com/ateam/internal/prompts"
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runner"
+	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -30,8 +31,8 @@ func addAutoRolesFlags(cmd *cobra.Command, autoRolesDst, planOnlyDst *bool) {
 //
 // Declared as a var so tests can stub the planner without spinning up a real
 // agent runner (see cmd/all_test.go).
-var runAutoRoles = func(env *root.ResolvedEnv, profile, agentName string, verbose, planOnly, dockerAutoSetup bool) (roles []string, done bool, err error) {
-	rationale, recommended, err := autoRolesRecommend(env, profile, agentName, verbose, dockerAutoSetup)
+var runAutoRoles = func(env *root.ResolvedEnv, profile, agentName string, rules runtime.ProfileConfig, verbose, planOnly, dockerAutoSetup bool) (roles []string, done bool, err error) {
+	rationale, recommended, err := autoRolesRecommend(env, profile, agentName, rules, verbose, dockerAutoSetup)
 	if err != nil {
 		return nil, false, err
 	}
@@ -57,13 +58,13 @@ var runAutoRoles = func(env *root.ResolvedEnv, profile, agentName string, verbos
 //
 // Profile/agent override the runner selection the same way they do for the
 // surrounding `report` / `all` invocation.
-func autoRolesRecommend(env *root.ResolvedEnv, profile, agentName string, verbose, dockerAutoSetup bool) (rationale string, roles []string, err error) {
+func autoRolesRecommend(env *root.ResolvedEnv, profile, agentName string, rules runtime.ProfileConfig, verbose, dockerAutoSetup bool) (rationale string, roles []string, err error) {
 	commandsOutput, err := buildAutoRolesContext(env)
 	if err != nil {
 		return "", nil, fmt.Errorf("build auto-roles context: %w", err)
 	}
 
-	cr, _, err := resolveRunner(env, profile, agentName, runner.ActionReview, "", dockerAutoSetup)
+	cr, _, err := resolveRunner(env, profile, agentName, rules, runner.ActionReview, "", dockerAutoSetup)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve auto-roles runner: %w", err)
 	}

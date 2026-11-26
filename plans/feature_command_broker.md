@@ -430,6 +430,33 @@ Each step ends with what was run and by whom. A sandbox cannot start inside an a
 
 Later phases: see "Later". After the shims: the shared construction of attended and unattended launches, read again ("Attended and unattended: one construction").
 
+## Build log
+
+### Step 1, 2026-11-25: partly done, not committed
+
+Done:
+
+- **Named questions on a container configuration** (`internal/runtime/config.go`): `Launches` (something is started around the agent), `EnforcesPolicy` (a sandbox backend), `RunsOnHost` (the host's files, paths and login). They replace `IsSandboxBackend` and the lists of type names in `cmd/runner_setup.go`, `cmd/exec_bundle.go` and `cmd/sandbox_launch.go`. `IsSandboxBackend` stays as what `EnforcesPolicy` asks, and for the check of `--backend`.
+- **One constructor**: `buildContainer` builds every container type and calls `buildSandboxContainer` for nono and fence. The caller no longer chooses.
+- **One definition of the rule flags** (`ruleFlags`, `addRuleFlags` in `cmd/sandbox_launch.go`), used by the attended commands and now by `exec`, `parallel`, `report`, `review` and `verify`: `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`. Their `--profile` composes several names (`a,b`). The rules go through `RunnerSpec.Rules` to every runner the command builds, the role runners and the auto-roles planner included.
+- Refused: rule flags with `--agent` (no container enforces them), and, as before, on a container that enforces none.
+
+Found and fixed on the way, a rule dropped silently:
+
+- **Outside a project, an unattended run with a sandbox profile ran without the sandbox.** `ateam exec "..." --profile sandbox/fence` from a folder without `.ateam/` started plain `claude`, with Claude's own sandbox, not `ateam fence-exec`: the scratch-mode path set the container aside for every type, after the check that the profile's rules are enforced had passed. Seen in `--dry-run` before the change; a sandbox backend is now launched there too (`TestScratchRunKeepsSandboxBackend`). The test that existed covered the container builder, not the path that skipped it.
+- A container block with no `type` was a container for one check (credentials required up front) and none for the others, and would have crashed where the container's name is read. It is no container everywhere now.
+
+Not done in this step:
+
+- **Planning separated from starting.** Nothing starts with a launch today, so there is nothing to separate yet. It gets its content with step 1b (the git check runs before and after) and step 5 (the broker): to do there, not as an empty structure now.
+- **`ateam code` and `ateam run-all` have no rule flags** (owner, 2026-11-25: the simplest for now). Their `--profile` is the profile of the sub-runs their supervisor starts as separate `ateam exec` commands; rules for those go in that profile. Passing flags on would need them in the supervisor's prompt, as `--profile` is.
+
+Checked: `make run-ci`, `make test-cli`, `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox`: pass. By `--dry-run`, in and outside a project: a composed profile with `--read` and `--domain` renders both into the fence configuration. Run by the owner, 2026-11-25: `make test-sandbox` and `make test-docker` pass.
+
+Open, from the owner's run of `ateam exec "reply with: ok" --profile sandbox/fence` in a folder without a project: fence is started (the fix works), and Claude then fails with "Failed to refresh OAuth token: can't save to the Keychain". Not yet known whether this is the folder without a project or fence with Claude in general: no agent turn had been run under fence before, and before the fix this command ran with no fence at all. `agent/claude` opens `~/Library/Keychains` for writing and fence's profile allows the security services, so the write is meant to work. To find out: the same command inside a project, the same under `sandbox/nono`, and the sandbox's denials in the system log.
+
+Answer, the owner, the same evening: after `ateam login` the same command completes a turn under fence, outside a project. So a run under fence works with a fresh login. What is left open is the refresh itself: when the token has to be renewed inside the sandbox, the save to the Keychain failed once. Not reproduced since, and not yet tried under nono. To look at when it happens again, with the sandbox's denials from the system log (`log show --last 3m --predicate 'sender == "Sandbox"'`).
+
 ## Step 0: the socket experiment
 
 Scripts in `test_data/broker-experiment/` (not checked in). No feature code: ateam exports the backend profile with the two sockets opened as reads, and the script adds the backend's socket rule by hand.

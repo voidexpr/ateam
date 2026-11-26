@@ -151,7 +151,14 @@ When something is refused inside the sandbox, nono names the path or host at the
 
 ### Unattended runs: `exec`, `report`, `review`, `code`, ...
 
-Any profile whose container is `nono` works with the unattended commands, through `--profile` or the project's profile settings.
+Any profile whose container is `nono` or `fence` works with the unattended commands, through `--profile` or the project's profile settings.
+
+```bash
+ateam exec "review the diff" --profile sandbox/nono,dev/go --read ~/.ssh/config --domain example.com
+```
+
+- `exec`, `parallel`, `report`, `review` and `verify` take the profile composition and the rule flags of the attended commands: `--profile a,b`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`. They apply to every run the command starts, on top of each run's profile. `ateam code` and `ateam run-all` do not have the rule flags: their `--profile` names the profile of the sub-runs their supervisor starts.
+- With or without a project: a run outside a project is sandboxed the same way.
 
 - The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped).
 - The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`.

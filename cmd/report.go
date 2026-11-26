@@ -84,6 +84,7 @@ Example:
 
 func init() {
 	reportCmd.Flags().StringSliceVar(&reportRoles, "roles", nil, promptdata.RoleFlagUsage()+" (default: all enabled roles)")
+	addRuleFlags(reportCmd, &reportFlags.Rules)
 	registerCommonExecFlags(reportCmd, &reportFlags, commonFlagUsage{
 		Timeout:      "timeout in minutes per role (overrides config)",
 		Model:        "model override; takes precedence over --cheaper-model",
@@ -128,7 +129,7 @@ func runReport(opts ReportOptions) error {
 	var db *calldb.CallDB
 
 	if opts.AutoRoles {
-		roles, done, err := runAutoRoles(env, opts.Profile, opts.Agent, opts.Verbose, opts.PlanOnly, opts.DockerAutoSetup)
+		roles, done, err := runAutoRoles(env, opts.Profile, opts.Agent, opts.Rules.profile(), opts.Verbose, opts.PlanOnly, opts.DockerAutoSetup)
 		if err != nil {
 			return err
 		}
@@ -195,6 +196,7 @@ func runReport(opts ReportOptions) error {
 	}
 	cr, crBlocks, err := buildRunner(env, RunnerSpec{
 		Profile:         opts.Profile,
+		Rules:           opts.Rules.profile(),
 		Agent:           opts.Agent,
 		Action:          runner.ActionReport,
 		DockerAutoSetup: opts.DockerAutoSetup,
@@ -246,6 +248,7 @@ func runReport(opts ReportOptions) error {
 				rr, rrBlocks, err := buildRunner(env, RunnerSpec{
 					Profile:         roleProfile.Name,
 					ProfileSource:   roleProfile.Source,
+					Rules:           opts.Rules.profile(),
 					Action:          runner.ActionReport,
 					Role:            roleID,
 					DockerAutoSetup: opts.DockerAutoSetup,
@@ -433,6 +436,7 @@ func reviewOptionsFromReport(opts ReportOptions) ReviewOptions {
 			CheaperModel:    opts.CheaperModel,
 			Profile:         opts.Profile,
 			Agent:           opts.Agent,
+			Rules:           opts.Rules,
 			Verbose:         opts.Verbose,
 			DockerAutoSetup: opts.DockerAutoSetup,
 			ContainerName:   opts.ContainerName,

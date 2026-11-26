@@ -111,7 +111,8 @@ ateam report --auto-roles --plan-only    # print the recommendation, don't run
 | `--roles LIST` | Comma-separated role list, or `all` (default: all enabled roles) |
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution) |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
@@ -155,7 +156,8 @@ the standard framing still composes around it.
 |------|-------------|
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution) |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
@@ -234,7 +236,8 @@ ateam verify --dry-run
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
-| `--profile NAME` | Runtime profile (overrides config resolution) |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
 | `--max-budget-usd USD` | USD spend cap for the supervisor (claude-only; errors on codex) |
 | `--verbose` | Print agent and docker commands to stderr |
@@ -607,7 +610,8 @@ When used with `--agent codex-tmux` the prompt has an extra shape: the first lin
 |------|-------------|
 | `--role ROLE` | Role to run (optional — requires project context) |
 | `--action NAME` | Action label recorded for this run (default `exec`). Free-form; affects `ps`/template vars/labels, not output promotion |
-| `--profile NAME` | Runtime profile to use |
+| `--profile NAME` | Runtime profile to use. Several names compose, in order: `sandbox/nono,dev/go` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl (mutually exclusive with --profile) |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
@@ -682,7 +686,8 @@ Each positional argument is a prompt (text or `@filepath`). Each arg dispatches 
 | `--common-prompt-first TEXT` | Deprecated alias for `--pre-prompt`. |
 | `--common-prompt-last TEXT` | Deprecated alias for `--post-prompt`. |
 | `--batch ID` | Custom batch name (default: `parallel-TIMESTAMP`) |
-| `--profile NAME` | Runtime profile |
+| `--profile NAME` | Runtime profile. Several names compose, in order: `sandbox/nono,dev/go` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |

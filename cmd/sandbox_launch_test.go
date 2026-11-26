@@ -66,7 +66,7 @@ func TestPlanLaunchRefusesUnenforcedRules(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "enforces none") {
 		t.Errorf("rules on a none container must be refused, got %v", err)
 	}
-	_, err = planLaunch(&launchFlags{write: []string{"/tmp/x"}}, modeRun, []string{"true"})
+	_, err = planLaunch(&launchFlags{ruleFlags: ruleFlags{write: []string{"/tmp/x"}}}, modeRun, []string{"true"})
 	if err == nil {
 		t.Error("a --write without a sandbox backend must be refused")
 	}
@@ -82,7 +82,7 @@ func TestPlanLaunchRefusesUnenforcedRules(t *testing.T) {
 func TestPlanLaunchNono(t *testing.T) {
 	work := launchFixture(t)
 	home := os.Getenv("HOME")
-	f := &launchFlags{profiles: []string{"sandbox/nono", "dev/go"}, write: []string{"~/extra"}}
+	f := &launchFlags{profiles: []string{"sandbox/nono", "dev/go"}, ruleFlags: ruleFlags{write: []string{"~/extra"}}}
 	plan, err := planLaunch(f, modeRun, []string{"make"})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestPlanLaunchNono(t *testing.T) {
 
 func TestSaveProfileRoundTrip(t *testing.T) {
 	launchFixture(t)
-	f := &launchFlags{profiles: []string{"sandbox/nono", "dev/go"}, write: []string{"~/dotfiles"}, command: "make test"}
+	f := &launchFlags{profiles: []string{"sandbox/nono", "dev/go"}, command: "make test", ruleFlags: ruleFlags{write: []string{"~/dotfiles"}}}
 	if err := saveProfile("myproj", f); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestPlanLaunchFence(t *testing.T) {
 
 	// A write inside a folder that stays excluded: a write carve-out,
 	// which fence confirms too (macOS).
-	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence"}, write: []string{"~/.ssh/known_hosts"}}, modeRun, []string{"true"})
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{write: []string{"~/.ssh/known_hosts"}}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestCheckFenceConfigRefusesWhatFenceNeverWrites(t *testing.T) {
 	}
 	launchFixture(t)
 	home := os.Getenv("HOME")
-	f := &launchFlags{profiles: []string{"sandbox/fence"}, write: []string{"~/.gitconfig"}}
+	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{write: []string{"~/.gitconfig"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +450,7 @@ profile "withdb" {
 	if prof := cfg.Profiles["withdb"]; prof.EntryOrigin("deny_domains", "telemetry.example.com") != "net/db" || !prof.HasPolicy() {
 		t.Errorf("deny_domains composes through use, with its origin: %+v", prof)
 	}
-	f := &launchFlags{profiles: []string{"sandbox/fence", "net/db", file}, domains: []string{"example.com"}, denied: []string{"ads.example.com"}}
+	f := &launchFlags{profiles: []string{"sandbox/fence", "net/db", file}, ruleFlags: ruleFlags{domains: []string{"example.com"}, denied: []string{"ads.example.com"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -464,5 +464,90 @@ profile "withdb" {
 	}
 	if got, want := networkSummary(p, false), "db.example.com, example.com, localhost; refused: telemetry.example.com, ads.example.com"; got != want {
 		t.Errorf("without one: %q, want %q", got, want)
+	}
+}
+
+// Without a project (scratch mode) a sandbox backend is still launched:
+// the runner must not fall back to the host and drop the profile's rules.
+func TestScratchRunKeepsSandboxBackend(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("the fence backend is macOS only for now")
+	}
+	work := launchFixture(t)
+	cfg, err := runtime.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, ac, cc, err := cfg.ResolveProfile("sandbox/fence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &root.ResolvedEnv{HomeDir: os.Getenv(runtime.HomeEnv), WorkDir: work}
+	r, _, err := buildRunnerFromBlocks(env, cfg, prof, ac, cc, "sandbox/fence", "", true, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Container.(*container.SandboxContainer); !ok || r.ContainerType != runtime.ContainerTypeFence {
+		t.Errorf("scratch run: container %T, type %q; want the fence sandbox", r.Container, r.ContainerType)
+	}
+	// A container image still needs a project: none is launched.
+	prof, ac, cc, err = cfg.ResolveProfile("docker")
+	if err != nil {
+		t.Skipf("no docker profile: %v", err)
+	}
+	r, _, err = buildRunnerFromBlocks(env, cfg, prof, ac, cc, "docker", "", true, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Container != nil {
+		t.Errorf("scratch run with docker: container %T, want none", r.Container)
+	}
+}
+
+// An unattended run takes the same profile composition and rule flags as
+// an attended launch.
+func TestResolveRunProfile(t *testing.T) {
+	launchFixture(t)
+	cfg, err := runtime.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, _, cc, label, err := resolveRunProfile(cfg, "sandbox/fence", noRules)
+	if err != nil || label != "sandbox/fence" || prof.Name != "sandbox/fence" || !cc.EnforcesPolicy() {
+		t.Fatalf("one profile: label %q, err %v", label, err)
+	}
+	rules := (&ruleFlags{read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}).profile()
+	for _, spelling := range []string{"sandbox/fence,dev/go", "sandbox/fence+dev/go"} {
+		prof, _, cc, label, err = resolveRunProfile(cfg, spelling, rules)
+		if err != nil {
+			t.Fatalf("%s: %v", spelling, err)
+		}
+		if label != "sandbox/fence+dev/go" || cc.Type != runtime.ContainerTypeFence {
+			t.Errorf("%s: label %q, container %q", spelling, label, cc.Type)
+		}
+		if !slices.Contains(prof.Read, "~/.ssh/config") || !slices.Contains(prof.Domains, "example.com") {
+			t.Errorf("%s: the command line's rules are missing: read %v, domains %v", spelling, prof.Read, prof.Domains)
+		}
+		if got := prof.EntryOrigin("read", "~/.ssh/config"); got != "command line" {
+			t.Errorf("%s: origin of the flag entry = %q", spelling, got)
+		}
+	}
+	if _, _, _, _, err := resolveRunProfile(cfg, "sandbox/fence,nope", noRules); err == nil {
+		t.Error("an unknown profile in a composition must be refused")
+	}
+	// Rules on top of a profile whose container enforces none are refused
+	// when the runner is built; on an agent shorthand, before.
+	prof, _, cc, label, err = resolveRunProfile(cfg, "default", rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectUnenforcedPolicy(prof, cc, label); err == nil {
+		t.Error("rule flags on a container that enforces none must be refused")
+	}
+	if err := rejectRulesWithoutProfile("claude", rules); err == nil {
+		t.Error("rule flags with --agent must be refused")
+	}
+	if err := rejectRulesWithoutProfile("claude", noRules); err != nil {
+		t.Errorf("--agent without rule flags: %v", err)
 	}
 }

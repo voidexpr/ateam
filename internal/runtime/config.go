@@ -189,6 +189,36 @@ func IsSandboxBackend(containerType string) bool {
 	return containerType == ContainerTypeNono || containerType == ContainerTypeFence
 }
 
+// The questions launch code asks of a container configuration. A nil
+// configuration, like type "none" or no type, is no container.
+
+// Launches reports whether a run starts something around the agent: a
+// container or a sandbox. The agent then runs as "inside a container".
+func (c *ContainerConfig) Launches() bool {
+	if c == nil {
+		return false
+	}
+	switch c.Type {
+	case "docker", "docker-exec", ContainerTypeNono, ContainerTypeFence:
+		return true
+	}
+	return false
+}
+
+// EnforcesPolicy reports whether the container applies the file and
+// network rules of a profile: only a sandbox backend does.
+func (c *ContainerConfig) EnforcesPolicy() bool {
+	return c != nil && IsSandboxBackend(c.Type)
+}
+
+// RunsOnHost reports whether the agent runs with this host's files, paths
+// and login: without a container, or under a sandbox backend. Otherwise it
+// runs in an image of its own, which needs its credentials up front and
+// its paths translated.
+func (c *ContainerConfig) RunsOnHost() bool {
+	return !c.Launches() || c.EnforcesPolicy()
+}
+
 type ContainerConfig struct {
 	Name              string
 	Type              string   // "none", "docker", "docker-exec", "nono", "fence"

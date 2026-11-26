@@ -100,9 +100,11 @@ func checkProfileAgentExclusive(profileFlag, agentFlag string) error {
 // stamping. label is stamped as the runner's Profile ("<profile>" or
 // "a:<agent>"), source as its ProfileSource.
 //
-// minimal builds a runner without project context (scratch mode): no
-// container is launched, so cc does not pick the agent's context side,
-// and the secrets policy and credential isolation are skipped.
+// minimal builds a runner without project context (scratch mode): the
+// secrets policy and credential isolation are skipped, and no container
+// image is launched, so such a cc does not pick the agent's context side.
+// A sandbox backend needs no project and is launched all the same: its
+// profile's rules must not be dropped.
 func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig, label, source string, minimal bool, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
 	if err := rejectUnenforcedPolicy(prof, cc, label); err != nil {
 		return nil, nil, err
@@ -112,11 +114,14 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 		launch = nil
 	}
 	if minimal {
-		launch = nil
+		if !launch.EnforcesPolicy() {
+			launch = nil
+		}
 		if err := rejectCodexTmuxWithoutStateDir(ac, env.StateDir()); err != nil {
 			return nil, nil, err
 		}
-	} else if ac.Type == agent.NameCodexTmux && launch != nil && launch.Type != "none" {
+	}
+	if ac.Type == agent.NameCodexTmux && launch.Launches() {
 		// codex-tmux is host-only in v1: container support requires tmux+codex
 		// inside the image plus host↔container path translation that isn't
 		// wired up. Reject loudly here instead of silently mis-staging things
@@ -137,7 +142,7 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 		// alternatives from the agent env — this is safe even when no secrets
 		// are configured.
 		resolver := secretResolver(env, secret.DefaultBackend())
-		if launch != nil && launch.Type != "none" && !runtime.IsSandboxBackend(launch.Type) {
+		if !launch.RunsOnHost() {
 			// Launching the agent into a fresh container: it can't do interactive
 			// login, so required creds must be present up front. Hard failure.
 			if err := secret.ValidateSecrets(ac, resolver); err != nil {
@@ -162,20 +167,14 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if prof != nil {
 		r.ExtraArgs = append(r.ExtraArgs, prof.AgentExtraArgs...)
 	}
-	if minimal {
+	if minimal && launch == nil {
 		return r, resolved, nil
 	}
 
 	if err := preflightContainerSupportsWorkDir(launch, env); err != nil {
 		return nil, nil, err
 	}
-	var ct container.Container
-	var err error
-	if launch != nil && runtime.IsSandboxBackend(launch.Type) {
-		ct, err = buildSandboxContainer(env, rtCfg, prof, ac, launch)
-	} else {
-		ct, err = buildContainer(launch, prof, env, roleID, dockerAutoSetup)
-	}
+	ct, err := buildContainer(env, rtCfg, prof, ac, launch, roleID, dockerAutoSetup)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -190,7 +189,7 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 		ct.ApplyAgentEnv(ac.Env)
 	}
 	r.Container = ct
-	if launch != nil && launch.Type != "none" {
+	if launch.Launches() {
 		r.ContainerType = launch.Type
 		r.ContainerName = ct.GetContainerName()
 	} else {
@@ -199,24 +198,64 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	return r, resolved, nil
 }
 
-// newRunner creates a AgentExecutor using the resolved profile from runtime.hcl.
+// profileNames splits the profile of an unattended run into the profiles
+// it composes: "a,b", or "a+b", the name ateam gives the composed result
+// (so a runner's stamped profile resolves again).
+func profileNames(profile string) []string {
+	return strings.FieldsFunc(profile, func(r rune) bool { return r == ',' || r == '+' })
+}
+
+// resolveRunProfile resolves the profile of an unattended run and the
+// name to stamp on its runner: one profile as it is, or several composed
+// in order, with the command line's rules on top, as `ateam chat` does.
+func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.ProfileConfig) (*runtime.ProfileConfig, *runtime.AgentConfig, *runtime.ContainerConfig, string, error) {
+	names := profileNames(profile)
+	if len(names) <= 1 && !rules.HasPolicy() {
+		prof, ac, cc, err := rtCfg.ResolveProfile(profile)
+		return prof, ac, cc, profile, err
+	}
+	composed, err := rtCfg.ComposeProfiles(names, rules)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
+	prof, ac, cc, err := rtCfg.ResolveComposed(composed)
+	return prof, ac, cc, composed.Name, err
+}
+
+// noRules is a command line without rule flags.
+var noRules runtime.ProfileConfig
+
+// rejectRulesWithoutProfile refuses rule flags on an agent shorthand: it
+// runs without a container, so nothing would enforce them.
+func rejectRulesWithoutProfile(agentFlag string, rules runtime.ProfileConfig) error {
+	if agentFlag != "" && rules.HasPolicy() {
+		return fmt.Errorf("--agent %s runs without a container, which enforces no --read, --write, --exclude, --domain or --listen; use --profile with a sandbox backend", agentFlag)
+	}
+	return nil
+}
+
+// newRunner creates a AgentExecutor using the resolved profile from runtime.hcl,
+// with the command line's rules on top.
 // roleID is optional — used for role-specific Dockerfile resolution.
-func newRunner(env *root.ResolvedEnv, profileName, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
+func newRunner(env *root.ResolvedEnv, profileName string, rules runtime.ProfileConfig, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
 	rtCfg, err := loadRunnerConfig(env)
 	if err != nil {
 		return nil, nil, err
 	}
-	prof, ac, cc, err := rtCfg.ResolveProfile(profileName)
+	prof, ac, cc, label, err := resolveRunProfile(rtCfg, profileName, rules)
 	if err != nil {
 		// If the profile name matches a known agent, treat it as an agent
 		// shorthand (like --agent). This allows config.toml [profiles.roles]
 		// to reference agent names directly: critical_code_reviewer = "codex"
 		if a, ok := rtCfg.Agents[profileName]; ok {
+			if rerr := rejectRulesWithoutProfile(profileName, rules); rerr != nil {
+				return nil, nil, rerr
+			}
 			return buildRunnerFromBlocks(env, rtCfg, nil, &a, nil, "a:"+profileName, config.ProfileSourceAgent, false, "", false)
 		}
 		return nil, nil, err
 	}
-	return buildRunnerFromBlocks(env, rtCfg, prof, ac, cc, profileName, "", false, roleID, dockerAutoSetup)
+	return buildRunnerFromBlocks(env, rtCfg, prof, ac, cc, label, "", false, roleID, dockerAutoSetup)
 }
 
 // newRunnerFromAgent creates a AgentExecutor using a named agent directly (no profile).
@@ -256,8 +295,8 @@ func minimalRunnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig
 // paths in the rendered prompt — neither lands cleanly in this refactor.
 // Host mode handles remote WorkDir fine.
 func preflightContainerSupportsWorkDir(cc *runtime.ContainerConfig, env *root.ResolvedEnv) error {
-	if cc == nil || cc.Type == "" || cc.Type == "none" || runtime.IsSandboxBackend(cc.Type) {
-		return nil // a sandbox backend runs on the host: any working folder works
+	if cc.RunsOnHost() {
+		return nil // any working folder works
 	}
 	if env.ProjectDir == "" || env.WorkDir == "" {
 		return nil
@@ -323,14 +362,14 @@ func runnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig) *runn
 
 // newRunnerDefault creates a AgentExecutor using the default profile.
 func newRunnerDefault(env *root.ResolvedEnv) (*runner.AgentExecutor, error) {
-	r, _, err := newRunnerFromChoice(env, env.Config.ResolveProfile("", ""), "", false)
+	r, _, err := newRunnerFromChoice(env, env.Config.ResolveProfile("", ""), noRules, "", false)
 	return r, err
 }
 
 // newRunnerFromChoice is newRunner for a profile picked by config.toml,
 // stamping the setting that picked it onto the runner.
-func newRunnerFromChoice(env *root.ResolvedEnv, choice config.ProfileChoice, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
-	r, resolved, err := newRunner(env, choice.Name, roleID, dockerAutoSetup)
+func newRunnerFromChoice(env *root.ResolvedEnv, choice config.ProfileChoice, rules runtime.ProfileConfig, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
+	r, resolved, err := newRunner(env, choice.Name, rules, roleID, dockerAutoSetup)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -340,8 +379,11 @@ func newRunnerFromChoice(env *root.ResolvedEnv, choice config.ProfileChoice, rol
 
 // resolveRunnerMinimal builds a AgentExecutor without project context (just org dir).
 // Docker containers are not supported without project context.
-func resolveRunnerMinimal(env *root.ResolvedEnv, profileFlag, agentFlag string) (*runner.AgentExecutor, *resolvedRun, error) {
+func resolveRunnerMinimal(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig) (*runner.AgentExecutor, *resolvedRun, error) {
 	if err := checkProfileAgentExclusive(profileFlag, agentFlag); err != nil {
+		return nil, nil, err
+	}
+	if err := rejectRulesWithoutProfile(agentFlag, rules); err != nil {
 		return nil, nil, err
 	}
 	rtCfg, err := loadRunnerConfig(env)
@@ -359,11 +401,11 @@ func resolveRunnerMinimal(env *root.ResolvedEnv, profileFlag, agentFlag string) 
 	if profileFlag == "" {
 		choice = config.ProfileChoice{Name: "default", Source: config.ProfileSourceBuiltin}
 	}
-	prof, ac, cc, err := rtCfg.ResolveProfile(choice.Name)
+	prof, ac, cc, label, err := resolveRunProfile(rtCfg, choice.Name, rules)
 	if err != nil {
 		return nil, nil, err
 	}
-	return buildRunnerFromBlocks(env, rtCfg, prof, ac, cc, choice.Name, choice.Source, true, "", false)
+	return buildRunnerFromBlocks(env, rtCfg, prof, ac, cc, label, choice.Source, true, "", false)
 }
 
 // rejectCodexTmuxWithoutStateDir errors out when codex-tmux has no anchor for
@@ -383,17 +425,21 @@ func rejectCodexTmuxWithoutStateDir(ac *runtime.AgentConfig, stateDir string) er
 }
 
 // resolveRunner builds a AgentExecutor from --profile/--agent flags, falling back to config resolution.
-func resolveRunner(env *root.ResolvedEnv, profileFlag, agentFlag, action, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
+// rules are the command line's file and network rules, composed on top of the profile.
+func resolveRunner(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig, action, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
 	if err := checkProfileAgentExclusive(profileFlag, agentFlag); err != nil {
+		return nil, nil, err
+	}
+	if err := rejectRulesWithoutProfile(agentFlag, rules); err != nil {
 		return nil, nil, err
 	}
 	switch {
 	case agentFlag != "":
 		return newRunnerFromAgent(env, agentFlag)
 	case profileFlag != "":
-		return newRunnerFromChoice(env, config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}, roleID, dockerAutoSetup)
+		return newRunnerFromChoice(env, config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}, rules, roleID, dockerAutoSetup)
 	default:
-		return newRunnerFromChoice(env, env.Config.ResolveProfile(action, roleID), roleID, dockerAutoSetup)
+		return newRunnerFromChoice(env, env.Config.ResolveProfile(action, roleID), rules, roleID, dockerAutoSetup)
 	}
 }
 
@@ -528,7 +574,7 @@ func rejectUnenforcedPolicy(prof *runtime.ProfileConfig, cc *runtime.ContainerCo
 	if prof == nil || !prof.HasPolicy() {
 		return nil
 	}
-	if cc != nil && runtime.IsSandboxBackend(cc.Type) {
+	if cc.EnforcesPolicy() {
 		return nil
 	}
 	return fmt.Errorf("profile %q sets read, write, exclude or domains, which its container enforces none of; add a sandbox backend (use = [\"sandbox/nono\"] or [\"sandbox/fence\"])", label)

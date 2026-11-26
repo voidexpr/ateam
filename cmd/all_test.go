@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runtime"
 )
 
 func TestAllRunsAllFourPhases(t *testing.T) {
@@ -300,7 +301,7 @@ func TestAllAutoRolesPlanOnlySkipsAllPhases(t *testing.T) {
 	defer func() { runAutoRoles = savedRunAutoRoles }()
 
 	var callCount int
-	runAutoRoles = func(env *root.ResolvedEnv, profile, agentName string, verbose, planOnly, dockerAutoSetup bool) ([]string, bool, error) {
+	runAutoRoles = func(env *root.ResolvedEnv, profile, agentName string, _ runtime.ProfileConfig, verbose, planOnly, dockerAutoSetup bool) ([]string, bool, error) {
 		callCount++
 		fmt.Println(rationaleMarker)
 		return nil, true, nil

@@ -112,7 +112,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		// Planner runs as a supervisor pass, so reuse --supervisor-profile/-agent.
-		roles, done, err := runAutoRoles(env, runAllSupervisorProfile, runAllSupervisorAgent, runAllVerbose, runAllPlanOnly, runAllDockerAutoSetup)
+		roles, done, err := runAutoRoles(env, runAllSupervisorProfile, runAllSupervisorAgent, noRules, runAllVerbose, runAllPlanOnly, runAllDockerAutoSetup)
 		if err != nil {
 			return err
 		}

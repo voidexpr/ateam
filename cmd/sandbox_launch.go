@@ -25,14 +25,9 @@ import (
 // `shell` and the `ateam profile` subcommands.
 type launchFlags struct {
 	profiles []string
-	read     []string
-	write    []string
-	exclude  []string
-	domains  []string
-	denied   []string
-	listen   []string
-	command  string
-	dryRun   bool
+	ruleFlags
+	command string
+	dryRun  bool
 	// backend replaces the profile's container with a sandbox backend, by
 	// its container name: `ateam profile export --backend`.
 	backend string
@@ -40,12 +35,33 @@ type launchFlags struct {
 
 func addLaunchFlags(cmd *cobra.Command, f *launchFlags) {
 	cmd.Flags().StringSliceVar(&f.profiles, "profile", nil, "profile name or .hcl file to compose, in order (repeatable, comma-separated)")
+	addRuleFlags(cmd, &f.ruleFlags)
+}
+
+// ruleFlags are the file and network rules a command line adds to its
+// profile: the same flags on attended and unattended commands.
+type ruleFlags struct {
+	read    []string
+	write   []string
+	exclude []string
+	domains []string
+	denied  []string
+	listen  []string
+}
+
+func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 	cmd.Flags().StringArrayVar(&f.read, "read", nil, "path readable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.write, "write", nil, "path writable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.exclude, "exclude", nil, "path unreadable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
+}
+
+// profile returns the flags as profile entries, to compose on top of the
+// named profiles.
+func (f *ruleFlags) profile() runtime.ProfileConfig {
+	return runtime.ProfileConfig{Read: f.read, Write: f.write, Exclude: f.exclude, Domains: f.domains, DenyDomains: f.denied, Listen: f.listen}
 }
 
 // launchMode is what a launch runs.
@@ -142,7 +158,7 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 		}
 		names = append(names, defined...)
 	}
-	extra := runtime.ProfileConfig{Read: f.read, Write: f.write, Exclude: f.exclude, Domains: f.domains, DenyDomains: f.denied, Listen: f.listen}
+	extra := f.profile()
 	if f.command != "" {
 		extra.Command = strings.Fields(f.command)
 	}
@@ -172,7 +188,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	// Under a sandbox backend, an attended agent also needs its own files
 	// and API hosts: the agent/<type> profile.
-	if mode == modeChat && runtime.IsSandboxBackend(cc.Type) {
+	if mode == modeChat && cc.EnforcesPolicy() {
 		if prof, ac, cc, err = cfg.ResolveComposed(cfg.WithAgentProfile(composed, ac.TypeName())); err != nil {
 			return nil, err
 		}
@@ -230,7 +246,7 @@ func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.Age
 // again (it cannot nest): the outer one is the boundary, and its rules
 // apply, not the profile's.
 func sandboxType(cc *runtime.ContainerConfig) string {
-	if runtime.IsSandboxBackend(cc.Type) && container.IsInContainer() {
+	if cc.EnforcesPolicy() && container.IsInContainer() {
 		fmt.Fprintf(os.Stderr, "ateam: already inside a sandbox (%s): container %q is not started again, the outer rules apply\n", container.IsolationSource(), cc.Name)
 		return "inside"
 	}

@@ -23,11 +23,12 @@ func deriveDockerImageName(projectDir string) string {
 	return "ateam-" + filepath.Base(filepath.Dir(projectDir)) + ":latest"
 }
 
-// buildContainer creates a Container implementation from config.
-// Returns nil for "none" type (runner treats nil as host execution).
-// roleID is used for Dockerfile resolution (role-specific Dockerfiles).
-func buildContainer(cc *runtime.ContainerConfig, prof *runtime.ProfileConfig, env *root.ResolvedEnv, roleID string, dockerAutoSetup bool) (container.Container, error) {
-	if cc == nil || cc.Type == "none" {
+// buildContainer creates the Container a run of agent ac executes in,
+// from its container config. Returns nil without one (the runner treats
+// nil as host execution). roleID is used for Dockerfile resolution
+// (role-specific Dockerfiles).
+func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig, roleID string, dockerAutoSetup bool) (container.Container, error) {
+	if !cc.Launches() {
 		return nil, nil
 	}
 	sourceDir, projectDir, homeDir, gitRepoDir := env.WorkDir, env.ProjectDir, env.HomeDir, env.GitRepoDir
@@ -113,10 +114,7 @@ func buildContainer(cc *runtime.ContainerConfig, prof *runtime.ProfileConfig, en
 		de.UseSharedPrepareGuard()
 		return de, nil
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		// Built by buildSandboxContainer, which needs the agent and the
-		// composed profile. Falling through to "no container" here would
-		// run the agent on the host without its rules.
-		return nil, fmt.Errorf("container type %q is built from a profile, not here", cc.Type)
+		return buildSandboxContainer(env, rtCfg, prof, ac, cc)
 	default:
 		return nil, nil
 	}

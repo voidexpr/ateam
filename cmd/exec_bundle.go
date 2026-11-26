@@ -33,6 +33,9 @@ type RunnerSpec struct {
 	Role            string // forwarded to project-mode resolveRunner for per-role profile resolution; empty for parallel
 	DockerAutoSetup bool
 	Overrides       RunnerOverrides
+	// Rules are the command line's file and network rules (ruleFlags),
+	// composed on top of the profile of every runner built from the spec.
+	Rules runtime.ProfileConfig
 }
 
 // buildRunner resolves an *AgentExecutor for the given env+spec. On
@@ -54,13 +57,13 @@ func buildRunner(env *root.ResolvedEnv, spec RunnerSpec) (*runner.AgentExecutor,
 		err      error
 	)
 	if hasProject {
-		r, resolved, err = resolveRunner(env, spec.Profile, spec.Agent, spec.Action, spec.Role, spec.DockerAutoSetup)
+		r, resolved, err = resolveRunner(env, spec.Profile, spec.Agent, spec.Rules, spec.Action, spec.Role, spec.DockerAutoSetup)
 	} else {
 		profile := spec.Profile
 		if profile == "" && spec.Agent == "" {
 			profile = "default"
 		}
-		r, resolved, err = resolveRunnerMinimal(env, profile, spec.Agent)
+		r, resolved, err = resolveRunnerMinimal(env, profile, spec.Agent, spec.Rules)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -110,7 +113,7 @@ func printWarnings(ws []string) {
 func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.ProfileConfig, *runtime.AgentConfig) {
 	name := strings.TrimPrefix(profile, "a:")
 	if !strings.HasPrefix(profile, "a:") {
-		if prof, ac, cc, err := rtCfg.ResolveProfile(name); err == nil {
+		if prof, ac, cc, _, err := resolveRunProfile(rtCfg, name, noRules); err == nil {
 			run := rtCfg.AgentForRun(prof, ac, runInsideContainer(cc))
 			return prof, &run
 		}
@@ -125,20 +128,10 @@ func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.Profil
 // runInsideContainer reports whether a run with container cc (nil for
 // none) executes its agent inside a container: ateam itself runs in one,
 // or the profile launches one. This picks the agent's inside_container or
-// outside_container block. The container types match buildContainer's, so
+// outside_container block. buildContainer asks the same question, so
 // "inside" is never true for a container that is not launched.
 func runInsideContainer(cc *runtime.ContainerConfig) bool {
-	if container.IsInContainer() {
-		return true
-	}
-	if cc == nil {
-		return false
-	}
-	switch cc.Type {
-	case "docker", "docker-exec", runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		return true
-	}
-	return false
+	return container.IsInContainer() || cc.Launches()
 }
 
 // buildArgPrompt picks the Prompt implementation for an

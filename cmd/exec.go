@@ -21,6 +21,7 @@ var (
 	execRole            string
 	execAction          string
 	execProfile         string
+	execRules           ruleFlags
 	execAgent           string
 	execModel           string
 	execEffort          string
@@ -83,6 +84,7 @@ func init() {
 		"abort if --batch already exceeds this USD before starting")
 	addPromptWrapFlags(execCmd, &execPrePrompt, &execPostPrompt)
 	addProfileFlags(execCmd, &execProfile, &execAgent)
+	addRuleFlags(execCmd, &execRules)
 	execCmd.Flags().BoolVar(&execNoStream, "no-stream", false, "disable progress updates during execution")
 	execCmd.Flags().BoolVar(&execNoSummary, "no-summary", false, "disable run summary after completion")
 	execCmd.Flags().BoolVar(&execQuiet, "quiet", false, "disable both streaming and summary (same as --no-stream --no-summary)")
@@ -130,6 +132,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 	// it writes output.
 	r, blocks, err := buildRunner(env, RunnerSpec{
 		Profile:         execProfile,
+		Rules:           execRules.profile(),
 		Agent:           execAgent,
 		Action:          execAction,
 		Role:            execRole,

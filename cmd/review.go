@@ -102,6 +102,7 @@ func parseMaxAge(s string) (time.Duration, error) {
 }
 
 func init() {
+	addRuleFlags(reviewCmd, &reviewFlags.Rules)
 	registerCommonExecFlags(reviewCmd, &reviewFlags, commonFlagUsage{
 		Timeout:      "timeout in minutes (overrides config)",
 		Model:        "model override; takes precedence over --cheaper-model",
@@ -183,6 +184,7 @@ func runReview(opts ReviewOptions) error {
 	// resolved model chain and surfaces profile/agent errors early.
 	cr, _, err := buildRunner(env, RunnerSpec{
 		Profile:         opts.Profile,
+		Rules:           opts.Rules.profile(),
 		Agent:           opts.Agent,
 		Action:          runner.ActionReview,
 		DockerAutoSetup: opts.DockerAutoSetup,
