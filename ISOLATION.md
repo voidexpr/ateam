@@ -200,7 +200,7 @@ How it runs:
 
 - ateam renders the profile into a fence configuration and starts itself again as `ateam fence-exec --settings FILE --workdir DIR -- COMMAND`, which applies the sandbox (Seatbelt, through the system's `sandbox-exec`) and runs the command. `--dry-run` prints that command line.
 - Network rules are enforced by a filtering proxy inside that ateam process, one per run. The command gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`; direct connections are refused by the sandbox. A program that ignores these variables reaches nothing.
-- `TMPDIR` is `/tmp/fence` inside the sandbox.
+- `TMPDIR` is `/tmp/fence` inside the sandbox. ateam also sets `CLAUDE_CODE_TMPDIR` to it: Claude Code keeps the files of its shell tool directly under `/tmp` otherwise, which fence does not let it write on macOS, and every shell command of the agent then fails.
 - Before a launch, ateam asks fence about every rule of the profile on the file it wrote. A rule fence would not apply as written is an error that names it.
 
 Differences from nono (the full table per operating system, with the network rules: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md)):

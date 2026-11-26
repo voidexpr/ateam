@@ -97,9 +97,20 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	}
 	cmd := exec.Command("/bin/sh", "-c", wrapped)
 	cmd.Dir = workDir
-	cmd.Env = append(fenceEnv(os.Environ()), sandboxpolicy.InSandboxEnv+"=1")
+	cmd.Env = append(fenceEnv(os.Environ()), sandboxpolicy.InSandboxEnv+"=1", claudeTempEnv+"="+fenceTempDir)
 	return runAttached(cmd), nil
 }
+
+// fenceTempDir is the temporary folder fence lets a command write, the
+// only writable place under /tmp on macOS.
+const fenceTempDir = "/tmp/fence"
+
+// claudeTempEnv points Claude Code to the folder for the files of its
+// shell tool. It keeps them directly under /tmp otherwise, and under fence
+// every shell command of an agent then fails. Set for every command: an
+// attended agent takes its environment from here too, not from its agent
+// block. nono leaves /tmp writable and needs nothing.
+const claudeTempEnv = "CLAUDE_CODE_TMPDIR"
 
 // fenceExposures parses the --expose entries, ADDR:PORT.
 func fenceExposures(entries []string) ([]fence.ExposedPort, error) {

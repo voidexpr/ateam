@@ -299,6 +299,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	}
 	var output strings.Builder
 	cmd.Stdout, cmd.Stderr = &output, &output
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +317,20 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 		t.Fatalf("ateam exec under %s: %v\n%s", backend, err, output.String())
 	}
 
+	// Claude Code's shell tool keeps files of its own in a temporary
+	// folder; when it cannot write there, every command reports a failure.
+	// The agent's stream has the tool's own error.
+	streams, _ := filepath.Glob(filepath.Join(work, ".ateam", "logs", "*", "agent.jsonl"))
+	scratch, _ := filepath.Glob(filepath.Join(e.home, "state", "logs", "*", "agent.jsonl"))
+	for _, file := range append(streams, scratch...) {
+		info, err := os.Stat(file)
+		if err != nil || info.ModTime().Before(started) {
+			continue
+		}
+		if stream, _ := os.ReadFile(file); strings.Contains(string(stream), "/tmp/claude-") {
+			t.Errorf("the agent's shell tool could not use its temporary folder (see %s)", file)
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(work, "live-result.txt"))
 	if err != nil {
 		t.Fatalf("the agent did not run the check (no live-result.txt): %v\n%s", err, output.String())
