@@ -1,0 +1,641 @@
+# Command broker: allow-listed commands outside the sandbox
+
+Status, 2026-11-24: spec, third version, after the owner's answers (table "Decided" at the end). Steps 0 and 0b, the two experiments, are done on Linux and macOS: a Unix socket works under every backend, and the kernel identifies the caller (sections "Step 0" and "Step 0b"). No feature code is built. What is still open is in "To decide".
+
+Related research: `~/projects/research/Isolation/research_command_broker.md` (Codex, 2026-11-25): the caller is identified by what the kernel says about it, not by a secret or by the socket being hidden. Taken up in "Who is calling".
+
+Context to read first: `ISOLATION.md` (mode ⑤, "Running ateam inside the sandbox"), `SANDBOX_DIFFERENCES.md` (row "Unix socket by path"), `plans/feature_sandboxing_and_attended_agents_impl_steps.md` (sections "Unix sockets on Linux" and "Notes for whoever continues").
+
+## Goal
+
+A sandboxed session can run a short list of commands with no sandbox. The list comes from the profile or the command line of the launch. The commands run through the outer ateam, which stays outside the sandbox.
+
+Why:
+
+- A sandbox cannot start inside another one. The tests of ateam and of fence start sandboxes (`make test-sandbox`, `make test-probe`), and `make test-docker` needs more than a sandbox gives. An agent working on these projects under `ateam chat` cannot run them today.
+- Other commands of the same kind: Playwright tests, anything that needs a browser or a device.
+- A session without an ateam sandbox is not concerned: it runs the same commands directly.
+
+What it is not:
+
+- Not a security boundary. See "What this opens". It is a named and logged exception, a last resort: for a command that cannot run in a sandbox of its own, when the other choices are a wider profile, running it by hand, or a VM.
+- Not the long-term answer for Playwright. That stays a capability of its own, scoped to the server it may reach and the agent that may talk to it (`exposes` and `resources`, phase 4 of the design file). The broker is the short way until then.
+- Not nono's command policies: under those the command still runs in a sandbox.
+
+## Summary
+
+- Profile list `outside_commands`, flag `--outside`: the commands allowed, as written.
+- Under a sandbox backend, every command that starts a sandbox, attended (`chat`, `run`, `shell`) or unattended (`exec`, `report`, `code`, ...), starts a broker in the outer ateam process when the list is not empty. It listens on a Unix socket that only this launch's sandbox can reach.
+- Inside the sandbox, `ateam outside -- COMMAND` asks the broker to run the command. The broker checks the list, runs it outside, sends the output and the exit code back.
+- Every request is logged, allowed or refused.
+- Second phase: each request waits for the user's answer.
+- A request that is not on the list is refused. A backend that cannot open the broker's socket refuses the launch, by name.
+
+## Example
+
+```hcl
+# ~/.ateam/profiles/ateam-dev.hcl
+profile "ateam-dev" {
+  use = ["sandbox/fence", "dev/go", "agent/ateam"]
+  outside_commands = [
+    "make test-sandbox",
+    "make test-sandbox-fence",
+    "make test-probe",
+    "make test-docker",
+  ]
+}
+```
+
+```bash
+ateam chat --profile ateam-dev
+ateam chat --profile sandbox/nono,dev/node --outside "npx playwright test"
+ateam exec "fix the failing sandbox probe" --profile ateam-dev
+```
+
+Inside the session:
+
+```bash
+ateam outside                               # what this launch allows
+ateam outside -- make test-sandbox          # runs outside, output and exit code come back
+ateam outside -- make test-sandbox V=1      # refused: an extra argument
+ateam outside -- make install               # refused: not on the list
+```
+
+## Configuration
+
+| Where | Name | Meaning |
+|---|---|---|
+| Profile | `outside_commands` | List of commands. Adds up across `use`, like every list |
+| Flag | `--outside "CMD"` | Adds one command for this launch (repeatable). On `chat`, `run`, `shell`, `profile save`, `profile show` |
+
+An entry is a command line split into words on spaces, as `--command` is today.
+
+Matching a request against an entry:
+
+- Word for word, exact. `"make test-sandbox"` allows that and nothing else: no extra argument, no other target.
+- No wildcard in the first version (owner, 2026-11-24). A last word `*` for further arguments is added when a case needs it; until then `*` in an entry is a load error, so that its meaning stays free.
+- No shell. The broker runs the words as an argument vector. An entry that needs a shell names it (`"sh -c ..."`), which the owner then sees in the profile.
+- The first word is compared as written (`make`, not `/usr/bin/make`). The broker resolves it with the `PATH` it had at launch, not the caller's.
+
+Checks when the launch is planned:
+
+- The first word resolves to a program. If not: an error that names the entry.
+- The program is one the session can replace: a warning, see "A program the session can replace".
+- The container is a sandbox backend. On a `none` container the list means nothing: accepted and ignored with one line, since the command already runs outside. (To decide: or an error, as `read` and `write` are on `none`.)
+
+Where the list may come from: any layer, a project's `.ateam/ateam.hcl` and `.ateam/profiles/` included (owner, 2026-11-24). A sandboxed session cannot write either: the project's `.ateam` is closed to it. A list that arrives with a `git pull` is covered by trust on first use when that exists (decision 7 of the design file), like the rest of a project-supplied profile.
+
+### A program the session can replace
+
+The case, with an example:
+
+- The profile has `outside_commands = ["golangci-lint run"]` and, for another reason, `write = ["~/go/bin"]`.
+- `golangci-lint` is `~/go/bin/golangci-lint`. The session can overwrite that file from inside the sandbox.
+- It then asks for `golangci-lint run`. The broker runs the replaced file, outside.
+
+How it differs from a `Makefile` the session edits: that edit is in the project and shows in `git diff`. A replaced program in `~/go/bin` shows nowhere.
+
+ateam can see it when the launch is planned: it resolves the first word of each entry and knows which folders the policy makes writable.
+
+Decided (owner, 2026-11-24): a warning at each launch and in `--dry-run`, for now. An error by default, with an option to make it a warning, can come later.
+
+- The comparison with `git diff` is weak: a session can also change a project file back before anyone looks. So neither case is caught after the fact, and a warning is what fits.
+- The warning names the entry, the program and the `write` rule that covers it, then says what it means:
+
+```
+ateam: outside command "golangci-lint run" runs /Users/x/go/bin/golangci-lint,
+  which this launch can write (write ~/go/bin, from profile dev/go).
+  The session can replace that program and have it run outside the sandbox.
+  Unlike a change to a project file, this shows in no diff.
+  To avoid it: drop the write rule, or name a program the launch cannot write.
+```
+
+A program inside the working folder (`./scripts/test.sh`) is always replaceable and is the same case as the `Makefile`: no warning, covered by "What this opens".
+
+## The client: `ateam outside`
+
+```
+ateam outside                                  # lists what this launch allows
+ateam outside [--cwd DIR] -- COMMAND [ARG]...  # runs one
+```
+
+- Finds the broker through `ATEAM_BROKER`, the socket path, set by the outer ateam for the sandboxed command.
+- Sends the words and the working folder. Prints the command's output as it comes, stdout to stdout and stderr to stderr. Exits with the command's exit code.
+- A refusal prints the reason and the allowed list, and exits with 126.
+- Without a command it lists the entries, one per line as written, so an agent can read them. No separate verb: one command to learn.
+- Interrupted (Ctrl-C, the agent's timeout, a closed connection): the broker stops the command, SIGTERM to its process group, SIGKILL after the usual grace.
+
+Outside an ateam sandbox:
+
+| Situation | What `ateam outside -- CMD` does |
+|---|---|
+| No `ATEAM_IN_SANDBOX`, no `ATEAM_BROKER` | Runs `CMD` directly, in place. One instruction in a project's `CLAUDE.md` then works with and without ateam's sandbox |
+| `ATEAM_IN_SANDBOX=1`, no `ATEAM_BROKER` | Error: this launch allows no outside command. The list is empty |
+| Another sandbox (an agent's own), no ateam | Runs `CMD` directly; whatever that sandbox refuses fails as it does today |
+
+The `ateam` binary must be readable and executable inside the sandbox. It is today under both backends (fence on Linux already runs it as its helper). A launch whose excludes hide it is refused with the reason.
+
+## The broker
+
+Where it runs:
+
+- In the outer ateam process, the one that starts the sandbox. That process is outside the sandbox under both backends: with nono it is the parent of `nono run`; with fence it is the parent of `ateam fence-exec`.
+- As goroutines of that process, not a child process: nothing to start, to find or to clean up, and it ends with ateam. It owns its state; the pool's workers never touch it (`CONCURRENCY.md`). The log file is its only shared resource, written one whole line at a time.
+- **Several ateam launches can work in the same folder at the same time** (owner, 2026-11-25). Each ateam process has its own broker, its own socket and its own list. A caller is accepted only by the broker of the ateam process it descends from: see "Who is calling".
+- One socket per sandbox profile ateam renders. An attended launch renders one. An unattended command renders one per runner (`buildSandboxContainer`); the runs of that runner share it, as they share the profile file, and they have the same list since the list comes from that profile.
+- Attended: started before the sandboxed command, stopped after it. Unattended: started when the sandbox container is built, before the pool dispatches; it lives until the ateam process ends. The socket path is part of the container's command line, set once: `SandboxContainer` stays immutable.
+- Attended and unattended launches go through the same code: the broker is started where the policy is rendered (`sandboxPrefix` and its callers), not once per command.
+- Not started when ateam is itself inside a sandbox (the existing "already inside a sandbox" case): the outer launch's broker, if any, is the one that answers. So a supervisor under `sandbox/nono,agent/ateam` gives its sub-runs the broker of its own launch, with the outer list.
+
+What it does with a request:
+
+1. Identifies the caller ("Who is calling"). Not one of this launch's processes: refused.
+1. Checks the working folder: the launch's working folder or a folder below it, compared by real path. Anything else is refused.
+2. Matches the words against the list. No match: refused.
+3. Runs the command: argument vector, no shell, the checked working folder, stdin closed.
+4. Streams the output back, then the exit code.
+5. Writes the log line.
+
+The command's environment:
+
+- The outer ateam's own environment at launch, which is the user's terminal environment. Nothing from the caller: a session cannot set `PATH`, `LD_PRELOAD`, `GOFLAGS` or `MAKEFLAGS` for a command that runs outside.
+- No `ATEAM_IN_SANDBOX`, no `ATEAM_BROKER`: the command is outside, and what it starts may start sandboxes. That is the point.
+- `ATEAM_OUTSIDE=1`, so a script can tell.
+
+Limits of the first version:
+
+- No stdin and no terminal for the command: test runs, not interactive programs.
+- Several requests at once run at once. No limit, no queue.
+- No timeout of its own: the caller's interruption stops the command.
+
+### Who is calling
+
+From the research note: the broker asks the kernel who is on the other end of the socket, and trusts nothing the caller says. Two reasons it is needed even though the socket is opened for one launch only:
+
+- A launch with `ateam_files = "open"` (profile `agent/ateam`) sees the whole `.ateam/`, the sockets of the other launches in the same project included. On Linux under fence a visible socket can be connected to.
+- Several launches in one folder is a stated goal. The list of one must not serve another.
+
+The model (owner, 2026-11-25): **a launch owns sessions; a caller in one of them is accepted.** The process tree is walked only where a session does not answer.
+
+A session belongs to a launch when its leader was born inside the launch: the leader's ancestors reach the ateam process that owns the broker. The terminal's own session, which ateam itself is in, never qualifies: its leader is the user's shell, above ateam.
+
+**Every sandboxed command ateam starts is a session leader** (owner, 2026-11-25): attended or not, with or without a terminal, whatever is redirected. `foobar` and `foobar | tee` are treated the same. ateam starts the command itself, so the broker, in the same process, knows that session from the start: its number is the PID of the child.
+
+What the broker does, per connection:
+
+1. Reads the caller's PID from the socket: `SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS. Never a PID sent by the caller.
+2. Reads its session (`getsid`). A session the launch owns: accepted. This is the fast path, and the usual one.
+3. Otherwise the session may be one made inside the launch (a tool started in its own session; `bwrap` and nono make one too). It is, when the caller's ancestors reach the ateam process, or when its session leader is alive and the leader's ancestors do. Then: accepted, and the session is added to the launch's.
+4. Otherwise refused, and logged with what was seen.
+
+Where the session comes from:
+
+| Launch | How the child becomes a session leader |
+|---|---|
+| Unattended run | `Setsid` in place of `Setpgid` (`internal/container/lifecycle.go`). The session also names the run, so the log has the `exec_id` |
+| Attended, no stream is a terminal | `Setsid`, nothing else |
+| Attended, at least one stream is a terminal | `Setsid` with a pseudo-terminal for those streams: "The terminal relay". A session leader cannot keep the user's terminal, so it gets one of its own |
+| Attended under nono, all three streams a terminal | As today: nono runs its own pseudo-terminal and makes the session (seen in step 0b). Found by rule 3 |
+
+Inside that session, `bwrap` (Linux, without a terminal) and nono (with one) start another. Rule 3 covers both, also for an orphan: its session leader is the command, still alive and under ateam.
+
+What is still refused: a caller that is orphaned, and in a session of its own whose leader is gone or was never under ateam. On Linux not even that: an orphan is re-parented to `bwrap`.
+
+A caller that is orphaned and has also made a new session before its first call is refused everywhere but on Linux.
+
+Other points from the note:
+
+- A session number cannot be taken over while one of its members lives: the kernel does not reuse a PID that is still a session or group id. A session is stored with its leader's start time, and a caller that is itself a session leader is compared with it.
+- PID reuse between the connection and the lookups: a PID file descriptor (`SO_PEERPIDFD`, recent Linux) or the audit token (`LOCAL_PEERTOKEN`, macOS) closes the race; later if needed.
+- One connection per request, short-lived.
+- What it does not cover, as the note says: an accepted process that relays requests for another, or hands over its connected socket. Both need a cooperating process inside the launch.
+- Linux has a stronger marker that nono uses, a cgroup per command, which survives everything. Not needed while ancestry holds there.
+
+### The socket
+
+- A Unix socket in the state folder of the launch (see "Where the files live"): `broker.PID.SEQ.sock`, PID being the ateam process, mode 0600, removed when the broker stops. Left-over ones are pruned at the next launch.
+- That folder is closed to the sandbox. The socket alone is opened inside it for this launch. This is the first barrier; "Who is calling" is the second, and the one that holds when a launch can see the folder.
+- The caller finds it through `ATEAM_BROKER`. The variable only locates the socket: it proves nothing, and a copied value gives another process no access.
+- Naming the socket after the session (`broker.SID.sock`), so that a caller finds it with `getsid` and no variable (owner's idea, 2026-11-25): possible for unattended runs once each has its own session. Not for attended launches, which have no session of their own, nor for a caller in a new session, which would look under the wrong name. Proposed: keep the variable as the way to find the socket; add the name by session as a second way only if a tool is found that clears the environment.
+- A socket path is limited to about 104 bytes on macOS and 108 on Linux. A longer one (a project deep in the tree) is an error at launch that names the path. If this happens in practice: the socket goes to the user's ateam directory for that launch.
+- Not TCP on localhost: on macOS localhost is open as a whole or not at all, and every local process could reach the port.
+- Not a folder of request files watched by the outer ateam: it needs no socket rule, but streaming and interruption become polling.
+
+What each backend needs, and how sure that is:
+
+| Backend | Rule | State |
+|---|---|---|
+| fence, Linux | None for the connection: a socket whose file is visible can be connected to. The file is a read opened inside the closed folder | Run, step 0 |
+| fence, macOS | `network.allowUnixSockets` with the path | Run, step 0 |
+| nono, macOS | `filesystem.unix_socket` with the path: "exact existing AF_UNIX socket paths, connect only, implies read access" (`nono profile guide`, 0.82.0) | Run, step 0 |
+
+`Policy` gets one new field, the Unix sockets the command may connect to (`Sockets []Rule`), filled by the launch and rendered by each backend. A backend that cannot express it refuses the launch and names the rule. The profile has no attribute for it in this version: only the broker uses it. (A user-facing socket rule, `/var/run/docker.sock`, is a separate feature.)
+
+### The terminal relay
+
+In the first version (owner, 2026-11-25). A session leader cannot use the terminal of the session it left. So an attended command that is to have a session of its own, and a terminal, needs a terminal of its own: a pseudo-terminal, with ateam copying between it and the real one.
+
+What nono does (`crates/nono-cli/src/pty_proxy.rs`, read: the header, the outline and the child setup): the supervisor opens a pseudo-terminal; the child calls `setsid`, takes the slave side as its terminal (`TIOCSCTTY`) and as its three streams; the supervisor copies bytes between the real terminal and the master side. Most of that file serves `nono detach` and `nono attach`, which ateam does not need. nono does this only when all three streams are a terminal, and gives no session otherwise.
+
+Where: the outer ateam, where it starts the sandboxed command of an attended launch (`runAttached` in `cmd/sandbox_launch.go`), for both backends. Not in `ateam fence-exec`, which keeps passing its streams through.
+
+When, stream by stream. This is where ateam differs from nono, so that a redirection changes nothing about who is recognised:
+
+| The launch's streams | What the command gets |
+|---|---|
+| None is a terminal (`< in > out 2> err`, a pipe on each) | The streams as they are, and a new session. No relay |
+| Some are terminals (`... \| tee`, `... < file`) | A pseudo-terminal for each stream that is a terminal; the others as they are. A new session with that pseudo-terminal as its terminal |
+| All three are terminals | The pseudo-terminal for the three. Under nono: nothing from ateam, nono does the same itself |
+
+What ateam does when there is a relay:
+
+1. Opens a pseudo-terminal pair. Copies the real terminal's settings and window size to it.
+2. Starts the command as a session leader with the slave side as its terminal (`Setsid`, `Setctty`) and as each of its streams that was a terminal.
+3. If stdin is a terminal: puts it in raw mode (`golang.org/x/term`, already a dependency) and copies its bytes to the master side. From here every key is a byte for the command's terminal.
+4. Copies what comes out of the master side to the real stdout if it is a terminal, else to the real stderr.
+5. On a window change (`SIGWINCH`), sets the new size on the master side: the command's terminal sends it the signal.
+6. On `SIGTERM` or `SIGHUP`, closes the master side: the command's session gets a hang-up, as when a terminal window closes.
+7. When the command exits: reads what is left, for a short bounded time, restores the real terminal, returns the exit code.
+
+Without a relay and without a terminal for the command (the first row), nothing delivers Ctrl-C to it: there is no terminal to type it on either. ateam passes on the signals it receives itself, as it does today for `SIGTERM` and `SIGHUP`.
+
+What follows from the terminal doing the work:
+
+- Ctrl-C, Ctrl-\ and Ctrl-Z are bytes. The command's terminal turns them into signals for its own foreground job. No signal is forwarded for them, and job control inside `ateam shell` is the inner shell's own.
+- Ctrl-Z no longer suspends ateam itself, as under nono, `ssh` or `tmux`.
+- When stdout and stderr are both a terminal, they arrive as one stream. They went to the same terminal before, so nothing is lost. A redirected stream never goes through the relay: `2> err` and `| tee` get exactly what they get today.
+- `/dev/tty` works inside: the command has a terminal. (nono's brokered commands do not; ours run outside the relay, with no terminal, as stated in the limits.)
+- A background process that outlives the command keeps the slave side open. The launch still ends when the command exits, as today.
+
+Sandbox rules: none new expected. fence's macOS profile already allows terminal ioctls on `/dev/tty` and `/dev/ttys*` for an inherited terminal, and ateam sets `allowPty`. The slave side is opened by ateam, outside. Under nono in the mixed case the command's terminal is ateam's pseudo-terminal instead of the user's: to check that nono's profile treats it the same. On Linux fence already detects a terminal on the streams and keeps the session (no `--new-session`), relying on its seccomp filter for `TIOCSTI`. To confirm by the runs below.
+
+Opening the pair (owner, 2026-11-25): a few lines per system on `golang.org/x/sys/unix`, no new module. macOS: `/dev/ptmx`, then `TIOCPTYGRANT`, `TIOCPTYUNLK`, `TIOCPTYGNAME`. Linux: `/dev/ptmx`, `TIOCSPTLCK`, `TIOCGPTN`. If this turns out to cost too many bugs, switch to `github.com/creack/pty`.
+
+Where it can go wrong, and what covers it:
+
+| Risk | Cover |
+|---|---|
+| The real terminal is left in raw mode | ateam restores it on every exit path, a panic included. A `kill -9` of ateam itself leaves it raw, as it does for `ssh`; `reset` repairs it |
+| Two relays in a row under nono | Avoided: with all three streams a terminal, ateam leaves the terminal to nono. In the mixed case nono makes none, so there is only ateam's |
+| Lost output at the end | The bounded read after the exit. On macOS the master side reports end of file, on Linux an I/O error: both mean done |
+| Stdin closed while the command runs | The end-of-file character is sent once to the command's terminal |
+| A TUI that draws wrong | The size is set before the command starts, and the settings are copied, so the first frame has the right geometry |
+| Something unforeseen in a terminal program | `ATEAM_NO_PTY=1`, documented (below) |
+
+`ATEAM_NO_PTY=1` (owner, 2026-11-25: documented, in `ISOLATION.md` and `COMMANDS.md`):
+
+- What it does: the attended command is started as before this feature, on the user's own terminal and in its session. No relay.
+- When to use it: a terminal program misbehaves under a sandboxed `ateam chat` or `ateam shell` (wrong size, garbled display, keys that do not arrive, job control that differs) and you want to know whether the relay is the cause, or need to keep working until it is fixed.
+- What it costs: the launch has no session of its own. The broker then recognises callers by their ancestors only, and one whose parent has exited is refused on macOS. ateam says so in one line at the launch.
+- It does not apply to unattended runs, which have no terminal.
+
+How it is checked:
+
+- Unit tests, with a second pseudo-terminal standing in for the real one: the command sees a terminal and is its session leader; a resize arrives; the byte for Ctrl-C stops it; the exit code is returned; the stand-in's settings are back afterwards. Skipped where a pair cannot be opened (an agent's own sandbox may refuse it).
+- Linux, the agent, in the container, driven through `script` as before: `ateam shell --profile sandbox/fence`: prompt, a background job, `jobs`, `fg`, Ctrl-C, the exit code.
+- macOS, the owner, in a terminal: `ateam shell --profile sandbox/fence`: prompt, `vim`, Ctrl-C on a `sleep`, Ctrl-Z and `fg`, a window resize inside `vim`, `exit 3` gives 3, the terminal is usable afterwards. `ateam chat --profile sandbox/fence`: the agent's display, a resize, quitting. `ateam shell --profile sandbox/nono`: unchanged.
+- The mixed cases, both backends: `ateam run ... -- sh -c 'echo out; echo err >&2' | cat` (the pipe gets `out` only), `ateam run ... -- cat < file`, `ateam run ... -- sleep 100 | cat` stopped with Ctrl-C.
+- The identity experiment (step 0b) again through `ateam run`, both backends, with and without `| cat`: each of the four callers is in a session the launch owns or can prove.
+
+This is built before the broker (step 1 below) and stands on its own: it can be used and checked in `ateam shell` and `ateam chat` before anything depends on it.
+
+### Where the files live
+
+A project is self-contained (owner, 2026-11-24): with a project, the broker's files are in the project's `.ateam/`.
+
+| What | With a project | Without one |
+|---|---|---|
+| The list | Any layer: `~/.ateam/`, the project's `.ateam/ateam.hcl` or `.ateam/profiles/*.hcl`, a `--profile FILE`, `--outside` | The user layer, a file, the flag |
+| The socket | `.ateam/state/broker.PID.SEQ.sock` | `~/.ateam/state/sandbox/` |
+| The log | `.ateam/state/broker.log` | `~/.ateam/state/sandbox/broker.log` |
+
+- `.ateam/state/` is a new folder, for what ateam itself keeps and no agent reads. It is closed to a sandboxed session like everything in `.ateam` outside `runtime/`, `shared/`, `prompts/` and `cache/`. ateam creates it before the launch (on Linux `.ateam` is sealed and nothing can be created in it afterwards) and `ateam init` lists it in `.ateam/.gitignore`.
+- This is possible because the protection of `.ateam` is by entry, not all or nothing: `state.sqlite` and `logs/` already live there, closed to agents. Step 0 checked the socket there on Linux.
+- Why the backend profiles of launches are in `~/.ateam/state/sandbox/` today: `chat`, `run` and `shell` also work without a project, and one place was simpler. It is not a limit of the sandbox. They are not moved by this feature; moving them to `.ateam/state/` with a project is a separate small change, to decide.
+- `cache/` is open to agents because one role writes there: `project.discover_cmd` produces `.ateam/cache/test_quick.sh` and `tests_all.sh`, which later runs execute. Closing it means that role hands its scripts to ateam another way. Separate from this feature.
+
+The working folder of an outside command is the launch's: the project root inside a project.
+
+### Asking each time: second phase
+
+Left out of the first version (owner, 2026-11-24): there is no simple way that works everywhere.
+
+- The terminal of an `ateam chat` belongs to the agent: a question printed there breaks its display. An unattended run has no terminal to ask on.
+- Candidates for later: a second terminal (`ateam outside-approve`, lists the waiting requests and answers them; the same on macOS and Linux, over ssh, for unattended runs too); a desktop dialog (`osascript`, `zenity`: two implementations, none over ssh).
+- The first version is built so that this fits later: the broker decides each request in one place.
+
+## Log
+
+One line per request, JSON, appended to the log of the launch's state folder (`.ateam/state/broker.log` with a project):
+
+```json
+{"time":"2026-11-24T18:02:11Z","launch":41213,"profile":"ateam-dev","workdir":"/Users/x/projects/ateam","cwd":".","argv":["make","test-sandbox"],"entry":"make test-sandbox","decision":"allowed","exit":0,"seconds":212.4}
+```
+
+- `decision`: `allowed`, `refused: not listed`, `refused: working folder`. The second phase adds `asked` and the refusals by the user.
+- `launch` is the process id of the outer ateam; an unattended run also has `exec_id`.
+- A sandboxed command cannot read or change it: the folder is closed to it.
+- At the end of an attended launch, one line on stderr: how many ran, how many were refused, where the log is.
+- No command reads it in the first version: it is a plain file. The call database is not used in this version: these are not agent calls.
+
+## What a launch shows
+
+`--dry-run`, `ateam profile show` and the line printed at a launch list the entries, each with the profile it comes from:
+
+```
+outside    make test-sandbox (ateam-dev)
+outside    go test ./internal/sandboxpolicy/ * (ateam-dev)
+```
+
+`ateam profile export`: an exported profile runs without ateam, so it has no broker. `RULES.md` lists the entries under "not available in this export".
+
+## What this opens
+
+Said plainly, for the documentation too:
+
+- **An allowed command usually runs files the session can write.** `make test-sandbox` runs the project's `Makefile` and test code, in the writable working folder. A session that edits them and then asks for the command runs its own code outside the sandbox. An entry like this gives the session the user's own access. The list protects against accidents and against a session that does not try; the sandbox no longer protects against one that does.
+- Asking each time (second phase) limits this to what the user approves, if the user looks at what changed before answering.
+- An unattended run has nobody watching: the same list there is a wider grant than in a chat.
+- The output comes back to the session. A command that prints the environment or a credential file hands it over.
+- The command has the network and every file of the user.
+- What bounds the damage: the list is exact, the session cannot change it (profiles live where the sandbox cannot write), the environment is not the caller's, every request is logged.
+
+Not in this version, possible later:
+
+- Refusing or asking when files changed since the launch (`git status` of the working folder before the command).
+- Running the command in a clean checkout of a commit instead of the working folder.
+- Returning only the exit code and a summary, not the output.
+
+## Unattended runs
+
+Same feature, same list, same code path (owner, 2026-11-24). What differs from an attended launch:
+
+- The list comes from the profile only: the unattended commands have no `--outside` flag in the first version.
+- One socket per runner, shared by its runs. Requests of parallel runs are served at once.
+- Each run's child is started as a session leader, like every sandboxed command ("Who is calling"), so the log line carries the `exec_id` of the run that asked. This changes `internal/container/lifecycle.go` for sandbox containers: `make test-docker` by the owner, and a check that a cancelled run is still stopped as a whole (the signal goes to the process group, which a session leader also leads).
+- No closing line on stderr; the log is the record.
+- `ateam exec --dry-run` lists the entries as the attended commands do.
+
+## `ateam probe`
+
+- A new row when `ATEAM_BROKER` is set: the broker answers, and how many commands it allows. Always a `RISK`.
+- To coordinate with whoever maintains `internal/sandboxprobe/`. Not part of the first build.
+
+## Build steps
+
+Each step ends with what was run and by whom. A sandbox cannot start inside an agent's own sandbox: the real runs on macOS are the owner's.
+
+| # | Step | Check |
+|---|---|---|
+| 0 | Experiment, no feature code: see "Step 0" | Done, Linux and macOS |
+| 0b | Experiment: what the kernel says about a caller: see "Step 0b" | Done, Linux and macOS |
+| 1 | Every sandboxed command a session leader; the terminal relay for attended launches ("Who is calling", "The terminal relay") | As listed there. `cmd/sandbox_launch.go` and `internal/container/lifecycle.go` change: `make test-sandbox` on macOS and on meerdog and `make test-docker`, by the owner. Coordinate with whoever works on `ateam probe`, which also touches `cmd/sandbox_launch.go` |
+| 2 | `Policy.Sockets`, rendered by both backends, refused where it cannot be expressed; `checkFenceConfig` covers it | Unit tests; the Seatbelt profile fence generates |
+| 3 | Profile attribute and flag, composition, the load and plan checks, `--dry-run` and `profile show` | Unit tests; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox` |
+| 4 | The broker (new package, `internal/broker/`) and `ateam outside`: the caller's identity (a small file per system), matching, working folder, environment, streaming, exit code, interruption, the log | Unit tests against a broker in the same process, no sandbox needed; with `-race` |
+| 5 | Wiring, attended: start, socket in the policy, `ATEAM_BROKER`, stop, the closing line | A new probe suite, `outside`: an allowed command runs outside (it can read a path the sandbox excludes), a command not listed is refused, extra arguments are refused, another launch's socket is not reachable. Linux: `make test-sandbox-docker`, the agent. macOS: `make test-sandbox`, the owner |
+| 6 | Wiring, unattended: the broker in `buildSandboxContainer`, `exec_id` in the log | Unit tests; `ateam exec --dry-run`; `make test-docker` by the owner, since `cmd/runner_setup.go` and `internal/container/` change; one real `ateam exec` under each backend, the owner |
+| 7 | Docs: `ISOLATION.md`, `CONFIG.md`, `COMMANDS.md` (with `ATEAM_NO_PTY`), `SANDBOX_DIFFERENCES.md` (the socket row), the steps file | `make check-docs` |
+
+Later phases: see "Later".
+
+## Step 0: the socket experiment
+
+Scripts in `test_data/broker-experiment/` (not checked in). No feature code: ateam exports the backend profile with the two sockets opened as reads, and the script adds the backend's socket rule by hand.
+
+- Five sockets served outside the sandbox: one listed and one not, in the user's ateam directory and in the project's `.ateam/state/`; one in the working folder.
+- Inside: connect to each, try to remove the listed ones, try to create a file in `.ateam/state/`.
+
+Linux, fence, Debian container, as root, 2026-11-24 (`socket-experiment-in-docker.sh`):
+
+| Check | Result |
+|---|---|
+| The listed socket, user directory and project | Answered |
+| The other socket in the same folders | Not visible ("No such file") |
+| Removing a listed socket | Refused |
+| A socket in the working folder, not listed | Answered: fence has no socket rule on Linux, as known |
+| Creating a file in `.ateam/state/` | Succeeds inside and is thrown away: the real folder is unchanged after the run (the known Linux behaviour for a closed folder inside a writable one) |
+
+Same result with and without `allowUnixSockets`: on Linux the rule changes nothing.
+
+macOS, the owner, 2026-11-25, nono 0.82.0 and fence (`6ccb776`), `socket-experiment.sh nono fence`. Same result for both backends:
+
+| Check | Without the socket rule | With it |
+|---|---|---|
+| The listed socket, user directory and project | Refused | Answered |
+| The other socket in the same folders | Refused | Refused |
+| A socket in the working folder, not listed | Refused | Refused |
+| Removing a listed socket | Refused | Refused |
+| Creating a file in `.ateam/state/` | Refused | Refused |
+| Listing the two folders | Refused | Refused |
+
+Conclusions:
+
+- A Unix socket is the transport, under every backend. The file fallback is not needed.
+- macOS needs the rule and a readable path: a read opened on the socket is not enough. Linux needs only the path.
+- The socket can live in the project's `.ateam/state/`: a session reaches the listed one and nothing else there.
+- `Policy.Sockets` renders to `filesystem.unix_socket` (nono) and `network.allowUnixSockets` (fence); on Linux under fence to the read alone.
+
+## Step 0b: the caller's identity
+
+`test_data/broker-experiment/peer-experiment.sh`: a server outside the sandbox reports, for each caller inside, the PID the kernel gives, its session and its ancestors. Four callers: direct, in a new session, orphaned, orphaned in a new session. The script itself stands in for ateam as the root.
+
+macOS, the owner, 2026-11-25, from a terminal:
+
+| Caller | nono: session | nono: ancestors reach the root | fence: session | fence: ancestors reach the root |
+|---|---|---|---|---|
+| Direct | Its own (nono made it; the command is its leader) | Yes | The terminal's | Yes |
+| New session | A new one | Yes | A new one | Yes |
+| Orphan | The command's | No: only itself, under `launchd` | The terminal's | No |
+| Orphan, new session | A new one | No | A new one | No |
+
+Linux, fence, Debian container, as root, 2026-11-25 (the agent's rerun; the root is PID 1 there):
+
+| Caller | PID inside | PID the server sees | Session seen | Ancestors reach the root |
+|---|---|---|---|---|
+| Direct | 2 | 3626 | 3625 (`bwrap`'s, new) | Yes: 3626 > 3625 > 3624 > 3622 > 3596 > 1 |
+| New session | 39 | 3663 | 3663 | Yes, through 3626 |
+| Orphan | 41 | 3665 | 3625 | Yes: 3665 > 3625, re-parented to `bwrap` |
+| Orphan, new session | 43 | 3667 | 3667 | Yes: 3667 > 3625 |
+
+- The server gets the caller's real PID, not the one inside the namespace.
+- The owner's first run printed "MISSES the root" for the four: the script stopped walking before PID 1, which is the root in the container. Fixed, and rerun as above.
+
+Conclusions: in "Who is calling".
+
+## nono's command policies, compared
+
+nono has its own mediation (`command_policies` in its profile). Read: `nono profile guide` 0.82.0 and, in the checkout at `~/imports/nono` (`d4d1c774`, 2026-11-25), most of `docs/cli/features/tool-sandbox.mdx`. Not run, and its code not read.
+
+How it works: a shim on `PATH` hands a named command to nono's supervisor (it calls it the capability broker), which starts it in a fresh sandbox built for that command.
+
+What it has that the first version of our broker does not:
+
+- A sandbox per command, built from nothing: it does not inherit the session's grants.
+- Shims, and a refusal of the real program called by its full path (`deny_direct_exec_bypass`).
+- Rules on arguments and environment (`invocation_policy`), and `intercept` rules that answer, ask, or run a helper instead.
+- Chains: what a brokered command may call next, with a policy per caller (`can_use`, `from.<caller>`).
+- Approval backends: the terminal, an HTTP endpoint, a helper on a Unix socket (`docs/protocols/approval-webhook-v1.md`).
+- The program pinned by path, inode and digest, and refused when the session can write it or its folder.
+- Credentials the command never sees, injected by a proxy, with rules on method and path.
+- Limits on what a command may print back (`stdio`), and an audit record per decision.
+- The caller identified by ancestry, with a marker for callers that lost it: a cgroup per command on Linux; on macOS a session per brokered command, at the cost of that command having no terminal.
+
+What it cannot do: run a command with no sandbox. Nothing in what was read allows it, and a Seatbelt sandbox cannot start another. `make test-sandbox` fails the same way under it. And it is nono only: fence has nothing like it, and ateam supports nono on macOS only.
+
+### For whoever builds the broker
+
+Read nono's code before writing ours, and compare with this plan. The task is to take its design decisions and its test cases, not its code.
+
+| Subject | Where in `~/imports/nono` |
+|---|---|
+| User documentation of command mediation | `docs/cli/features/tool-sandbox.mdx`, `docs/cli/features/supervisor.mdx` |
+| Security model | `docs/cli/internals/security-model.mdx` |
+| Approval protocol | `docs/protocols/approval-webhook-v1.md` |
+| Policy, decisions, protocol, shim, environment | `crates/nono-cli/src/tool-sandbox/` (`policy.rs`, `command_policy_decision.rs`, `protocol.rs`, `shim.rs`, `env.rs`, `launch.rs`) |
+| Caller identity per system | `crates/nono-cli/src/tool-sandbox/platform/macos.rs`, `linux.rs` |
+| Tests to port as cases | `crates/nono-cli/tests/session_socket_auth.rs`, `tool_sandbox_shim_env.rs`, `socket_access_run.rs`; `tests/integration/test_commands.sh`, `test_child_tool_boundaries.sh` |
+| The orphan problem and its fix | Issue #1274, pull request #1737 |
+
+To look for in particular: how the peer is identified race-free; what the shim sends and what the broker recomputes itself; which environment variables are dropped; the exit codes; what is logged.
+
+## Remapping and rules: what to take from nono's syntax
+
+For the later step where an entry is more than an exact command (see "Later"). Not for the first version. The sketch is a direction to discuss, not a decided syntax.
+
+What nono has, and what it would be here:
+
+| nono | What it does | For ateam |
+|---|---|---|
+| `commands.<name>` | The name the session types is the key | Same: a block per name |
+| `executable` (absolute), `sha256` | Pins what the name runs | `executable`. A digest later |
+| `allow_writable_executable` | Accepts a program the session can write, per command | Our warning becomes an error with this as the way to accept it |
+| `sandbox { fs_read, network, ... }` | The command's own sandbox, written inline | `profile = "NAME"`: ateam already has profiles; `"outside"` for none |
+| `argv_prepend` | Arguments always put first | `prepend` |
+| `invocation_policy { default, deny, approve, allow }` | Decision by arguments. Fixed order: deny, approve, allow, default. Matchers `exact`, `prefix`, `contains` on the arguments after the name; `equals` on a variable; a `reason` | Same four, same order, same matchers. `ask` for `approve` |
+| `intercept [ { match, action } ]` | Ordered rules, first match wins. Actions: `passthrough`, `respond` (a fixed answer, nothing runs), `approve`, `exec` (a helper runs in place of the program, with the original arguments after its own), `capture`, `capture_credential` | `run = [...]` on a rule is `exec`: this is the remapping. `respond` is cheap and useful (`--version`). The capture actions belong to secrets |
+| A `sandbox` on an intercept rule | Another sandbox for the matched invocation | `profile` on a rule |
+| `environment { allow_vars, set_vars }`, `export_env` | What the command gets from the launch, fixed values, and what the caller may pass | `env`, `set_env`, `env_from_caller`. First version: nothing from the caller |
+| `can_use`, `from.<caller>` | Chains between brokered commands | Not at first. Needs the caller identified per command, which nono does with a session or a cgroup per command |
+| `stdio { max_bytes, on_limit }` | A limit on the output returned | Later; the first version returns everything |
+| `approval_backends` | Where a question goes | Later, "Asking each time" |
+| `daemon_pid_source` | Identifies a daemon that left the tree | Not needed |
+
+Two things to do differently:
+
+- **No ordered rules.** nono's `intercept` is first match wins. ateam's lists add up across profiles (`use`), where an order is fragile: a profile used later could shadow a deny. Every rule goes through the fixed order deny, ask, allow, default, and a remapping is an attribute of an allow or ask rule. Two rules that match the same call with different `run` are a load error.
+- **Profiles, not inline sandboxes.** nono writes each command's grants inside the command. Here the command names a profile, so the same rules, filters and checks apply, under nono or fence.
+
+Sketch:
+
+```hcl
+brokered "gh" {
+  executable = "/opt/homebrew/bin/gh"     # default: the first in the launch's PATH
+  profile    = "tools/gh"                 # the sandbox it runs in; "outside" for none
+  prepend    = ["--repo", "voidexpr/ateam"]
+  default    = "deny"
+
+  allow { prefix = ["issue", "list"] }
+  allow { prefix = ["issue", "view"] }
+  ask   { prefix = ["issue", "comment"] }
+  deny  { contains = ["--force"]  reason = "no forced operations" }
+
+  # remapping: another program answers this call, the original arguments follow
+  allow { prefix = ["auth", "switch"]  run = ["/usr/local/bin/gh-switch"]  profile = "tools/gh-auth" }
+  allow { exact = ["--version"]  respond = "gh (brokered)" }
+}
+
+brokered "sign" {                          # a name that exists only through the broker
+  run     = ["/usr/local/bin/minisign", "-S"]
+  profile = "tools/sign"
+  secrets = ["signing-key"]                # given to this command, never to the session
+  default = "allow"
+}
+```
+
+The short form stays, and means the same thing:
+
+```hcl
+outside_commands = ["make test-sandbox", "make test-probe"]
+
+# is
+brokered "make" {
+  profile = "outside"
+  default = "deny"
+  allow { exact = ["test-sandbox"] }
+  allow { exact = ["test-probe"] }
+}
+```
+
+Open, for that later step: the name of the block; whether a name without a shim is reachable only as `ateam outside -- NAME`; whether the real program is hidden from the session (an `exclude` of its path does it under both backends, which is nono's "deny direct exec" for free).
+
+## Later
+
+Direction (owner, 2026-11-25), not designed here. The first version must not close any of it.
+
+Our own broker, with nono as the model, rather than nono's:
+
+- ateam needs the broker anyway for the case nono cannot do.
+- The same profile must behave the same under nono and fence, and on Linux, where only fence works.
+- Phase 3 (secrets) wants ateam's own proxy with injection. Under fence that proxy already runs inside the ateam process.
+- What is left to add on top of the first version is small next to what the first version builds (identity, protocol, streaming, log). It is the same ideas written again, not a port of nono's code.
+
+Steps, in a likely order:
+
+1. **A sandbox of its own for a brokered command.** An entry names a profile instead of "outside"; the broker starts the command under it with the code a launch uses (`sandboxPrefix`), through nono or fence. This is the preferred form whenever the command can live in a sandbox; "outside" stays the last resort. Needs entries with attributes, so a block form beside the list:
+
+   ```hcl
+   brokered "gh" {
+     run     = ["gh"]                 # what the broker starts; may differ from the name (remapping)
+     profile = "tools/gh"             # its sandbox; "outside" for none
+     args    = "any"                  # or exact, later patterns
+   }
+   ```
+
+   `outside_commands = ["make test-sandbox"]` stays as the short form of an entry with `profile = "outside"` and exact arguments.
+2. **Shims.** A folder of links to `ateam`, first in the session's `PATH`, one per brokered name; ateam started under another name acts as `ateam outside -- NAME ARGS`. ateam already keeps such a link for itself (`.ateam/cache/bin/ateam`). As with nono, a shim is a convenience: `/usr/bin/gh` typed in full runs inside the session's sandbox, with the session's rights.
+3. **Asking each time**, modelled on nono's approval backends: the broker asks a helper over a Unix socket the sandbox cannot reach; the helper is a second terminal (`ateam outside-approve`) or a desktop dialog. Same order of decisions as nono: deny, approve, allow, default.
+4. **Secrets** (phase 3 of the design file). Owner, 2026-11-25:
+   - First phase: unchanged, secrets stay in the keychain.
+   - Then: secrets encrypted at rest, a passphrase asked when ateam starts, decrypted only in the memory of the outer ateam, and given where needed. Core dumps and other indirect exposure are accepted for now.
+   - The broker is where they are used: a brokered command (`sign`, `decrypt`, `encrypt`) works with a key on behalf of the session, and the session gets the result, never the key. The outer ateam already holds the process that outlives the sandbox and knows who is calling.
+   - Same for a token: the brokered command or the proxy gets it, the session does not.
+5. **Raw nono command policies**, as a way to reach what ateam does not model (its `gh` example): a profile attribute that passes a `command_policies` block to nono as written, refused under fence. Cheap, nono only, and outside the "same on every backend" rule, so it must say so at launch.
+
+What the first version does so that these fit: the broker's decision for a request is one function that returns how to run it (today always "outside"); the protocol sends a name and arguments, not a shell line; the client works when started under another name.
+
+## Decided
+
+Owner, 2026-11-24:
+
+| Subject | Decision |
+|---|---|
+| `outside_commands` in a project-supplied profile | Accepted from the start |
+| Unattended runs | Have the feature, with the same code path |
+| Asking each time | Second phase |
+| A program the session can replace | A warning that explains the case. An error with an option, later |
+| Entry syntax | Exact words. No `*` until a case needs it |
+| Names | `outside_commands`, `--outside`, `ateam outside`: to try |
+| Where the socket and the log live | In the project's `.ateam/state/` with a project |
+| Several launches in one folder (2026-11-25) | Supported: one broker per ateam process, goroutines |
+| nono's command policies (2026-11-25) | Not used for this. Our own broker, nono as the model; see "Later" |
+| Who is calling (2026-11-25) | Sessions first, the process tree where a session does not answer |
+| A session per unattended run (2026-11-25) | Yes, in the first version; `make test-docker` is not a problem |
+| A terminal relay for attended launches (2026-11-25) | In the first version, built first |
+| Opening the pseudo-terminal (2026-11-25) | Our own lines on `x/sys/unix`; `creack/pty` if that costs too many bugs |
+| `ATEAM_NO_PTY=1` (2026-11-25) | Yes, and documented with when to use it |
+| Redirected streams (2026-11-25) | No difference: every sandboxed command gets its own session; the relay covers only the streams that are terminals |
+
+## To decide
+
+| # | Question | Proposed |
+|---|---|---|
+| 1 | Listing: `ateam outside` without a command | As written, no `--list` and no second verb |
+| 2 | `.ateam/state/` as the name of the new folder | As written |
+| 3 | Moving the launches' backend profiles to `.ateam/state/` with a project | Not in this feature |
+| 4 | The working folder of the command | The launch's working folder or below; nothing else |
+| 5 | The output | Streamed back in full |
+| 6 | `outside_commands` on a `none` container | Ignored with one line |
+| 7 | The log | A JSON-lines file; no command to read it in the first version |
+| 8 | stdin and a terminal for the command | Not in the first version |
+| 9 | Socket named after the session | Not now: `ATEAM_BROKER` locates it |

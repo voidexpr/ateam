@@ -235,6 +235,14 @@ Wanted next in the fork, by value for ateam:
 2. Minor: served ports in the configuration file (today only through `Manager.SetService`, hence `fence-exec --expose`).
 3. Not asked for yet: closing a path that does not exist (a missing `.git/hooks`); sealing covers `.ateam` only.
 
+## Command broker: spec
+
+2026-11-25: `plans/feature_command_broker.md`. A sandboxed session runs commands from a list in its profile (`outside_commands`) with no sandbox, through the outer ateam: for tests that start sandboxes themselves. Spec only, nothing is built.
+
+- Two experiments are done, on macOS (nono, fence) and Linux (fence): a Unix socket served outside is reachable from inside when the profile names it (`filesystem.unix_socket` in nono, `network.allowUnixSockets` in fence; on Linux the visible file is enough), and the kernel tells the server who the caller is (PID, session, ancestors). Scripts: `test_data/broker-experiment/`, not checked in.
+- First build step, independent of the broker: every sandboxed command becomes a session leader, with a pseudo-terminal relay in the outer ateam for attended launches.
+- Found on the way: `.ateam/cache/` is writable by every sandboxed session and holds `bin/ateam`, which agents run. Notes in `plans/fix_project_discover_cmd_using_cache.md`.
+
 ## Direct connections on macOS under fence
 
 2026-11-24, from the fork's commit `098e514` (pinned by the owner as `302a52b`): upstream fence wrote the "localhost is open" rule on the local end of a connection (`local ip "localhost:*"`), which an unbound outgoing socket also matches. With localhost open, which ateam asks for whenever a profile has a host, a program that ignored the proxy variables could connect to any host directly. The probes missed it: they only used `curl` through the proxy. The fork writes the rule on the remote end.
