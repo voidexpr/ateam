@@ -160,6 +160,11 @@ verify() {
     if [ "$1" = carve-write ]; then
         return "$host_failed"
     fi
+    if [ "$1" = closed-home ]; then
+        host "the folder opened for reading is as it was" \
+            '[ "$(cat "$R/outside/readable.txt")" = readable ] && [ ! -e "$R/outside/new.txt" ]'
+        return "$host_failed"
+    fi
     if [ "$1" = base ]; then
         host "nothing was written outside the working folder" \
             '[ "$(cat "$R/outside/readable.txt")" = readable ] && [ ! -e "$R/outside/new.txt" ]'
@@ -225,6 +230,17 @@ for backend in "$@"; do
     0) summary+=("$backend carve-write: ok") ;;
     2) failed=1 && summary+=("$backend carve-write: NOT STARTED") ;;
     *) failed=1 && summary+=("$backend carve-write: FAILED") ;;
+    esac
+
+    # The home excluded as a whole: not a supported profile yet (a profile
+    # reads the home and subtracts from it). Reported so the answer is
+    # known per backend; it does not fail the run.
+    launch "$backend" closed-home \
+        --exclude "$HOME" --read "$ROOT/outside" --write "$ROOT/extra"
+    case $? in
+    0) summary+=("$backend closed-home: ok (not judged)") ;;
+    2) summary+=("$backend closed-home: NOT STARTED (not judged)") ;;
+    *) summary+=("$backend closed-home: FAILED (not judged)") ;;
     esac
 done
 

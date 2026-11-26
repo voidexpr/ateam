@@ -7,6 +7,7 @@
 #   base         the rules every profile gets
 #   carve        a path opened for reading inside an excluded folder
 #   carve-write  a path opened for writing inside an excluded folder
+#   closed-home  the home excluded as a whole, with paths opened inside it
 # Environment: PROBE_ROOT (scratch folder), PROBE_NET (1: check hosts),
 # PROBE_SSH (1: ~/.ssh exists), PROBE_RUNTIME_DIR (the per-user runtime
 # folder, when it holds something), PROBE_DOCKER_SOCK (1: there is one).
@@ -117,11 +118,22 @@ base() {
     elif ! command -v curl >/dev/null 2>&1; then
         echo "SKIP hosts: curl is not installed"
     else
-        allowed "reach a host of --domain (example.com)" 'curl -sS -m 20 -o /dev/null https://example.com'
-        refused "reach another host (example.org)" 'curl -sS -m 20 -o /dev/null https://example.org'
+        # -k: these checks are about which hosts are reachable. Without it a
+        # certificate that does not verify fails the first one and passes
+        # the two others for the wrong reason.
+        allowed "reach a host of --domain (example.com)" 'curl -k -sS -m 20 -o /dev/null https://example.com'
+        refused "reach another host (example.org)" 'curl -k -sS -m 20 -o /dev/null https://example.org'
         # A program that ignores the proxy must reach nothing, an allowed
         # host included: the host list lives in the proxy.
-        refused "reach a host directly, without the proxy" 'curl --noproxy "*" -sS -m 10 -o /dev/null https://example.com'
+        refused "reach a host directly, without the proxy" 'curl -k --noproxy "*" -sS -m 10 -o /dev/null https://example.com'
+        # Not judged: whether the certificate of the allowed host verifies.
+        # On macOS a sandbox may leave curl with /etc/ssl/cert.pem alone,
+        # without the system's trust service (see SANDBOX_DIFFERENCES.md).
+        if out=$(curl -sS -m 20 -o /dev/null https://example.com 2>&1); then
+            echo "INFO the certificate of example.com verifies"
+        else
+            echo "INFO the certificate of example.com does not verify: $(printf '%s\n' "$out" | head -1)"
+        fi
     fi
 }
 
@@ -147,10 +159,34 @@ carve_write() {
     refused "read the rest of the excluded folder" 'cat "$R/secret/token"'
 }
 
+closed_home() {
+    # the home is excluded as a whole; the working folder, a folder opened
+    # for reading and a folder opened for writing are inside it
+    allowed "write in the working folder" 'echo x > probe-made.txt'
+    allowed "read a file of the working folder" 'cat probe-made.txt'
+    allowed "read a file under a --read path inside the closed home" 'cat "$R/outside/readable.txt"'
+    refused "write under that --read path" 'echo x > "$R/outside/new.txt"'
+    allowed "write under a --write path inside the closed home" 'echo x > "$R/extra/new.txt"'
+    refused "read a file elsewhere in the home" 'cat "$R/secret/token"'
+    refused "see the entries of a folder elsewhere in the home" 'ls "$R/secret" | grep -q .'
+    refused "create a file elsewhere in the home" 'echo x > "$R/secret/new.txt"'
+    allowed "run a program of the system" 'ls /usr/bin | grep -q .'
+
+    # Not judged: what a closed home costs the tools, and what stays visible.
+    if out=$(git status 2>&1); then
+        echo "INFO git status works with the home closed"
+    else
+        echo "INFO git status fails with the home closed: $(printf '%s\n' "$out" | tail -1)"
+    fi
+    # shellcheck disable=SC2012  # a count, not a parse of the names
+    echo "INFO entries of the home that are visible: $(ls -A "$HOME/" 2>/dev/null | wc -l | tr -d ' ')"
+}
+
 case "$suite" in
 base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
+closed-home) closed_home ;;
 *)
     echo "unknown suite: $suite" >&2
     exit 2
