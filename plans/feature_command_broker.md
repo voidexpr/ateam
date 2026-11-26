@@ -251,10 +251,10 @@ Other points from the note:
 
 ### The socket
 
-- A Unix socket in the state folder of the launch (see "Where the files live"): `broker.PID.SEQ.sock`, PID being the ateam process, mode 0600, removed when the broker stops. Left-over ones are pruned at the next launch.
-- That folder is closed to the sandbox. The socket alone is opened inside it for this launch. This is the first barrier; "Who is calling" is the second, and the one that holds when a launch can see the folder.
+- A Unix socket in the instance folder of the launch (see "Where the files live"): `INSTANCE/broker.sock`, mode 0600. The folder is removed when the broker stops; one whose ateam process is gone is pruned at the next launch.
+- The state folder is closed to the sandbox. The launch's own instance folder alone is opened inside it, read-only; the other instances' folders stay closed. This is the first barrier; "Who is calling" is the second, and the one that holds when a launch can see the folder.
 - The caller finds it through `ATEAM_BROKER`. The variable only locates the socket: it proves nothing, and a copied value gives another process no access.
-- Second way to find it (owner's idea, 2026-11-25): a name after the launch's session (`broker.SID.sock`, a link to the socket), which a caller finds with `getsid` and no variable. Every launch now has a session of its own, so the name exists for all of them. It does not help a caller in an inner session (`bwrap`, nono's terminal, a tool that made its own), which is why the variable stays the first way. It is needed for a caller whose environment was emptied: see "When a call is not served". Proposed for the first version, since without it that case fails in a misleading way.
+- Second way to find it (owner's idea, 2026-11-25): a link named after the launch's session (`session.SID`, pointing to the instance folder), which a caller finds with `getsid` and no variable. Every launch now has a session of its own, so the name exists for all of them. It does not help a caller in an inner session (`bwrap`, nono's terminal, a tool that made its own), which is why the variable stays the first way. It is needed for a caller whose environment was emptied: see "When a call is not served". Proposed for the first version, since without it that case fails in a misleading way.
 - A socket path is limited to about 104 bytes on macOS and 108 on Linux. A longer one (a project deep in the tree) is an error at launch that names the path. If this happens in practice: the socket goes to the user's ateam directory for that launch.
 - Not TCP on localhost: on macOS localhost is open as a whole or not at all, and every local process could reach the port.
 - Not a folder of request files watched by the outer ateam: it needs no socket rule, but streaming and interruption become polling.
@@ -344,8 +344,17 @@ A project is self-contained (owner, 2026-11-24): with a project, the broker's fi
 | What | With a project | Without one |
 |---|---|---|
 | The list | Any layer: `~/.ateam/`, the project's `.ateam/ateam.hcl` or `.ateam/profiles/*.hcl`, a `--profile FILE`, `--outside` | The user layer, a file, the flag |
-| The socket | `.ateam/state/broker.PID.SEQ.sock` | `~/.ateam/state/sandbox/` |
-| The log | `.ateam/state/broker.log` | `~/.ateam/state/sandbox/broker.log` |
+| The instance folder | `.ateam/state/INSTANCE/` | `~/.ateam/state/sandbox/INSTANCE/` |
+| The socket | `INSTANCE/broker.sock` | The same, there |
+| Shims, second phase | `INSTANCE/shims/` | The same, there |
+| The log | `.ateam/state/broker.log`, one file, each line with its instance | `~/.ateam/state/sandbox/broker.log` |
+
+One instance folder per broker (owner, 2026-11-25), so that several runs in one project work at the same time with different lists:
+
+- `INSTANCE` is `PID.SEQ`: the ateam process and the number of the sandbox profile it rendered. Two `ateam chat` in one project are two processes. One `ateam code` whose roles use different profiles is one process with several numbers. The runs of one runner share an instance: same profile, same list.
+- Everything that belongs to one list lives there: the socket now, the shims later. A shim folder per instance is what lets two launches put different names first in `PATH`.
+- A launch sees its own instance folder and no other. With the caller's identity checked as well, a launch cannot use another's list even when it can see the whole `.ateam/` (`agent/ateam`).
+- The log is shared and append-only, one whole line per write.
 
 - `.ateam/state/` is a new folder, for what ateam itself keeps and no agent reads. It is closed to a sandboxed session like everything in `.ateam` outside `runtime/`, `shared/`, `prompts/` and `cache/`. ateam creates it before the launch (on Linux `.ateam` is sealed and nothing can be created in it afterwards) and `ateam init` lists it in `.ateam/.gitignore`.
 - This is possible because the protection of `.ateam` is by entry, not all or nothing: `state.sqlite` and `logs/` already live there, closed to agents. Step 0 checked the socket there on Linux.
@@ -408,11 +417,11 @@ Served, but not as a terminal program would expect: the command has no stdin and
 One line per request, JSON, appended to the log of the launch's state folder (`.ateam/state/broker.log` with a project):
 
 ```json
-{"time":"2026-11-24T18:02:11Z","launch":41213,"profile":"ateam-dev","workdir":"/Users/x/projects/ateam","cwd":".","asked":["make","test-sandbox"],"run":["make","test-sandbox"],"entry":"make test-sandbox","decision":"allowed","exit":0,"seconds":212.4}
+{"time":"2026-11-24T18:02:11Z","instance":"41213.1","profile":"ateam-dev","workdir":"/Users/x/projects/ateam","cwd":".","asked":["make","test-sandbox"],"run":["make","test-sandbox"],"entry":"make test-sandbox","decision":"allowed","exit":0,"seconds":212.4}
 ```
 
 - `decision`: `allowed`, `refused: not listed`, `refused: working folder`. The second phase adds `asked` and the refusals by the user.
-- `launch` is the process id of the outer ateam; an unattended run also has `exec_id`.
+- `instance` names the broker (`PID.SEQ`); an unattended run also has `exec_id`.
 - A sandboxed command cannot read or change it: the folder is closed to it.
 - At the end of an attended launch, one line on stderr: how many ran, how many were refused, where the log is.
 - No command reads it in the first version: it is a plain file. The call database is not used in this version: these are not agent calls.
@@ -673,7 +682,12 @@ Steps, in a likely order:
    ```
 
    `outside_commands = ["make test-sandbox"]` stays as the short form of an entry with `profile = "outside"` and exact arguments.
-2. **Shims.** A folder of links to `ateam`, first in the session's `PATH`, one per brokered name; ateam started under another name acts as `ateam outside -- NAME ARGS`. ateam already keeps such a link for itself (`.ateam/cache/bin/ateam`). As with nono, a shim is a convenience: `/usr/bin/gh` typed in full runs inside the session's sandbox, with the session's rights.
+2. **Shims**, shortly after the first version (owner, 2026-11-25), ahead of the other steps here. The session types `make test-sandbox`, not `ateam outside -- make test-sandbox`.
+   - `INSTANCE/shims/`: one link to `ateam` per first word of an entry (`make`, `release-notes`, `db-shell`), first in the session's `PATH`. Per instance, read-only for the session. Not `.ateam/cache/bin/`, which sessions can write.
+   - ateam started under another name asks the broker whether the call is an entry. Yes: it is served. No: the shim runs the real program in place, the next one in `PATH`, inside the sandbox. `make build` keeps working.
+   - A name that exists only through the broker (`release-notes`) becomes a command of the session.
+   - As with nono, a shim is a convenience: `/usr/bin/make test-sandbox` typed in full runs inside the sandbox and fails as today. A caller with an emptied environment has no shim either. To make a program reachable only through the broker, `exclude` its path.
+   - Cost: a round trip to the broker for every call of a shimmed name, also the ones that fall through.
 3. **Asking each time**, modelled on nono's approval backends: the broker asks a helper over a Unix socket the sandbox cannot reach; the helper is a second terminal (`ateam outside-approve`) or a desktop dialog. Same order of decisions as nono: deny, approve, allow, default.
 4. **Secrets** (phase 3 of the design file). Owner, 2026-11-25:
    - First phase: unchanged, secrets stay in the keychain.
@@ -705,6 +719,8 @@ Owner, 2026-11-24:
 | Opening the pseudo-terminal (2026-11-25) | Our own lines on `x/sys/unix`; `creack/pty` if that costs too many bugs |
 | `ATEAM_NO_PTY=1` (2026-11-25) | Yes, and documented with when to use it |
 | `--outside` on unattended commands (2026-11-25) | Yes |
+| Several runs in one project, different lists (2026-11-25) | First version: an instance folder per broker, `.ateam/state/INSTANCE/` |
+| Shims (2026-11-25) | Second phase, shortly after the first; in `INSTANCE/shims/` |
 | Remapping (2026-11-25) | In the first version, as `ASKED => RUN` in the list. Secret substitution later |
 | User documentation (2026-11-25) | A new `OUTSIDE_COMMANDS.md`, a work item of the build |
 | Redirected streams (2026-11-25) | No difference: every sandboxed command gets its own session; the relay covers only the streams that are terminals |
