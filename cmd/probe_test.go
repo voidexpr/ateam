@@ -59,6 +59,7 @@ func TestProbePolicyNeedsNoSandbox(t *testing.T) {
 
 func TestProbeChecksOfAProfile(t *testing.T) {
 	work := launchFixture(t)
+	t.Setenv("SHELL", "/bin/zsh")
 	o := &probeOptions{launch: launchFlags{
 		profiles: []string{"dev/go"}, write: []string{"~/scratch", "~/.claude"}, exclude: []string{"~/private"},
 		domains: []string{"example.net"}, listen: []string{"3000"},

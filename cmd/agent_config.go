@@ -10,6 +10,7 @@ import (
 
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/secret"
 	"github.com/spf13/cobra"
 )
@@ -404,24 +405,16 @@ func validateLocalPath(path string) error {
 	if err != nil {
 		return fmt.Errorf("cannot validate path: %w", err)
 	}
-	abs = filepath.Clean(abs)
 	// Resolve symlinks so a link to $HOME or ~/.claude is also caught.
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	home = filepath.Clean(home)
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
-		home = resolved
-	}
+	// RealPath also resolves a path that does not exist yet: ~/.claude
+	// before the first login, under a home that is reached through a link.
+	abs = sandboxpolicy.RealPath(filepath.Clean(abs))
+	home = sandboxpolicy.RealPath(filepath.Clean(home))
 
 	if abs == home {
 		return fmt.Errorf("--path must not be your home directory (%s) — this would overwrite ~/.claude and ~/.claude.json", home)
 	}
-	claudeDir := filepath.Join(home, ".claude")
-	if resolved, err := filepath.EvalSymlinks(claudeDir); err == nil {
-		claudeDir = resolved
-	}
-	if abs == claudeDir {
+	if abs == sandboxpolicy.RealPath(filepath.Join(home, ".claude")) {
 		return fmt.Errorf("--path must not be ~/.claude — this would pollute your Claude config directory")
 	}
 	return nil
