@@ -420,6 +420,7 @@ Each step ends with what was run and by whom. A sandbox cannot start inside an a
 | 0b | Experiment: what the kernel says about a caller: see "Step 0b" | Done, Linux and macOS |
 | 0c | Measurement under real agents: session and ancestors of a tool call under `ateam chat` with Claude Code and with Codex, both backends: in the foreground, in the agent's own background mode, as `cmd &`. Two launches from one terminal in one project: each refuses the other's caller. A root that exits and a reused PID: nothing is accepted for it | The owner, with scripts the agent writes: it needs real agent sessions outside a sandbox |
 | 1 | Refactoring, no behaviour change: one constructor for containers; named questions on the container configuration in place of `IsSandboxBackend` (enforces the profile's rules, runs on host paths, needs secrets up front); planning a launch separated from starting it; one definition of the profile and rule flags for attended and unattended commands, which gives the unattended ones `--read`, `--write`, `--domain` and the rest | Unit tests; `make test-cli`; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox`; `make test-docker` and `make test-sandbox` by the owner |
+| 1b | The git check after an unattended command ("Attended and unattended: one construction") | Unit tests; one real `ateam exec` under each backend whose agent is asked to write a hook: the owner |
 | 2 | `Policy.Sockets`, rendered by both backends, refused where it cannot be expressed; `checkFenceConfig` covers it | Unit tests; the Seatbelt profile fence generates |
 | 3 | Profile attribute and flag, the `ASKED => RUN` form, composition, the load and plan checks, `--dry-run` and `profile show` | Unit tests; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox` |
 | 4 | The broker (new package, `internal/broker/`) and `ateam outside`: the caller's identity (a small file per system, with a lookup of the run's root given from outside), matching, working folder, environment, streaming, exit code, interruption, the log | Unit tests against a broker in the same process, no sandbox needed; with `-race` |
@@ -427,7 +428,7 @@ Each step ends with what was run and by whom. A sandbox cannot start inside an a
 | 6 | Wiring, unattended: the broker started from `Container.Prepare`, the root and `exec_id` read from the call database | Unit tests; `ateam exec --dry-run`; `make test-docker` by the owner, since `cmd/runner_setup.go` and `internal/container/` change; one real `ateam exec` under each backend, the owner |
 | 7 | Docs: a new `OUTSIDE_COMMANDS.md` (syntax, remapping, when a call is not served with the reasons for the macOS refusal, the log, what this opens), linked from `ISOLATION.md`, `CONFIG.md` and `COMMANDS.md`; `SANDBOX_DIFFERENCES.md` (the socket row); the steps file | `make check-docs` |
 
-Later phases: see "Later".
+Later phases: see "Later". After the shims: the shared construction of attended and unattended launches, read again ("Attended and unattended: one construction").
 
 ## Step 0: the socket experiment
 
@@ -802,8 +803,28 @@ Owner, 2026-11-25:
 | B | No session leader for unattended runs | Yes |
 | C | One container constructor and named questions instead of `IsSandboxBackend`, before the broker | Yes: build step 1 |
 | D | Rule flags on unattended commands | The whole attended set, one definition. In general attended and unattended launches are to be as alike as possible |
-| E | The git check after an unattended run, and one way to start a process for both kinds | Open: explained to the owner, not decided |
+| E | The git check after an unattended run, and one way to start a process for both kinds | The git check: yes, for unattended commands too. The start: two paths may stay (attended commands need no runner), but built the same way, so that a feature applies to both without thinking about each. See "Attended and unattended: one construction" |
 | F | Terminal multiplexers | Closed by default on every system, also when a profile opens Unix sockets: tmux, Herdr, Rex. Important: the owner works in Herdr. See below |
+
+### Attended and unattended: one construction
+
+The rule (owner, 2026-11-25): **a sandbox feature applies to attended and unattended launches by default.** It is written once, against what both share. One kind is left out only for a stated reason, and the reason is written where the feature is.
+
+- The two may keep different code paths to start a process: an attended command has no runner, no pool, no call database row.
+- What they must share is the construction: from a profile and the flags to one description of a launch (the policy, the backend file, the command prefix, the environment, what starts before the command and what is checked after it). Each path then only executes that description.
+- Today they share the policy and the prefix (`buildSandboxPolicy`, `sandboxPrefix`). They do not share the flags (S5), the checks after the run (S3), or anything that must start with the launch (the broker would be the first).
+
+In the build:
+
+- Step 1 does the part the broker needs: planning separated from starting, one flag set.
+- Step 1b adds the git check to unattended commands.
+- A later step, after the broker and the shims: read both paths again and move what is still written twice into the shared construction. Its test is the next sandbox feature: it should need no line that names "attended" or "unattended".
+
+The git check for unattended commands, as planned:
+
+- Same check as today's attended one (`sandboxpolicy.SnapshotGit`): `.git/config` and `.git/hooks` of the working folder, copied before and compared after; a change is listed, the copy is kept, the command exits non-zero.
+- Once per ateam command, around all its runs, not once per run: the runs of a command share one working folder and may run at the same time, so a change cannot be attributed to one of them. It is done where the command builds its runners, in `cmd/`; the runner does not learn about it.
+- It applies when the container is a sandbox backend, as for attended launches.
 
 ### Terminal multiplexers: closed by default
 
@@ -853,6 +874,7 @@ Owner, 2026-11-24:
 | The relay's details: opening the pair, `ATEAM_NO_PTY=1` (2026-11-25) | Deferred with the relay |
 | `--outside` on unattended commands (2026-11-25) | Yes |
 | Several runs in one project, different lists (2026-11-25) | First version: an instance folder per broker, `.ateam/state/INSTANCE/` |
+| Attended and unattended (2026-11-25) | A feature applies to both by default; one construction, two ways to start. The git check also after unattended commands |
 | Shims (2026-11-25) | Second phase, shortly after the first; in `INSTANCE/shims/` |
 | Remapping (2026-11-25) | In the first version, as `ASKED => RUN` in the list. Secret substitution later |
 | User documentation (2026-11-25) | A new `OUTSIDE_COMMANDS.md`, a work item of the build |
@@ -870,4 +892,3 @@ Owner, 2026-11-24:
 | 6 | `outside_commands` on a `none` container | Ignored with one line |
 | 7 | The log | A JSON-lines file; no command to read it in the first version |
 | 8 | stdin and a terminal for the command | Not in the first version |
-| 9 | The git check after an unattended run, and one start path for attended and unattended (E of the second review) | Open |
