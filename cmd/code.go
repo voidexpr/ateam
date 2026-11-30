@@ -425,7 +425,8 @@ func checkDockerInDocker(env *root.ResolvedEnv, supervisorProfile, subRunProfile
 		if profileName == "" {
 			return false
 		}
-		_, _, cc, err := rtCfg.ResolveProfile(profileName)
+		// As a run resolves it: one profile or several composed.
+		_, _, cc, _, err := resolveRunProfile(rtCfg, profileName, noRules)
 		if err != nil {
 			return false
 		}

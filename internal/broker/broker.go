@@ -36,6 +36,11 @@ const RefusedExit = 126
 // (104 bytes on macOS, 108 on Linux, with the final NUL).
 const maxSocketPath = 103
 
+// defaultRequestWait is how long a caller has to send its request once
+// connected. A client sends it at once; a connection that says nothing is
+// refused and closed.
+const defaultRequestWait = 10 * time.Second
+
 // defaultGrace is how long an interrupted command gets between SIGTERM
 // and SIGKILL.
 const defaultGrace = 10 * time.Second
@@ -88,6 +93,9 @@ type Config struct {
 	// Grace is how long an interrupted command gets to stop; 0 for the
 	// default.
 	Grace time.Duration
+	// RequestWait is how long a caller has to send its request; 0 for the
+	// default.
+	RequestWait time.Duration
 
 	// lookup and self replace the kernel and this process in tests.
 	lookup processes
@@ -144,6 +152,9 @@ func Listen(path string, cfg Config) (*Broker, error) {
 	}
 	if cfg.Grace == 0 {
 		cfg.Grace = defaultGrace
+	}
+	if cfg.RequestWait == 0 {
+		cfg.RequestWait = defaultRequestWait
 	}
 	workDir, err := filepath.EvalSymlinks(cfg.WorkDir)
 	if err != nil {
@@ -247,7 +258,11 @@ func (b *Broker) serve(conn net.Conn) {
 	}
 
 	var req request
+	_ = conn.SetReadDeadline(time.Now().Add(b.cfg.RequestWait))
 	unreadable := json.NewDecoder(conn).Decode(&req) != nil
+	// Only the request is timed: a command runs as long as it takes, and
+	// the caller going away is seen by a read that must not time out.
+	_ = conn.SetReadDeadline(time.Time{})
 	// A shim asks for every call of its name. One that is no entry is not
 	// a request to run outside: it is answered whoever asks (the caller
 	// then runs the real program, in its sandbox) and not logged.

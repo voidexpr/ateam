@@ -423,7 +423,7 @@ ateam login -- --help              # pass args to the CLI's login command
 | `--agent NAME` | Pick an agent block directly |
 | `--dry-run` | Show what would be executed without running |
 
-The agent is chosen the way a run chooses it (`--agent`, else `--profile`, else `ateam.hcl`). Its `config_dir` is resolved like the runner does (`~` expanded, relative paths under `.ateam/` or `~/.ateam/`) and exported as `CLAUDE_CONFIG_DIR` (claude) or `CODEX_HOME` (codex); with no `config_dir`, the CLI's own default directory is used. The agent's `env` map is applied and the credential env vars that would shadow a stored login (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are removed, then `claude auth login` or `codex login` runs, followed by the CLI's auth status. The first line of output names the agent and what selected it, so re-login after an expiry needs no guessing.
+The agent is chosen the way a run chooses it (`--profile`, with `--agent` on top when both are given; `--agent` alone; else `ateam.hcl`). Its `config_dir` is resolved like the runner does (`~` expanded, relative paths under `.ateam/` or `~/.ateam/`) and exported as `CLAUDE_CONFIG_DIR` (claude) or `CODEX_HOME` (codex); with no `config_dir`, the CLI's own default directory is used. The agent's `env` map is applied and the credential env vars that would shadow a stored login (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are removed, then `claude auth login` or `codex login` runs, followed by the CLI's auth status. The first line of output names the agent and what selected it, so re-login after an expiry needs no guessing.
 
 ### `ateam claude`
 

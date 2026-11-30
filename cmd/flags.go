@@ -33,10 +33,15 @@ type profileList struct{ dst *string }
 func (p *profileList) String() string { return *p.dst }
 func (p *profileList) Type() string   { return "string" }
 func (p *profileList) Set(value string) error {
-	if *p.dst != "" && value != "" {
-		value = *p.dst + "," + value
+	// An empty value (an unset shell variable) adds nothing: it must not
+	// clear the profiles given before it.
+	switch {
+	case value == "":
+	case *p.dst == "":
+		*p.dst = value
+	default:
+		*p.dst += "," + value
 	}
-	*p.dst = value
 	return nil
 }
 

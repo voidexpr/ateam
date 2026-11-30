@@ -89,8 +89,14 @@ profile "shared" {
 	if _, err := resolveLoginTarget(env, rtCfg, "", "nope"); err == nil {
 		t.Error("unknown agent must error")
 	}
-	if _, err := resolveLoginTarget(env, rtCfg, "shared", "shared"); err == nil {
-		t.Error("--profile with --agent must error")
+	// --agent on top of --profile, and profiles composed, as for a run.
+	got, err = resolveLoginTarget(env, rtCfg, "shared", "codex-home")
+	if err != nil || got.Agent.Name != "codex-home" {
+		t.Errorf("--profile with --agent: got %+v, %v", got.Agent, err)
+	}
+	got, err = resolveLoginTarget(env, rtCfg, "default,shared", "")
+	if err != nil || got.Agent.Name != "shared" {
+		t.Errorf("composed profiles: got %+v, %v", got.Agent, err)
 	}
 }
 

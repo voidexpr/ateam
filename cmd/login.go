@@ -58,18 +58,20 @@ type loginTarget struct {
 	ConfigDir string // absolute config dir; "" when the agent uses the CLI's own default
 }
 
-// resolveLoginTarget picks the agent the way a run would (--agent, then
-// --profile, then the project's default profile) and resolves its
-// config_dir. env may be nil (no org or project found).
+// resolveLoginTarget picks the agent the way a run would (--profile with
+// --agent on top, --agent alone, then the project's default profile) and
+// resolves its config_dir. env may be nil (no org or project found).
 func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFlag, agentFlag string) (loginTarget, error) {
 	var (
 		ac     *runtime.AgentConfig
 		source string
 	)
+	onTop, shorthand, err := agentOnProfile(profileFlag, agentFlag, noRules)
+	if err != nil {
+		return loginTarget{}, err
+	}
 	switch {
-	case profileFlag != "" && agentFlag != "":
-		return loginTarget{}, fmt.Errorf("--profile and --agent are mutually exclusive")
-	case agentFlag != "":
+	case shorthand:
 		a, ok := rtCfg.Agents[agentFlag]
 		if !ok {
 			return loginTarget{}, fmt.Errorf("unknown agent %q", agentFlag)
@@ -83,7 +85,7 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 				choice = env.Config.ResolveProfile("", "")
 			}
 		}
-		_, a, _, err := rtCfg.ResolveProfile(choice.Name)
+		_, a, _, label, err := resolveRunProfile(rtCfg, choice.Name, onTop)
 		if err != nil {
 			// config.toml may name an agent where a profile is expected (see newRunner).
 			shorthand, ok := rtCfg.Agents[choice.Name]
@@ -92,7 +94,7 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 			}
 			a = &shorthand
 		}
-		ac, source = a, fmt.Sprintf("profile %q, chosen by %s", choice.Name, choice.Source)
+		ac, source = a, fmt.Sprintf("profile %q, chosen by %s", label, choice.Source)
 	}
 	// Login happens where ateam runs, so the block for the context ateam
 	// itself runs in applies.

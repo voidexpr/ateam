@@ -119,8 +119,8 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 		List: list, WorkDir: work, Log: log, Instance: "1.1", Profile: "test",
 		Env:   OutsideEnviron(append(os.Environ(), "ATEAM_IN_SANDBOX=1", SocketEnv+"=x")),
 		Run:   func(root int) (string, bool) { return "exec 7", root == me },
-		Grace: 200 * time.Millisecond,
-		self:  1,
+		Grace: 200 * time.Millisecond, RequestWait: 300 * time.Millisecond,
+		self: 1,
 		lookup: func(pid int) (process, bool) {
 			return process{pid: pid, ppid: 1, sid: pid}, pid == me
 		},
@@ -436,5 +436,27 @@ func TestBrokerAnswersAShim(t *testing.T) {
 	}
 	if names := b.cfg.List.Names(); !slices.Equal(names, []string{"sh", "notes"}) {
 		t.Errorf("Names = %v", names)
+	}
+}
+
+// A caller that connects and sends nothing is refused after a short wait,
+// not kept; one that takes its time within the wait is served.
+func TestBrokerDoesNotWaitForARequest(t *testing.T) {
+	b, work, _ := fixture(t, "sh ./ok.sh")
+	script(t, work, "ok.sh", `sleep 1; echo ran`)
+	conn, err := net.Dial("unix", b.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var f frame
+	if err := json.NewDecoder(conn).Decode(&f); err != nil || !strings.Contains(f.Refused, "unreadable request") {
+		t.Errorf("a silent caller: %+v, %v", f, err)
+	}
+	// The wait is for the request only: a command longer than it runs.
+	var out bytes.Buffer
+	if code, err := Run(b.Path(), []string{"sh", "./ok.sh"}, work, &out, &out); err != nil || code != 0 || out.String() != "ran\n" {
+		t.Errorf("a command longer than the wait = %d, %v, %q", code, err, out.String())
 	}
 }
