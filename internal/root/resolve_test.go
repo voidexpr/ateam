@@ -457,3 +457,68 @@ func TestWalkProjectsSkipsMissingAndRenamed(t *testing.T) {
 		t.Errorf("walked %v, want one,two", seen)
 	}
 }
+
+// $HOME/.ateam is the user's directory and nothing else: with ATEAM_HOME
+// naming another place it is not a layer of what runs below $HOME.
+func TestUserDotDirIsNotALayer(t *testing.T) {
+	userHome := resolvedTempDir(t)
+	t.Setenv("HOME", userHome)
+	dot := makeLayer(t, userHome, "agent \"claude\" {\n  model = \"claude-haiku-5-5\"\n}\n")
+	home := makeHome(t)
+	work := filepath.Join(userHome, "work")
+	project := makeProject(t, work, "below")
+	t.Chdir(work)
+	env, err := Resolve("", "")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if env.HomeDir != home || env.ProjectDir != project {
+		t.Fatalf("home %q, project %q", env.HomeDir, env.ProjectDir)
+	}
+	for _, layer := range env.Layers {
+		if layer == dot {
+			t.Errorf("$HOME/.ateam is a layer although ATEAM_HOME names %s: %v", home, env.Layers)
+		}
+	}
+}
+
+// An image whose HOME is the project root: $HOME/.ateam names a project,
+// so it is that project's folder and the user's directory is elsewhere.
+func TestProjectAtUserHome(t *testing.T) {
+	userHome := resolvedTempDir(t)
+	t.Setenv("HOME", userHome)
+	t.Setenv(runtime.HomeEnv, "")
+	project := makeProject(t, userHome, "image")
+	t.Chdir(userHome)
+	env, err := Resolve("", "")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if env.ProjectDir != project {
+		t.Errorf("project = %q, want %q", env.ProjectDir, project)
+	}
+	if want := filepath.Join(userHome, ".config", "ateam"); env.HomeDir != want {
+		t.Errorf("home = %q, want %q", env.HomeDir, want)
+	}
+}
+
+// `ateam init` at $HOME creates a project there and keeps the user's
+// directory out of it.
+func TestInitProjectAtUserHome(t *testing.T) {
+	userHome := resolvedTempDir(t)
+	t.Setenv("HOME", userHome)
+	t.Setenv(runtime.HomeEnv, "")
+	projDir, err := InitProject(userHome, runtime.HomeDir(), InitProjectOpts{Name: "image"})
+	if err != nil {
+		t.Fatalf("InitProject: %v", err)
+	}
+	if runtime.ProjectName(projDir) != "image" {
+		t.Errorf("%s does not name the project", projDir)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, runtime.StateSubdir)); err == nil {
+		t.Errorf("the user's state folder was created inside the project")
+	}
+	if got, want := runtime.HomeDir(), filepath.Join(userHome, ".config", "ateam"); got != want {
+		t.Errorf("home = %q, want %q", got, want)
+	}
+}

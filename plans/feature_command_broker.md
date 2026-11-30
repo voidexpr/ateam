@@ -494,7 +494,19 @@ What it measured, the same in the four runs:
 What the first runs found:
 
 - **Under fence on macOS, Claude Code could run no shell command.** Its shell tool keeps files directly under `/tmp` (`/tmp/claude-UID/...` and `/tmp/claude-XXXX-cwd`), and fence lets only `/tmp/fence` be written there. The first failed outright (`EPERM ... mkdir`); with that folder granted, each command still ended with an error about the second, and the agent took every command for failed (the owner's `ateam chat` session of 2026-11-26 shows it). Under nono it works because nono leaves `/tmp` writable. No agent turn with a tool call had been run under fence before. Fixed in `ateam fence-exec`, for attended and unattended launches alike: `CLAUDE_CODE_TMPDIR=/tmp/fence`. The live test reads the agent's stream for such errors. Two things tried and dropped: a grant of `/tmp/claude-$UID` in `agent/claude` (not enough), and pointing Claude to the per-user temporary folder (fence refused it there, although the notes say fence lets that folder be written: to check).
-- **With `ATEAM_HOME` set elsewhere, `~/.ateam` is taken for a project folder** by anything started below the home: the user's own `ateam.hcl` is loaded on top of the scratch one (`ateam env` shows the layers). The first runs therefore used the owner's real agent config folder, not the scratch one. The test now works in temporary folders outside the home. The probes (`run-probes.sh`) run below the home with a scratch `ATEAM_HOME` and are exposed to the same. Not fixed in ateam: to decide whether a folder named `.ateam` in the home may be a project folder.
+- **With `ATEAM_HOME` set elsewhere, `~/.ateam` was loaded as one more config layer** by anything started below the home, on top of the scratch one (discovery collects every `.ateam` up the tree except the user directory in use). The first runs therefore used the owner's real agent config folder. Fixed 2026-11-29 (owner's rule): `$HOME/.ateam` is the user's directory or it is not loaded; if it names a project it is that project's folder and the user's directory is `~/.config/ateam`, so an image whose `HOME` is the project root works. The test still runs in temporary folders outside the home.
+
+Attended, by the owner, 2026-11-26 and 2026-11-29: `ateam chat` with Claude Code under each backend, the same script run by the agent's shell tool, watched from a second terminal (`test_data/broker-experiment/chat-observe.py`):
+
+| | fence | nono |
+|---|---|---|
+| The agent (`claude`) | In the terminal's session, with ateam | Leader of a session of its own: nono's pseudo-terminal |
+| A shell tool call, in the foreground and in Claude's own background mode | `bash -c ...` as leader of its own session | The same |
+| A foreground caller | Ancestors reach ateam | Ancestors reach ateam (the script printed "False" there: it looked for `/ateam` in the command and `ateam chat` was started by name; the chain shows ateam) |
+| An orphan while its tool call runs | Under `launchd`; session leader alive under ateam | The same |
+| The orphan after the tool call returned | Leader gone: nothing links it to the launch | The same |
+
+So attended launches match the unattended ones and the plan: rule 3 for callers in the foreground, rule 4 while the tool call lives, and the documented refusal after it.
 
 Codex: opt-in (`LIVE_AGENTS="claude codex"`), with `gpt-6-luna` by default. Written, not run: it signs in with the user's own `~/.codex`.
 

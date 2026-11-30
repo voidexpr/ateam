@@ -533,6 +533,11 @@ func SetDiscoveryCeiling(dir string) {
 // whose ateam.hcl names a project is the project; every other one is a
 // config layer, returned outermost first. A legacy layout (.ateamorg/, or
 // a config.toml inside .ateam/) is an error that explains the move.
+//
+// $HOME/.ateam is the user's directory and nothing else: it is the home
+// layer or it is not loaded. With ATEAM_HOME or --home naming another
+// place, it is not a layer of whatever runs below $HOME. The exception is
+// a $HOME/.ateam that names a project, which is that project's folder.
 func discover(start, home string) (projectDir string, ancestors []string, err error) {
 	// A ~/.ateamorg from a previous version is only an error when the home
 	// layer is the default one (an explicit ATEAM_HOME / --home means the
@@ -542,6 +547,10 @@ func discover(start, home string) (projectDir string, ancestors []string, err er
 	userHome := ""
 	if h, herr := os.UserHomeDir(); herr == nil && h != "" {
 		userHome = realPath(h)
+	}
+	userBase := ""
+	if dot := runtime.UserDotDir(); dot != "" && runtime.ProjectName(dot) == "" {
+		userBase = realPath(dot)
 	}
 	legacyOrgAt := func(dir string) bool {
 		_, statErr := os.Stat(filepath.Join(dir, legacyOrgDirName))
@@ -562,7 +571,7 @@ func discover(start, home string) (projectDir string, ancestors []string, err er
 		}
 		if candidate != "" {
 			candidate = realPath(candidate)
-			if candidate != home && !seen[candidate] {
+			if candidate != home && candidate != userBase && !seen[candidate] {
 				seen[candidate] = true
 				if _, statErr := os.Stat(filepath.Join(candidate, legacyConfigFile)); statErr == nil {
 					return "", nil, legacyLayoutError(filepath.Join(candidate, legacyConfigFile))

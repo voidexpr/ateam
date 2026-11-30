@@ -68,6 +68,12 @@ func InitProject(path, homeDir string, opts InitProjectOpts) (string, error) {
 	if _, err := os.Stat(projDir); err == nil {
 		return "", fmt.Errorf("%s/ already exists at %s", DirName, path)
 	}
+	// A project at $HOME: its .ateam is where the user's directory would
+	// be by default, so that one goes elsewhere (runtime.HomeDir does the
+	// same once the project exists).
+	if realPath(homeDir) == realPath(projDir) {
+		homeDir = runtime.FallbackHomeDir()
+	}
 
 	name := opts.Name
 	if name == "" {

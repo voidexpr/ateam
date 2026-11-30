@@ -6,7 +6,8 @@ Configuration files and runtime config for ATeam. For command-line invocations, 
 
 One directory name, `.ateam/`, and one file, `ateam.hcl`, at every level:
 
-- **`~/.ateam/`** (or `$ATEAM_HOME`, or `--home DIR`) is the user-wide layer: config you want in every project, plus your state. It is never a project.
+- **`~/.ateam/`** (or `$ATEAM_HOME`, or `--home DIR`) is the user-wide layer: config you want in every project, plus your state. It is never a project, and it is the user-wide layer or nothing: with `$ATEAM_HOME` or `--home` naming another place, `~/.ateam` is not loaded, also for what runs below your home.
+    - The one exception, for an image whose `HOME` is the project root: a `~/.ateam` whose `ateam.hcl` has a `project` block is that project's folder (`ateam init` in `$HOME` makes one), and the user-wide layer is then `~/.config/ateam`.
 - **`<project>/.ateam/`** is the project: its `ateam.hcl` has a `project { name = "..." }` block. `ateam init` creates it and registers the project under `~/.ateam/state/projects.hcl`.
 - Any **`.ateam/` in an ancestor directory** of the project (a monorepo root, a team folder) is a config-only layer.
 

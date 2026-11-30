@@ -18,6 +18,11 @@ const HomeEnv = "ATEAM_HOME"
 // $HOME/.ateam. It is the lowest user-controlled config layer and holds
 // the user's state (scratch runs, registry, caches, agent config dirs).
 // Empty only when no home directory can be determined.
+//
+// $HOME/.ateam is the user's directory unless its ateam.hcl names a
+// project: then $HOME is a project root (an image whose HOME is the
+// working folder), that folder is the project's, and the user's directory
+// is FallbackHomeDir.
 func HomeDir() string {
 	if d := os.Getenv(HomeEnv); d != "" {
 		if abs, err := filepath.Abs(d); err == nil {
@@ -25,11 +30,31 @@ func HomeDir() string {
 		}
 		return d
 	}
+	dir := UserDotDir()
+	if dir != "" && ProjectName(dir) != "" {
+		return FallbackHomeDir()
+	}
+	return dir
+}
+
+// UserDotDir returns $HOME/.ateam, "" when no home directory can be
+// determined.
+func UserDotDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
 	return filepath.Join(home, DirName)
+}
+
+// FallbackHomeDir is the per-user ateam directory when $HOME/.ateam is a
+// project's: $HOME/.config/ateam.
+func FallbackHomeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "ateam")
 }
 
 // StateSubdir is the directory under HomeDir that holds user state as
