@@ -443,6 +443,27 @@ func (p *Policy) NetworkClosed() bool {
 	return len(p.Domains) == 0 && !p.HostLocalhost && len(p.HostPorts) == 0 && len(p.Listen) == 0
 }
 
+// Excluded returns the exclude that keeps path from the command, when one
+// does: the nearest one that covers it, unless a read or write grant
+// inside that exclude covers the path too.
+func (p *Policy) Excluded(path string) (Rule, bool) {
+	var nearest Rule
+	for _, ex := range p.Exclude {
+		if Within(path, ex.Path) && len(ex.Path) > len(nearest.Path) {
+			nearest = ex
+		}
+	}
+	if nearest.Path == "" {
+		return Rule{}, false
+	}
+	for _, grant := range slices.Concat(p.Read, p.Write) {
+		if Within(path, grant.Path) && Within(grant.Path, nearest.Path) {
+			return Rule{}, false
+		}
+	}
+	return nearest, true
+}
+
 // WritableRoot returns the writable folder holding path (the working
 // folder or a write grant), "" when path is not inside one. A path that is
 // itself a writable folder has no root: it is writable on purpose.

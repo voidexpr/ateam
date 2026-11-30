@@ -284,7 +284,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	if err != nil {
 		return nil, err
 	}
-	return sandboxpolicy.Build(sandboxpolicy.Input{
+	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir,
 		Read: prof.Read, Write: prof.Write, Exclude: prof.Exclude,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
@@ -293,6 +293,10 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
 		Shims: outside.shimDir(), Environ: os.Getenv,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return policy, checkShimTarget(policy, outside)
 }
 
 // sandboxStateDir holds the backend profiles of launches.

@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 // A shim is a link to ateam, named after the first word of an outside
@@ -45,6 +46,27 @@ func ownExecutable() (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(ateam)
+}
+
+// checkShimTarget refuses a launch whose shims could not run: a shim is a
+// link to this ateam, started inside the sandbox, which must be able to
+// read it.
+func checkShimTarget(policy *sandboxpolicy.Policy, outside *outsideBroker) error {
+	if outside.shimDir() == "" {
+		return nil
+	}
+	ateam, err := ownExecutable()
+	if err != nil {
+		return err
+	}
+	rule, excluded := policy.Excluded(ateam)
+	if !excluded {
+		return nil
+	}
+	return fmt.Errorf("the outside commands of this launch (%s) are started through ateam, at %s,\n"+
+		"which the sandbox cannot read: it is excluded by %s (%s).\n"+
+		"Add `read = [%q]` to the profile (or --read), or install ateam outside that folder",
+		strings.Join(outside.names, ", "), ateam, rule.Path, rule.Source, ateam)
 }
 
 // RunShim acts as a shim when this process was started under the name of

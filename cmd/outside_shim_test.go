@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ateam/internal/broker"
@@ -60,6 +61,21 @@ func TestShimsOfALaunch(t *testing.T) {
 	plan.broker.end(nil)
 	if _, err := os.Stat(shims); err == nil {
 		t.Error("the shim folder outlives its broker")
+	}
+
+	// ateam in a folder the profile excludes: its shims could not start,
+	// and the launch is refused. Reading ateam itself reopens it.
+	excluded := &launchFlags{profiles: f.profiles, ruleFlags: ruleFlags{outside: f.outside, exclude: []string{filepath.Dir(own)}}}
+	if _, err := planLaunch(excluded, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "cannot read") {
+		t.Errorf("ateam in an excluded folder: %v", err)
+	}
+	excluded.read = []string{own}
+	if _, err := planLaunch(excluded, modeRun, []string{"true"}); err != nil {
+		t.Errorf("ateam reopened by a read: %v", err)
+	}
+	excluded.read, excluded.outside = nil, []string{"./run.sh"}
+	if _, err := planLaunch(excluded, modeRun, []string{"true"}); err != nil {
+		t.Errorf("no shim, nothing to read: %v", err)
 	}
 
 	// A launch whose entries name no command has no shim folder.

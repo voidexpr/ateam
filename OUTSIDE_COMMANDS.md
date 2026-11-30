@@ -159,7 +159,7 @@ The refusal you may meet, on macOS:
 | The request comes from a further sandbox or container inside the launch | The socket is not reachable from there: a connection error |
 | An attended launch has ended and a process it left behind asks later | Nothing answers |
 
-**When the launch is planned**: an entry that cannot be read, or whose program is not found, is an error that names it.
+**When the launch is planned**: an entry that cannot be read, or whose program is not found, is an error that names it. So is a launch with shims whose profile excludes the ateam program itself: a shim is a link to ateam, started inside the sandbox, which must be able to read it. The error names the path and the rule; a `read` of that path fixes it.
 
 ## Log
 
