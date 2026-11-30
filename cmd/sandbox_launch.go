@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ateam/internal/agent"
+	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
@@ -47,6 +48,7 @@ type ruleFlags struct {
 	domains []string
 	denied  []string
 	listen  []string
+	outside []string
 }
 
 func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
@@ -56,12 +58,13 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
+	cmd.Flags().StringArrayVar(&f.outside, "outside", nil, "command line the sandboxed command may have run with no sandbox, through `ateam outside`: \"COMMAND\", or \"ASKED => COMMAND\" (repeatable)")
 }
 
 // profile returns the flags as profile entries, to compose on top of the
 // named profiles.
 func (f *ruleFlags) profile() runtime.ProfileConfig {
-	return runtime.ProfileConfig{Read: f.read, Write: f.write, Exclude: f.exclude, Domains: f.domains, DenyDomains: f.denied, Listen: f.listen}
+	return runtime.ProfileConfig{Read: f.read, Write: f.write, Exclude: f.exclude, Domains: f.domains, DenyDomains: f.denied, Listen: f.listen, OutsideCommands: f.outside}
 }
 
 // launchMode is what a launch runs.
@@ -86,6 +89,11 @@ type launchPlan struct {
 	// launch whose output is a report of its own.
 	silent bool
 	files  []string // profile files named by path
+	// outside lists the commands the sandboxed command may have run with
+	// no sandbox (outside_commands); broker serves them, nil without any
+	// or without a sandbox.
+	outside broker.List
+	broker  *outsideBroker
 }
 
 // launchPlaces returns the folder a launch may write (the project root
@@ -197,9 +205,15 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	if plan.argv, err = launchCommand(mode, prof, ac, args); err != nil {
 		return nil, err
 	}
+	if plan.outside, err = outsideCommands(prof); err != nil {
+		return nil, err
+	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files); err != nil {
+		if plan.broker, err = planOutsideBroker(plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
+			return nil, err
+		}
+		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker.sockets()); err != nil {
 			return nil, err
 		}
 	case "inside":
@@ -255,7 +269,7 @@ func sandboxType(cc *runtime.ContainerConfig) string {
 
 // buildSandboxPolicy turns a composed profile into the policy of one
 // launch, attended or not: the same rules either way.
-func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantDir, projectDir, ateamHome string, files []string) (*sandboxpolicy.Policy, error) {
+func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantDir, projectDir, ateamHome string, files, sockets []string) (*sandboxpolicy.Policy, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -266,6 +280,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
 		Origin: prof.EntryOrigin, Filters: cfg.Filters, OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
+		Sockets: sockets, SocketWhy: "the command broker of this launch",
 	})
 }
 
@@ -323,7 +338,7 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
 		argv = append([]string{argv[0], "--settings", claudeSandboxOff}, argv[1:]...)
 	}
-	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent)
+	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env())
 	if err != nil {
 		return nil, err
 	}
@@ -333,20 +348,27 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 // sandboxPrefix writes the backend's profile of a policy to profileFile
 // and returns the command line that runs a command under it, up to the
 // command. silent keeps nono's own messages off the terminal; fence prints
-// none.
-func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool) ([]string, error) {
+// none. env, as NAME=VALUE, is added to the command's environment.
+func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string) ([]string, error) {
 	if cc.Type == runtime.ContainerTypeFence {
 		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict)
 		if err != nil {
 			return nil, err
 		}
-		return sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS)), nil
+		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS))
+		var flags []string
+		for _, entry := range env {
+			flags = append(flags, "--env", entry)
+		}
+		// Before the "--" that ends fence-exec's own arguments.
+		return slices.Insert(prefix, len(prefix)-1, flags...), nil
 	}
 	nono, err := writeNonoProfile(ctx, policy, cc.Name, profileFile)
 	if err != nil {
 		return nil, err
 	}
-	return sandboxpolicy.NonoPrefix(nono, profileFile, policy.WorkDir, silent), nil
+	// The prefix ends with `env NAME=VALUE`: more of them follow.
+	return append(sandboxpolicy.NonoPrefix(nono, profileFile, policy.WorkDir, silent), env...), nil
 }
 
 // describe prints the plan: the profile, its rules and what they leave open.
@@ -355,6 +377,9 @@ func (p *launchPlan) describe(w io.Writer) {
 	fmt.Fprintf(w, "container  %s (%s)\n", p.container.Name, p.container.Type)
 	if p.policy == nil {
 		fmt.Fprintln(w, "sandbox    none: the command runs with your own access")
+		if len(p.outside) > 0 {
+			fmt.Fprintln(w, "outside    not needed: without a sandbox every command already runs outside")
+		}
 		return
 	}
 	fmt.Fprintf(w, "writable   %s (working folder)\n", p.policy.WorkDir)
@@ -367,6 +392,8 @@ func (p *launchPlan) describe(w io.Writer) {
 		fmt.Fprintf(w, "serves     %s\n", l.Addr())
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)
+	printRules(w, "socket    ", p.policy.Sockets)
+	describeOutside(w, p.outside, p.policy)
 	if fence {
 		for _, note := range sandboxpolicy.FenceNotes(goruntime.GOOS) {
 			fmt.Fprintf(w, "note       %s\n", note)
@@ -405,6 +432,17 @@ func networkSummary(p *sandboxpolicy.Policy, privateLocalhost bool) string {
 		out += "; refused: " + strings.Join(p.DeniedDomains, ", ")
 	}
 	return out
+}
+
+// describeOutside prints the commands a launch may have run with no
+// sandbox, both sides of each, and the warnings about them.
+func describeOutside(w io.Writer, list broker.List, policy *sandboxpolicy.Policy) {
+	for _, entry := range list {
+		fmt.Fprintf(w, "outside    %s (%s)\n", entry.Text, entry.Source)
+	}
+	for _, warning := range replaceableWarnings(list, policy) {
+		fmt.Fprintf(w, "WARNING    %s\n", warning)
+	}
 }
 
 func printRules(w io.Writer, label string, rules []sandboxpolicy.Rule) {
@@ -463,7 +501,10 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	if plan.policy == nil {
 		return syscall.Exec(argv[0], argv, os.Environ())
 	}
-	code := runGuarded(argv, plan.policy.WorkDir, gitBackup)
+	for _, warning := range replaceableWarnings(plan.outside, plan.policy) {
+		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
+	}
+	code := runGuarded(argv, plan.policy.WorkDir, gitBackup, plan.broker)
 	if code != 0 {
 		os.Exit(code)
 	}
@@ -471,14 +512,18 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 }
 
 // runGuarded runs argv attached to this terminal, with a git check around
-// it, and returns its exit code.
-func runGuarded(argv []string, workDir, backupDir string) int {
+// it and the launch's command broker beside it, and returns its exit code.
+func runGuarded(argv []string, workDir, backupDir string, outside *outsideBroker) int {
 	check, err := startGitCheck(workDir, backupDir)
+	if err == nil {
+		err = outside.begin()
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ateam: %v\n", err)
 		return 1
 	}
-	code := runAttached(exec.Command(argv[0], argv[1:]...))
+	defer outside.end(os.Stderr)
+	code := runAttached(exec.Command(argv[0], argv[1:]...), func(pid int) { outside.register(pid, "attended") })
 	if check.finish(os.Stderr) && code == 0 {
 		code = gitCheckExitCode
 	}
@@ -486,8 +531,9 @@ func runGuarded(argv []string, workDir, backupDir string) int {
 }
 
 // runAttached runs cmd on this process's input and outputs and returns
-// its exit code.
-func runAttached(cmd *exec.Cmd) int {
+// its exit code. started, when given, gets the PID of the command once it
+// runs.
+func runAttached(cmd *exec.Cmd, started func(pid int)) int {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The command shares the terminal: an interrupt reaches it directly.
 	// Signals sent to ateam alone are passed on.
@@ -498,6 +544,9 @@ func runAttached(cmd *exec.Cmd) int {
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "ateam: %v\n", err)
 		return 127
+	}
+	if started != nil {
+		started(cmd.Process.Pid)
 	}
 	go func() {
 		for sig := range forwarded {

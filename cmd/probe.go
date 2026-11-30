@@ -264,7 +264,7 @@ func probePolicy(f *launchFlags) (*sandboxpolicy.Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildSandboxPolicy(cfg, prof, grantDir, projectDir, homeDirFlag(), files)
+	return buildSandboxPolicy(cfg, prof, grantDir, projectDir, homeDirFlag(), files, nil)
 }
 
 // probeLaunchPlan plans the sandbox --start-sandbox asks for. The plan's
@@ -429,7 +429,7 @@ func probeInSandbox(plan *launchPlan, payload probePayload) error {
 		return err
 	}
 	_, gitBackup := launchFiles(plan.ateamHome)
-	if code := runGuarded(argv, plan.policy.WorkDir, gitBackup); code != 0 {
+	if code := runGuarded(argv, plan.policy.WorkDir, gitBackup, plan.broker); code != 0 {
 		return &ExitError{Code: code}
 	}
 	return nil

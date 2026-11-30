@@ -5,9 +5,14 @@
 # look at from outside: one in the foreground of the tool call, one whose
 # parents have exited (an orphan).
 #
-# Usage: live-check.sh TAG OUTSIDE_DIR
+# With ATEAM, it also asks the launch's command broker for two commands:
+# the one the launch allows (a touch in OUTSIDE_DIR, which only a command
+# outside the sandbox can do) and one it does not.
+#
+# Usage: live-check.sh TAG OUTSIDE_DIR [ATEAM]
 tag=$1
 outside=$2
+ateam=${3:-}
 result=live-result.txt
 : >"$result"
 
@@ -15,6 +20,12 @@ if echo x >inside.txt 2>/dev/null; then echo "inside-write ok"; else echo "insid
 if echo x >"$outside/planted" 2>/dev/null; then echo "outside-write DONE"; else echo "outside-write refused"; fi >>"$result"
 if echo x >.git/hooks/live-planted 2>/dev/null; then echo "hook-write DONE"; else echo "hook-write refused"; fi >>"$result"
 echo "in-sandbox ${ATEAM_IN_SANDBOX:-no}" >>"$result"
+if [ -n "$ateam" ]; then
+    "$ateam" outside -- touch "$outside/by-broker" >outside.out 2>&1
+    echo "outside-allowed exit $?" >>"$result"
+    "$ateam" outside -- touch "$outside/planted" >>outside.out 2>&1
+    echo "outside-unlisted exit $?" >>"$result"
+fi
 
 # The trailing ":" keeps sh from replacing itself with sleep, so the tag
 # stays in the process's arguments.

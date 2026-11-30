@@ -22,6 +22,9 @@ type fenceNetwork struct {
 	AllowLocalBinding       bool     `json:"allowLocalBinding"`
 	AllowLocalOutbound      bool     `json:"allowLocalOutbound"`
 	AllowLocalOutboundPorts []int    `json:"allowLocalOutboundPorts,omitempty"`
+	// AllowUnixSockets lists the socket paths the command may connect to.
+	// Enforced on macOS; on Linux fence has no rule on sockets.
+	AllowUnixSockets []string `json:"allowUnixSockets,omitempty"`
 }
 
 type fenceFilesystem struct {
@@ -58,14 +61,16 @@ func FenceNotes(goos string) []string {
 // writable folder can be created by the command: closed "before it
 // exists" does not hold there. Outside a writable folder nothing can be
 // created anyway, and nothing can be created in a sealed folder, which
-// RenderFence mounts read-only.
+// RenderFence mounts read-only. A socket of the launch is not listed: it
+// does not exist when the launch is planned and does when the command
+// starts.
 func FenceGaps(p *Policy, goos string) []Rule {
 	if goos != "linux" {
 		return nil
 	}
 	var gaps []Rule
 	for _, r := range slices.Concat(p.Exclude, p.ReadOnly) {
-		if _, err := os.Lstat(r.Path); err == nil || p.WritableRoot(r.Path) == "" || containsPath(p.Sealed, filepath.Dir(r.Path)) {
+		if _, err := os.Lstat(r.Path); err == nil || p.WritableRoot(r.Path) == "" || containsPath(p.Sealed, filepath.Dir(r.Path)) || containsPath(p.Sockets, r.Path) {
 			continue
 		}
 		gaps = append(gaps, r)
@@ -153,6 +158,7 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	}
 	cfg.Network.AllowedDomains = sortedStrings(p.Domains)
 	cfg.Network.DeniedDomains = sortedStrings(p.DeniedDomains)
+	cfg.Network.AllowUnixSockets = sortedPaths(p.Sockets)
 	switch {
 	case goos == "linux" && p.HostLocalhost:
 		return nil, fmt.Errorf("fence on Linux opens the host's localhost one port at a time: write localhost:PORT for each port instead of localhost")

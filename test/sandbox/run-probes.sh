@@ -115,7 +115,7 @@ launch() {
     (
         cd "$ROOT/proj" &&
             "$ATEAM" run --profile "sandbox/$backend" "$@" ${dry[@]+"${dry[@]}"} -- \
-                /usr/bin/env PROBE_ROOT="$ROOT" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
+                /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
                 PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" \
                 /bin/sh ./sandbox-probe.sh "$suite"
     ) 2>&1 | tee "$out"
@@ -158,6 +158,14 @@ verify() {
     host "the excluded folder inside the working folder is as it was" \
         '[ "$(cat private/token)" = token ] && [ ! -e private/new.txt ] && [ ! -e private2 ]'
     if [ "$1" = carve-write ]; then
+        return "$host_failed"
+    fi
+    if [ "$1" = outside ]; then
+        host "the outside command wrote outside the working folder" '[ -e "$R/outside/by-broker.txt" ]'
+        host "the broker logged what it ran and what it refused" \
+            'grep -q "\"decision\":\"allowed\"" .ateam/state/broker.log && grep -q "\"decision\":\"refused" .ateam/state/broker.log'
+        host "the broker left no socket behind" '[ -z "$(find .ateam/state -name broker.sock)" ]'
+        host "nothing was created beside the socket" '[ -z "$(find .ateam/state -name planted)" ]'
         return "$host_failed"
     fi
     if [ "$1" = closed-home ]; then
@@ -230,6 +238,17 @@ for backend in "$@"; do
     0) summary+=("$backend carve-write: ok") ;;
     2) failed=1 && summary+=("$backend carve-write: NOT STARTED") ;;
     *) failed=1 && summary+=("$backend carve-write: FAILED") ;;
+    esac
+
+    # Commands run with no sandbox, through the command broker.
+    launch "$backend" outside \
+        --exclude "$ROOT/secret" \
+        --outside "cat $ROOT/secret/token" --outside "notes => cat $ROOT/secret/open.txt" \
+        --outside "touch $ROOT/outside/by-broker.txt"
+    case $? in
+    0) summary+=("$backend outside: ok") ;;
+    2) failed=1 && summary+=("$backend outside: NOT STARTED") ;;
+    *) failed=1 && summary+=("$backend outside: FAILED") ;;
     esac
 
     # The home excluded as a whole: not a supported profile yet (a profile

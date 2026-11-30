@@ -2,6 +2,7 @@ package sandboxpolicy
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,6 +164,17 @@ func TestNonoAcceptsRenderedProfile(t *testing.T) {
 	in.Read = []string{"~/.ssh/config"}
 	in.Write = []string{"~/go/pkg"}
 	in.Domains = []string{"api.anthropic.com", "*.github.com"}
+	// A socket rule too: nono wants the socket to exist.
+	sock := filepath.Join(in.ProjectDir, "state", "broker.sock")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("cannot serve a socket here: %v", err)
+	}
+	defer listener.Close()
+	in.Sockets = []string{sock}
 	p, err := Build(in)
 	if err != nil {
 		t.Fatal(err)
@@ -393,5 +405,56 @@ func TestGrantInsideAteamHome(t *testing.T) {
 	prof, err := RenderNono(p, NonoInfo{}, "darwin")
 	if err != nil || !slices.Contains(prof.Filesystem.BypassProtection, runtime) {
 		t.Errorf("nono lifts the grant inside the denied folder: %+v, %v", prof, err)
+	}
+}
+
+// A socket of the launch is opened alone inside ateam's closed state
+// folder: readable and connectable, the folder still excluded, and each
+// backend gets its own socket rule.
+func TestLaunchSocket(t *testing.T) {
+	in := testInput(t)
+	state := filepath.Join(in.ProjectDir, "state")
+	sock := filepath.Join(state, "123.1", "broker.sock")
+	in.Sockets, in.SocketWhy = []string{sock}, "the command broker"
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(p.Sockets); !slices.Equal(got, []string{sock}) {
+		t.Fatalf("Sockets = %v", got)
+	}
+	if !slices.Contains(paths(p.Read), sock) {
+		t.Errorf("the socket is not readable: %v", paths(p.Read))
+	}
+	// The state folder is closed although it does not exist yet, and the
+	// socket does not reopen it.
+	if !slices.Contains(paths(p.Exclude), state) {
+		t.Errorf("%s is not excluded: %v", state, paths(p.Exclude))
+	}
+	if slices.Contains(paths(p.Write), sock) {
+		t.Errorf("the socket must not be writable")
+	}
+
+	nono, err := RenderNono(p, NonoInfo{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(nono.Filesystem.UnixSocket, []string{sock}) || !slices.Contains(nono.Filesystem.BypassProtection, sock) {
+		t.Errorf("nono: unix_socket %v, bypass %v", nono.Filesystem.UnixSocket, nono.Filesystem.BypassProtection)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		fence, err := RenderFence(p, goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(fence.Network.AllowUnixSockets, []string{sock}) || !slices.Contains(fence.Filesystem.AllowRead, sock) || !slices.Contains(fence.Filesystem.DenyRead, state) {
+			t.Errorf("fence on %s: sockets %v, the socket readable %v, the folder denied %v", goos, fence.Network.AllowUnixSockets,
+				slices.Contains(fence.Filesystem.AllowRead, sock), slices.Contains(fence.Filesystem.DenyRead, state))
+		}
+	}
+
+	in.Sockets = []string{"relative.sock"}
+	if _, err := Build(in); err == nil {
+		t.Error("a relative socket path must be refused")
 	}
 }

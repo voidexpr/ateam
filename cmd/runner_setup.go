@@ -113,6 +113,9 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if cc != nil && sandboxType(cc) == "inside" {
 		launch = nil
 	}
+	if prof != nil && len(prof.OutsideCommands) > 0 && !launch.EnforcesPolicy() {
+		noteOutsideNotServed()
+	}
 	if minimal {
 		if !launch.EnforcesPolicy() {
 			launch = nil
@@ -210,7 +213,7 @@ func profileNames(profile string) []string {
 // in order, with the command line's rules on top, as `ateam chat` does.
 func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.ProfileConfig) (*runtime.ProfileConfig, *runtime.AgentConfig, *runtime.ContainerConfig, string, error) {
 	names := profileNames(profile)
-	if len(names) <= 1 && !rules.HasPolicy() {
+	if len(names) <= 1 && !rules.HasPolicy() && len(rules.OutsideCommands) == 0 {
 		prof, ac, cc, err := rtCfg.ResolveProfile(profile)
 		return prof, ac, cc, profile, err
 	}
@@ -231,7 +234,17 @@ func rejectRulesWithoutProfile(agentFlag string, rules runtime.ProfileConfig) er
 	if agentFlag != "" && rules.HasPolicy() {
 		return fmt.Errorf("--agent %s runs without a container, which enforces no --read, --write, --exclude, --domain or --listen; use --profile with a sandbox backend", agentFlag)
 	}
+	if agentFlag != "" && len(rules.OutsideCommands) > 0 {
+		noteOutsideNotServed()
+	}
 	return nil
+}
+
+// noteOutsideNotServed says that a run's outside commands have no broker:
+// the run starts no sandbox of its own, so what it runs is not held back
+// by one (or is held by an outer launch's, whose own list applies).
+func noteOutsideNotServed() {
+	fmt.Fprintln(os.Stderr, "ateam: the outside commands of this run are not served: it starts no sandbox of its own")
 }
 
 // newRunner creates a AgentExecutor using the resolved profile from runtime.hcl,
@@ -606,20 +619,42 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 		composed.Read = append(composed.Read, extra.AllowRead...)
 		composed.Domains = append(composed.Domains, extra.AllowDomains...)
 	}
-	policy, err := buildSandboxPolicy(rtCfg, &composed, env.WorkDir, env.ProjectDir, env.HomeDir, nil)
+	list, err := outsideCommands(&composed)
 	if err != nil {
 		return nil, err
+	}
+	outside, err := planOutsideBroker(list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := buildSandboxPolicy(rtCfg, &composed, env.WorkDir, env.ProjectDir, env.HomeDir, nil, outside.sockets())
+	if err != nil {
+		return nil, err
+	}
+	for _, warning := range replaceableWarnings(list, policy) {
+		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}
 	dir := sandboxStateDir(env.HomeDir)
 	pruneSandboxProfiles(dir)
 	profileFile := filepath.Join(dir, fmt.Sprintf("profile.%d.%d.json", os.Getpid(), sandboxProfileSeq.Add(1)))
-	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true)
+	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env())
 	if err != nil {
 		return nil, err
 	}
+	if outside != nil {
+		// The runs of this runner are the broker's: the runner stores each
+		// agent's PID with its run, under this profile.
+		outside.owns = runOwner(env, prof.Name)
+		runOutsideBrokers.add(outside)
+	}
 	return &container.SandboxContainer{
 		Kind: cc.Type, Prefix: prefix, WorkDir: policy.WorkDir,
-		OnPrepare: func(context.Context) error { return runGitChecks.start(policy.WorkDir, dir) },
+		OnPrepare: func(context.Context) error {
+			if err := runGitChecks.start(policy.WorkDir, dir); err != nil {
+				return err
+			}
+			return outside.begin()
+		},
 	}, nil
 }
 

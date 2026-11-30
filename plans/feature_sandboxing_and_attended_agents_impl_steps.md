@@ -237,7 +237,7 @@ Wanted next in the fork, by value for ateam:
 
 ## Command broker: spec
 
-2026-11-25: `plans/feature_command_broker.md`. A sandboxed session runs commands from a list in its profile (`outside_commands`) with no sandbox, through the outer ateam: for tests that start sandboxes themselves. Spec only, nothing is built.
+2026-11-25: `plans/feature_command_broker.md`. A sandboxed session runs commands from a list in its profile (`outside_commands`) with no sandbox, through the outer ateam: for tests that start sandboxes themselves. **Built 2026-11-30**: `internal/broker/`, `cmd/outside.go`, `cmd/outside_launch.go`, `ateam outside`; user documentation in `OUTSIDE_COMMANDS.md`. Checked for real on Linux (fence, container) and macOS (nono, fence), attended and with a real unattended agent: the spec's build log.
 
 - Two experiments are done, on macOS (nono, fence) and Linux (fence): a Unix socket served outside is reachable from inside when the profile names it (`filesystem.unix_socket` in nono, `network.allowUnixSockets` in fence; on Linux the visible file is enough), and the kernel tells the server who the caller is (PID, session, ancestors). Scripts: `test_data/broker-experiment/`, not checked in.
 - First build step, independent of the broker: every sandboxed command becomes a session leader, with a pseudo-terminal relay in the outer ateam for attended launches.

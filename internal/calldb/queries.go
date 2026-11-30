@@ -2,6 +2,7 @@ package calldb
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -159,6 +160,16 @@ type RunningRow struct {
 	PID         int
 	ContainerID string
 	StartedAt   string
+}
+
+// RunningExecByPID returns the call that has not ended, was started under
+// profile, and whose agent process is pid. ok is false when there is none.
+func (c *CallDB) RunningExecByPID(pid int, profile string) (id int64, ok bool, err error) {
+	err = c.db.QueryRow(`SELECT id FROM agent_execs WHERE ended_at IS NULL AND pid = ? AND profile = ? ORDER BY id DESC LIMIT 1`, pid, profile).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return id, err == nil, err
 }
 
 // FindRunning returns calls with no ended_at for the given project.

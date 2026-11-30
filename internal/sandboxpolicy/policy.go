@@ -75,6 +75,11 @@ type Policy struct {
 	// Listen lists the ports the command serves on, for this machine or
 	// for other machines to reach.
 	Listen []ListenPort
+	// Sockets lists the Unix sockets the command may connect to. Each is
+	// also a read: a backend needs the path visible. No other socket can
+	// be connected to on macOS; on Linux the fence backend has no rule on
+	// sockets and any visible one can.
+	Sockets []Rule
 	// Gaps lists what the policy means to protect and no backend rule
 	// below does; a renderer adds its own. Shown at launch and in exports.
 	Gaps []string
@@ -101,6 +106,11 @@ type Input struct {
 	// Filters resolves the entries that are filter names.
 	Filters FilterSet
 
+	// Sockets are the Unix sockets the launch itself serves for the command
+	// (the command broker's), by path: "why" says what for.
+	Sockets   []string
+	SocketWhy string
+
 	// OpenAteam leaves ateam's own files reachable and writable: for a
 	// command that runs ateam itself.
 	OpenAteam    bool
@@ -122,7 +132,7 @@ var AteamOpenFolders = []string{"runtime", "shared", "cache"}
 
 // ateamClosed is closed in a project's .ateam even before it exists, so a
 // command cannot create the config its next launch would read.
-var ateamClosed = []string{"ateam.hcl", "profiles", "secrets.env", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "logs", "Dockerfile"}
+var ateamClosed = []string{"ateam.hcl", "profiles", "secrets.env", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "logs", "state", "Dockerfile"}
 
 // Build resolves the entries of a profile into absolute rules and adds
 // ateam's own. An entry is a path (~ or / first) or the name of a filter;
@@ -202,6 +212,17 @@ func Build(in Input) (*Policy, error) {
 	}
 	if err := expand("exclude", in.Exclude, &excluded); err != nil {
 		return nil, err
+	}
+	// A socket of the launch lies in a folder of ateam's, closed below: it
+	// is opened there alone, for reading, like any read inside a folder
+	// that stays excluded.
+	for _, path := range in.Sockets {
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("socket %q: not an absolute path", path)
+		}
+		rule := Rule{Path: RealPath(filepath.Clean(path)), Source: "ateam", Reason: in.SocketWhy}
+		p.Sockets = append(p.Sockets, rule)
+		p.Read = append(p.Read, rule)
 	}
 	// opensAteam reports whether a grant opens one of ateam's own rules.
 	opensAteam := func(grant, path string) bool { return false }

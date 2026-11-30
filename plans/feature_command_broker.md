@@ -1,6 +1,6 @@
 # Command broker: allow-listed commands outside the sandbox
 
-Status, 2026-11-24: spec, third version, after the owner's answers (table "Decided" at the end). Steps 0 and 0b, the two experiments, are done on Linux and macOS: a Unix socket works under every backend, and the kernel identifies the caller (sections "Step 0" and "Step 0b"). A second review the same day, against the updated research and the layering of the code, changed the identity model and took the terminal relay out of the first version: its reasons are in "Second review", and the sections below are already in the reviewed state. No feature code is built. What is still open is in "To decide".
+Status, 2026-11-30: **built and working** (build log, "Steps 5 to 7"); user documentation: `OUTSIDE_COMMANDS.md`. What follows is the spec, third version, after the owner's answers (table "Decided" at the end). Steps 0 and 0b, the two experiments, are done on Linux and macOS: a Unix socket works under every backend, and the kernel identifies the caller (sections "Step 0" and "Step 0b"). A second review the same day, against the updated research and the layering of the code, changed the identity model and took the terminal relay out of the first version: its reasons are in "Second review", and the sections below are already in the reviewed state. No feature code is built. What is still open is in "To decide".
 
 Related research: `~/projects/research/Isolation/research_command_broker.md` (Codex, 2026-11-25): the caller is identified by what the kernel says about it, not by a secret or by the socket being hidden. Taken up in "Who is calling".
 
@@ -509,6 +509,53 @@ Attended, by the owner, 2026-11-26 and 2026-11-29: `ateam chat` with Claude Code
 So attended launches match the unattended ones and the plan: rule 3 for callers in the foreground, rule 4 while the tool call lives, and the documented refusal after it.
 
 Codex: opt-in (`LIVE_AGENTS="claude codex"`), with `gpt-6-luna` by default. Written, not run: it signs in with the user's own `~/.codex`.
+
+### Steps 2 to 4, 2026-11-29: the socket rule, the profile list, the broker and its client
+
+Built, not wired: nothing starts a broker yet (step 5).
+
+- **Step 2, `Policy.Sockets`**: a socket of the launch is given to `sandboxpolicy.Build` (`Input.Sockets`); it is a read opened inside ateam's closed folder plus each backend's socket rule (`filesystem.unix_socket` for nono, `network.allowUnixSockets` for fence). `state` joined the names closed in a project's `.ateam` before they exist. The real `nono profile validate` accepts a profile with the rule.
+- **Step 3, the list**: profile attribute `outside_commands` and flag `--outside` (in the shared rule flags, so on attended and unattended commands). Read when a launch is planned (`outsideCommands` in `cmd/outside.go`): an entry that cannot be read, or whose program is not in `PATH`, is an error there. `--dry-run`, `profile show` and `profile save` have it; the warning about a program the launch can write is printed with it.
+- **Step 4, `internal/broker/`**: entries (`ASKED`, `ASKED => RUN`, `*` and `{{` refused), the caller's identity (the kernel's PID of the peer, then its ancestors, then its session leader's; lookups per system in `identity_linux.go` and `identity_darwin.go`), the server (one connection per request, the working folder checked by real path, output streamed as frames, the command stopped with its process group when the caller leaves, one JSON log line per request) and the client. `ateam outside` is the command (`cmd/outside.go`).
+
+Where it differs from the sections above:
+
+- **No held sessions** (rule 2 of "Who is calling"). The broker walks the ancestors, then the session leader's, on every request: two short lookups. A cache of sessions would save nothing that matters and would have to be kept correct.
+- **A root is compared by PID only**, not by PID and start time. The launch registers the PID of a command it started and holds that process until it ends, so the PID cannot be reused while it is registered.
+- **Entries are checked when a launch is planned, not when the configuration is loaded**: a bad entry in a profile that is not used stops nothing.
+- `outside_commands` alone does not make a profile "carry rules": on a `none` container it is said to be not needed, not refused.
+- `golang.org/x/sys` is now a direct requirement (`unix.SysctlKinfoProc` on macOS); it was already in the build.
+
+Checked: unit tests with the race detector, `make run-ci`. The broker's tests include one with the real kernel: a child process, also as the leader of a session of its own, is recognised; one that is not registered is refused. By hand: `--dry-run` shows the entries, the refusals name the entry, `ateam outside` without a broker runs in place and says so. Not run: anything under a sandbox, since no launch starts a broker yet.
+
+Until step 5: `--outside` and `outside_commands` are accepted and shown, and no broker answers. Inside the sandbox `ateam outside` then says that the launch allows no outside command.
+
+### Steps 5 to 7, 2026-11-30: wired, checked for real, documented
+
+The feature works: a sandboxed command runs a listed command outside, attended and unattended, under nono and fence.
+
+- **One construction** (`cmd/outside_launch.go`): `outsideBroker` is planned with a launch (the list, the instance folder, the socket path: nothing created), its socket goes into the policy and its path into the command's environment, and it starts when a command starts. Attended launches call it from `runGuarded`; unattended runs from `SandboxContainer.OnPrepare`, the hook the git check uses. A dry run, an export and a probe plan one and start none.
+- **The socket's path reaches the command** through the backend's command line: `env ATEAM_BROKER=...` under nono, `ateam fence-exec --env` under fence.
+- **Whose caller**: an attended launch registers the one command it starts. An unattended runner asks the call database for the run whose agent process is the caller's root, under the runner's profile (`RunningExecByPID`): the log line names the run (`exec N`), and a run of another runner of the same ateam is not served.
+- **Where the files are**: the project's `.ateam/state/PID.N/`, with `broker.log` in `.ateam/state/`; the user directory's `state/sandbox/` without a project, and for a project whose path makes the socket's too long (a Unix socket path holds about 100 bytes).
+- **No sandbox of its own, no broker**: a `none` or Docker container, an agent shorthand, ateam inside a sandbox. ateam says so in one line.
+- **Docs**: `OUTSIDE_COMMANDS.md`, linked from `ISOLATION.md`, `CONFIG.md`, `COMMANDS.md`, `README.md`; the socket row of `SANDBOX_DIFFERENCES.md`.
+
+Checked for real:
+
+| Where | What | Result |
+|---|---|---|
+| Linux, fence, Debian container (`make test-sandbox-docker`) | The new probe suite `outside`: an outside command reads a file the sandbox excludes and writes outside the working folder; a remapped name; a folder below; two at once; the list shows only what may be asked; not listed, one more argument and a folder outside are refused with 126; the log and the socket cannot be read or removed; after the run the log has both kinds of line and no socket is left | 15 of 15, and the checks after the run |
+| macOS, nono and fence (`make test-sandbox-live`, which now runs the probes too) | The same suite | Passes under both |
+| macOS, nono and fence, a real agent (`claude-haiku-5-5`), in a project and without one | The agent's shell tool asks for the allowed command, which writes outside the working folder; an unlisted one gets 126; the log has the allowed line with the run's id | Passes, four runs |
+
+Found while wiring:
+
+- `--outside` alone did not reach an unattended run: the profile was composed with the command line's rules only when one of them was a file or network rule. Fixed.
+- fence on Linux listed the launch's socket under "NOT ENFORCED (does not exist yet)": it is created before the command starts. Left out of that list.
+- A write beside the socket succeeds inside the sandbox on Linux and is thrown away (the known behaviour for a closed folder inside a writable one): the probe judges it from outside.
+
+Not built, as planned: shims, a sandbox of its own for a brokered command, asking each time, the probe row. Not checked: Codex; two launches at once in one project in a real run (the unit test covers a caller of another run); `ateam chat` with an outside command (the attended path is the one `ateam run` takes in the probes).
 
 ## Step 0: the socket experiment
 

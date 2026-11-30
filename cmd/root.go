@@ -59,6 +59,7 @@ func parseBoolFlag(name, value string) (bool, error) {
 
 func Execute() error {
 	err := rootCmd.Execute()
+	runOutsideBrokers.end()
 	// The git check of the command's unattended sandboxed runs, whatever
 	// the command: a command that ran to its end but changed the guarded
 	// files fails.

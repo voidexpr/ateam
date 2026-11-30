@@ -164,17 +164,17 @@ func TestRunGuardedReportsHookChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	backup := filepath.Join(t.TempDir(), "git.1")
-	if code := runGuarded([]string{"/bin/sh", "-c", "exit 0"}, work, backup); code != 0 {
+	if code := runGuarded([]string{"/bin/sh", "-c", "exit 0"}, work, backup, nil); code != 0 {
 		t.Errorf("a clean run returns the command's code, got %d", code)
 	}
 	if _, err := os.Stat(backup); err == nil {
 		t.Error("the backup of an unchanged repository must be removed")
 	}
-	if code := runGuarded([]string{"/bin/sh", "-c", "exit 7"}, work, backup); code != 7 {
+	if code := runGuarded([]string{"/bin/sh", "-c", "exit 7"}, work, backup, nil); code != 7 {
 		t.Errorf("exit code = %d, want 7", code)
 	}
 	plant := "echo evil > " + filepath.Join(work, ".git", "hooks", "post-checkout")
-	if code := runGuarded([]string{"/bin/sh", "-c", plant}, work, backup); code != 3 {
+	if code := runGuarded([]string{"/bin/sh", "-c", plant}, work, backup, nil); code != 3 {
 		t.Errorf("a planted hook must fail the launch with 3, got %d", code)
 	}
 	if data, err := os.ReadFile(filepath.Join(backup, ".git", "config")); err != nil || string(data) != "[core]\n" {

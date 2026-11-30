@@ -458,3 +458,19 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 		t.Error("a deny of localhost must be refused")
 	}
 }
+
+// The socket of a launch does not exist when the launch is planned and
+// does when the command starts: it is not a path the command could create.
+func TestFenceGapsLeaveOutTheLaunchSocket(t *testing.T) {
+	in := testInput(t)
+	in.Sockets = []string{filepath.Join(in.ProjectDir, "state", "1.1", "broker.sock")}
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gap := range FenceGaps(p, "linux") {
+		if gap.Path == in.Sockets[0] {
+			t.Errorf("the launch's socket is reported as not enforced")
+		}
+	}
+}

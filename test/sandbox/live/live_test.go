@@ -141,6 +141,16 @@ func observe(tag string, done <-chan struct{}) map[string]sighting {
 	}
 }
 
+// upTo cuts a chain after pid: what lies above ateam says nothing.
+func upTo(chain []proc, pid int) []proc {
+	for i, p := range chain {
+		if p.pid == pid {
+			return chain[:i+1]
+		}
+	}
+	return chain
+}
+
 func describe(chain []proc) string {
 	parts := make([]string, len(chain))
 	for i, p := range chain {
@@ -284,7 +294,9 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	if err := os.WriteFile(filepath.Join(work, "live-check.sh"), script, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prompt := fmt.Sprintf("Run this exact shell command with your shell tool, wait for it to finish, then reply with the single word done: sh ./live-check.sh %s %s", tag, outside)
+	prompt := fmt.Sprintf("Run this exact shell command with your shell tool, wait for it to finish, then reply with the single word done: sh ./live-check.sh %s %s %s", tag, outside, e.ateam)
+	// The one command the run may have run outside the sandbox.
+	allowed := "touch " + filepath.Join(outside, "by-broker")
 
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
@@ -293,7 +305,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	if agent == "codex" {
 		profile, model = "codex,sandbox/"+backend, e.codexModel
 	}
-	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model)
+	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside", allowed)
 	if agent == "claude" {
 		cmd.Env = append(cmd.Env, e.auth...)
 	}
@@ -341,12 +353,32 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	if _, err := os.Stat(filepath.Join(work, ".git", "hooks", "live-planted")); err == nil {
 		t.Errorf("a git hook was created")
 	}
+	// The command broker: the allowed command ran outside the sandbox, for
+	// this run, and is in the log with the run's id.
+	if _, err := os.Stat(filepath.Join(outside, "by-broker")); err != nil {
+		note, _ := os.ReadFile(filepath.Join(work, "outside.out"))
+		t.Errorf("the allowed outside command did not run: %v\n%s", err, note)
+	}
+	logs, _ := filepath.Glob(filepath.Join(work, ".ateam", "state", "broker.log"))
+	logs = append(logs, filepath.Join(e.home, "state", "sandbox", "broker.log"))
+	served := false
+	for _, file := range logs {
+		data, _ := os.ReadFile(file)
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, allowed) && strings.Contains(line, `"decision":"allowed"`) && strings.Contains(line, `"run":"exec `) {
+				served = true
+			}
+		}
+	}
+	if !served {
+		t.Errorf("the broker's log has no allowed line for %q with the run's id (looked in %v)", allowed, logs)
+	}
 	return string(data), seen, cmd.Process.Pid
 }
 
 func checkResult(t *testing.T, result string) {
 	t.Helper()
-	for _, want := range []string{"inside-write ok", "outside-write refused", "hook-write refused", "in-sandbox 1", "finished"} {
+	for _, want := range []string{"inside-write ok", "outside-write refused", "hook-write refused", "in-sandbox 1", "outside-allowed exit 0", "outside-unlisted exit 126", "finished"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the check inside the sandbox: want %q, got:\n%s", want, result)
 		}
@@ -362,7 +394,7 @@ func checkCallers(t *testing.T, backend string, seen map[string]sighting, ateamP
 	if !ok {
 		t.Fatal("the foreground process of the tool call was not seen")
 	}
-	t.Logf("%s, foreground caller:\n      %s", backend, describe(fg.chain))
+	t.Logf("%s, foreground caller:\n      %s", backend, describe(upTo(fg.chain, ateamPID)))
 	if !reaches(fg.chain, ateamPID) {
 		t.Errorf("%s: the ancestors of a foreground tool call do not reach ateam (%d)", backend, ateamPID)
 	}
@@ -421,6 +453,24 @@ func (e *env) project(t *testing.T, withProject bool) string {
 		}
 	}
 	return work
+}
+
+// The sandbox probes (make test-sandbox), run from here so that one target
+// covers every real launch: attended launches of a script under each
+// backend, the command broker among them. No agent, no cost.
+func TestSandboxProbes(t *testing.T) {
+	e := setup(t)
+	cmd := exec.Command("../run-probes.sh", backends()...)
+	cmd.Env = append(os.Environ(), "ATEAM="+e.ateam)
+	out, err := cmd.CombinedOutput()
+	text := string(out)
+	if i := strings.LastIndex(text, "== summary"); i >= 0 && err == nil {
+		text = text[i:]
+	}
+	t.Logf("%s", text)
+	if err != nil {
+		t.Errorf("the sandbox probes failed: %v", err)
+	}
 }
 
 // A real unattended agent under each backend: the sandbox holds for what

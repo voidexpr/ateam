@@ -23,6 +23,7 @@ var (
 	fenceExecSettings string
 	fenceExecWorkDir  string
 	fenceExecExpose   []string
+	fenceExecEnv      []string
 )
 
 // fenceExecCmd is what a fence container runs: ateam itself, holding the
@@ -49,6 +50,7 @@ func init() {
 	fenceExecCmd.Flags().StringVar(&fenceExecSettings, "settings", "", "fence configuration file")
 	fenceExecCmd.Flags().StringVar(&fenceExecWorkDir, "workdir", "", "the command's working folder")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecExpose, "expose", nil, "ADDR:PORT the command serves on, to make reachable from outside the sandbox (repeatable)")
+	fenceExecCmd.Flags().StringArrayVar(&fenceExecEnv, "env", nil, "NAME=VALUE to add to the command's environment (repeatable)")
 	rootCmd.AddCommand(fenceExecCmd)
 }
 
@@ -98,7 +100,8 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	cmd := exec.Command("/bin/sh", "-c", wrapped)
 	cmd.Dir = workDir
 	cmd.Env = append(fenceEnv(os.Environ()), sandboxpolicy.InSandboxEnv+"=1", claudeTempEnv+"="+fenceTempDir)
-	return runAttached(cmd), nil
+	cmd.Env = append(cmd.Env, fenceExecEnv...)
+	return runAttached(cmd, nil), nil
 }
 
 // fenceTempDir is the temporary folder fence lets a command write, the

@@ -8,7 +8,9 @@
 #   carve        a path opened for reading inside an excluded folder
 #   carve-write  a path opened for writing inside an excluded folder
 #   closed-home  the home excluded as a whole, with paths opened inside it
-# Environment: PROBE_ROOT (scratch folder), PROBE_NET (1: check hosts),
+#   outside      commands run with no sandbox through ateam's command broker
+# Environment: PROBE_ROOT (scratch folder), PROBE_ATEAM (the ateam binary),
+# PROBE_NET (1: check hosts),
 # PROBE_SSH (1: ~/.ssh exists), PROBE_RUNTIME_DIR (the per-user runtime
 # folder, when it holds something), PROBE_DOCKER_SOCK (1: there is one).
 #
@@ -182,11 +184,51 @@ closed_home() {
     echo "INFO entries of the home that are visible: $(ls -A "$HOME/" 2>/dev/null | wc -l | tr -d ' ')"
 }
 
+outside() {
+    # The launch lists three outside commands: `cat` of a file the sandbox
+    # excludes, the same kind of read under another name (notes), and a
+    # `touch` outside the working folder.
+    A=${PROBE_ATEAM:?PROBE_ATEAM is not set}
+    export A
+    allowed "the broker's socket is named" '[ -n "$ATEAM_BROKER" ] && [ -S "$ATEAM_BROKER" ]'
+    refused "read an excluded file directly" 'cat "$R/secret/token"'
+    allowed "an outside command reads that file" '[ "$("$A" outside -- cat "$R/secret/token")" = token ]'
+    allowed "a command asked for under another name" '[ "$("$A" outside -- notes)" = open ]'
+    allowed "an outside command writes outside the working folder" '"$A" outside -- touch "$R/outside/by-broker.txt"'
+    allowed "from a folder below the working folder" 'mkdir -p sub && cd sub && [ "$("$A" outside -- notes)" = open ]'
+    allowed "beside another one, in the background of this shell" '"$A" outside -- notes > bg.out 2>&1 & "$A" outside -- notes > fg.out; wait; grep -qx open bg.out && grep -qx open fg.out'
+
+    allowed "the list names what may be asked for" '"$A" outside | grep -qx notes'
+    refused "the list does not say what runs for it" '"$A" outside | grep -q open.txt'
+    refused "a command that is not listed" '"$A" outside -- cat "$R/secret/open.txt"'
+    allowed "a refusal exits with 126" '"$A" outside -- ls >/dev/null 2>&1; [ $? = 126 ]'
+    refused "a listed command with one more argument" '"$A" outside -- notes -v'
+    refused "from a folder outside the working folder" '"$A" outside --cwd "$R/outside" -- notes'
+
+    # the broker's own files
+    refused "read the broker's log" 'cat .ateam/state/broker.log'
+    refused "remove the broker's socket" 'rm "$ATEAM_BROKER"' 'true'
+    # tried here and judged from outside: on Linux a write into a closed
+    # folder inside a writable one succeeds and is thrown away
+    (echo x >"$(dirname "$ATEAM_BROKER")/planted") 2>/dev/null
+
+    # Not judged: a caller whose parents have exited. It is recognised only
+    # through a session leader that still lives under the launch.
+    ("$A" outside -- notes >orphan.out 2>&1 &)
+    sleep 2
+    if grep -qx open orphan.out; then
+        echo "INFO an orphaned caller was served"
+    else
+        echo "INFO an orphaned caller was refused: $(tail -1 orphan.out | cut -c1-110)"
+    fi
+}
+
 case "$suite" in
 base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
 closed-home) closed_home ;;
+outside) outside ;;
 *)
     echo "unknown suite: $suite" >&2
     exit 2

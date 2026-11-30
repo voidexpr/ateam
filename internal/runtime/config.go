@@ -257,6 +257,10 @@ type ProfileConfig struct {
 	// Listen lists the ports the command serves on for others to reach:
 	// "PORT" or "127.0.0.1:PORT" (this machine only), "0.0.0.0:PORT".
 	Listen []string
+	// OutsideCommands lists the command lines a sandboxed command may have
+	// run with no sandbox, through ateam's command broker: "COMMAND", or
+	// "ASKED => COMMAND" (internal/broker).
+	OutsideCommands []string
 	// AteamFiles is "open" to let the command reach ateam's own files (its
 	// user directory and the project's .ateam), which a sandbox closes by
 	// default: for a command that runs ateam itself. "" or "closed" otherwise.
@@ -394,6 +398,7 @@ type hclProfile struct {
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	Listen             []string  `hcl:"listen,optional"`
+	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
 	Command            []string  `hcl:"command,optional"`
 
@@ -1153,6 +1158,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "listen":
 			p.Listen = h.Listen
 			value = renderList(h.Listen)
+		case "outside_commands":
+			p.OutsideCommands = h.OutsideCommands
+			value = renderList(h.OutsideCommands)
 		case "ateam_files":
 			p.AteamFiles = h.AteamFiles
 			value = h.AteamFiles

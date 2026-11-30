@@ -42,7 +42,7 @@ Ateam handles the boring bits:
 **Agents and isolation**
 - Drives Claude Code (`claude -p` with `stream-json`) and Codex (`exec`); experimental `codex-tmux` lets TUI-only commands like `/review` run unattended
 - Multiple isolation modes: built-in agent sandbox (default), one-shot Docker, exec into a long-lived container (Docker / devcontainer / compose), run ateam itself inside Docker (removes all permission checks), or an OS sandbox set from outside the agent: [nono](https://nono.sh), or [fence](https://github.com/fencesandbox/fence), which is built into ateam (experimental). These modes let you balance permissions vs. safety.
-- Sandboxed attended sessions and commands: `ateam chat`, `ateam run` and `ateam shell` start an agent, a command or a shell under composable profiles (files, network), saved per project with `ateam profile save` — see [ISOLATION.md](ISOLATION.md#-nono-sandbox)
+- Sandboxed attended sessions and commands: `ateam chat`, `ateam run` and `ateam shell` start an agent, a command or a shell under composable profiles (files, network), saved per project with `ateam profile save` — see [ISOLATION.md](ISOLATION.md#-nono-sandbox). A profile can list commands to run outside the sandbox ([OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md))
 - Config files to manage agent and container invocation, for example, profiles select combinations of agent + container + custom arguments (`--profile docker`, `--profile codex-high`)
 - Dynamic prompt assembly: ad-hoc pre/post instructions on top of named prompts, with macro support inside prompts
 - Can use the default subscription, OAuth, or API keys, with secrets stored in the OS keychain, prioritizing the cheapest mode if multiple keys are available

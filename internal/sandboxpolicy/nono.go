@@ -43,10 +43,12 @@ type nonoWorkdir struct {
 }
 
 type nonoFilesystem struct {
-	Read               []string `json:"read,omitempty"`
-	Allow              []string `json:"allow,omitempty"`
-	Deny               []string `json:"deny,omitempty"`
-	BypassProtection   []string `json:"bypass_protection,omitempty"`
+	Read             []string `json:"read,omitempty"`
+	Allow            []string `json:"allow,omitempty"`
+	Deny             []string `json:"deny,omitempty"`
+	BypassProtection []string `json:"bypass_protection,omitempty"`
+	// UnixSocket lists exact socket paths the command may connect to.
+	UnixSocket         []string `json:"unix_socket,omitempty"`
 	SuppressSavePrompt []string `json:"suppress_save_prompt"`
 }
 
@@ -109,6 +111,7 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 			Allow:            sortedPaths(p.Write),
 			Deny:             sortedPaths(p.Exclude),
 			BypassProtection: sortedStrings(bypass),
+			UnixSocket:       sortedPaths(p.Sockets),
 			// nono's exit menu would save grants into a profile of its own:
 			// rules live in ateam profiles only.
 			SuppressSavePrompt: []string{"/"},
