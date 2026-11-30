@@ -130,8 +130,23 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 	if len(names) > 0 {
 		out.Name = strings.Join(names, "+")
 	}
+	// A model named by a profile is a model of that profile's agent: it does
+	// not follow to another agent the command line picks.
+	if extra.Agent != "" && out.Model != "" && c.agentOf(&out) != extra.Agent {
+		out.Model = ""
+		delete(out.From, "model")
+	}
 	mergeComposed(&out, &extra, func(string) string { return "command line" })
 	return out, nil
+}
+
+// agentOf returns the agent a composed profile runs: its own, else the
+// default profile's.
+func (c *Config) agentOf(prof *ProfileConfig) string {
+	if prof.Agent != "" {
+		return prof.Agent
+	}
+	return c.Profiles[DefaultProfile].Agent
 }
 
 // ResolveComposed returns the agent and container blocks a composed

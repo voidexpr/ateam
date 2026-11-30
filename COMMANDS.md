@@ -111,9 +111,9 @@ ateam report --auto-roles --plan-only    # print the recommendation, don't run
 | `--roles LIST` | Comma-separated role list, or `all` (default: all enabled roles) |
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go`. Repeatable |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
-| `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
+| `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
@@ -156,9 +156,9 @@ the standard framing still composes around it.
 |------|-------------|
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go`. Repeatable |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
-| `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
+| `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
@@ -236,9 +236,9 @@ ateam verify --dry-run
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go` |
+| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono,dev/go`. Repeatable |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
-| `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
+| `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--max-budget-usd USD` | USD spend cap for the supervisor (claude-only; errors on codex) |
 | `--verbose` | Print agent and docker commands to stderr |
 | `--force` | Run even if the same action is already running |
@@ -466,6 +466,8 @@ ateam shell [flags]                          # $SHELL
 | Flag | Description |
 |------|-------------|
 | `--profile NAME\|FILE` | Profile to compose, in order. Repeatable, comma-separated. A value ending in `.hcl` is a profile file. |
+| `--agent NAME` | Agent from ateam.hcl, replacing the profile's: the one `chat` starts. A model the profile names for another agent is not used. |
+| `--model NAME` | Model of the agent, replacing the profile's. `chat` passes it to the agent as `--model NAME`; so does a profile's `model`. |
 | `--read PATH`, `--write PATH`, `--exclude PATH` | A path for this launch. Repeatable. |
 | `--domain HOST` | A reachable host, `localhost` or `localhost:PORT` for this launch. Repeatable. |
 | `--listen PORT` | A port the command serves on, to reach from outside the sandbox. `0.0.0.0:PORT` for other machines too. Repeatable. |
@@ -486,6 +488,7 @@ ateam shell [flags]                          # $SHELL
 ateam run --profile sandbox/nono,dev/go -- make test
 ateam chat --profile sandbox/nono,dev/go --write ~/SyncDatabox/dotfiles
 ateam shell --profile myproject
+ateam chat --agent codex --model gpt-6-astra
 ```
 
 ### `ateam outside`
@@ -628,9 +631,9 @@ When used with `--agent codex-tmux` the prompt has an extra shape: the first lin
 |------|-------------|
 | `--role ROLE` | Role to run (optional — requires project context) |
 | `--action NAME` | Action label recorded for this run (default `exec`). Free-form; affects `ps`/template vars/labels, not output promotion |
-| `--profile NAME` | Runtime profile to use. Several names compose, in order: `sandbox/nono,dev/go` |
+| `--profile NAME` | Runtime profile to use. Several names compose, in order: `sandbox/nono,dev/go`. Repeatable |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
-| `--agent NAME` | Agent name from ateam.hcl (mutually exclusive with --profile) |
+| `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
 | `--agent-args "ARGS"` | Extra args passed to the agent CLI |
@@ -704,9 +707,9 @@ Each positional argument is a prompt (text or `@filepath`). Each arg dispatches 
 | `--common-prompt-first TEXT` | Deprecated alias for `--pre-prompt`. |
 | `--common-prompt-last TEXT` | Deprecated alias for `--post-prompt`. |
 | `--batch ID` | Custom batch name (default: `parallel-TIMESTAMP`) |
-| `--profile NAME` | Runtime profile. Several names compose, in order: `sandbox/nono,dev/go` |
+| `--profile NAME` | Runtime profile. Several names compose, in order: `sandbox/nono,dev/go`. Repeatable |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
-| `--agent NAME` | Agent name from ateam.hcl (shortcut, uses 'none' container) |
+| `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
 | `--timeout MINUTES` | Timeout per agent exec |

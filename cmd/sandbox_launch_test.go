@@ -53,6 +53,11 @@ func TestLaunchCommand(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"claude", "--continue"}) {
 		t.Errorf("chat ignores the saved command: %v, %v", got, err)
 	}
+	withModel := &runtime.ProfileConfig{Name: "cheap", Model: "sonnet"}
+	got, err = launchCommand(modeChat, withModel, ac, []string{"--continue"})
+	if err != nil || !slices.Equal(got, []string{"claude", "--model", "sonnet", "--continue"}) {
+		t.Errorf("chat with a model: %v, %v", got, err)
+	}
 	t.Setenv("SHELL", "/bin/zsh")
 	got, _ = launchCommand(modeShell, saved, ac, nil)
 	if !slices.Equal(got, []string{"/bin/zsh"}) {
@@ -504,6 +509,33 @@ func TestScratchRunKeepsSandboxBackend(t *testing.T) {
 	}
 }
 
+// --agent and --model on an attended launch replace the profile's.
+func TestChatAgentAndModelFlags(t *testing.T) {
+	launchFixture(t)
+	plan, err := planLaunch(&launchFlags{agent: "codex", model: "astra-6"}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.argv, []string{"codex", "--model", "astra-6"}) {
+		t.Errorf("no profile: argv %v", plan.argv)
+	}
+	// The profile's model is its own agent's: it does not go to codex.
+	plan, err = planLaunch(&launchFlags{profiles: []string{"cheap"}, agent: "codex"}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.argv, []string{"codex"}) {
+		t.Errorf("profile cheap with --agent codex: argv %v", plan.argv)
+	}
+	plan, err = planLaunch(&launchFlags{profiles: []string{"cheap"}, model: "opus"}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.argv, []string{"claude", "--model", "opus"}) {
+		t.Errorf("profile cheap with --model opus: argv %v", plan.argv)
+	}
+}
+
 // An unattended run takes the same profile composition and rule flags as
 // an attended launch.
 func TestResolveRunProfile(t *testing.T) {
@@ -531,6 +563,26 @@ func TestResolveRunProfile(t *testing.T) {
 		if got := prof.EntryOrigin("read", "~/.ssh/config"); got != "command line" {
 			t.Errorf("%s: origin of the flag entry = %q", spelling, got)
 		}
+	}
+	// An agent on top of profiles: it replaces theirs, and their model,
+	// which is a model of their agent, does not follow.
+	onTop, err := agentOnProfile("cheap,sandbox/fence", "codex", noRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, ac, cc, label, err := resolveRunProfile(cfg, "cheap,sandbox/fence", onTop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ac.Name != "codex" || prof.Model != "" || cc.Type != runtime.ContainerTypeFence || label != "cheap+sandbox/fence+a:codex" {
+		t.Errorf("agent on profiles: agent %q, model %q, container %q, label %q", ac.Name, prof.Model, cc.Type, label)
+	}
+	if _, again, _, _, err := resolveRunProfile(cfg, label, noRules); err != nil || again.Name != "codex" {
+		t.Errorf("label %q resolves to agent %+v, err %v", label, again, err)
+	}
+	// The same agent as the profile's keeps the profile's model.
+	if prof, _, _, _, err = resolveRunProfile(cfg, "cheap+a:claude", noRules); err != nil || prof.Model != "sonnet" {
+		t.Errorf("same agent: model %q, err %v", prof.Model, err)
 	}
 	if _, _, _, _, err := resolveRunProfile(cfg, "sandbox/fence,nope", noRules); err == nil {
 		t.Error("an unknown profile in a composition must be refused")

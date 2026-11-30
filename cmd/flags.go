@@ -11,10 +11,33 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	profileFlagUsage = "runtime profile, or several composed in order (repeatable, comma-separated); overrides config resolution"
+	agentFlagUsage   = "agent name from ateam.hcl: with --profile it replaces the profile's agent, alone it runs with no container"
+)
+
 func addProfileFlags(cmd *cobra.Command, profileDst, agentDst *string) {
-	cmd.Flags().StringVar(profileDst, "profile", "", "runtime profile (overrides config resolution)")
-	cmd.Flags().StringVar(agentDst, "agent", "", "agent name from runtime.hcl (shortcut, uses 'none' container)")
-	cmd.MarkFlagsMutuallyExclusive("profile", "agent")
+	addProfileFlag(cmd, profileDst, "profile", profileFlagUsage)
+	cmd.Flags().StringVar(agentDst, "agent", "", agentFlagUsage)
+}
+
+// addProfileFlag registers a profile flag of an unattended command: given
+// several times, the profiles are composed in order, as "a,b" is.
+func addProfileFlag(cmd *cobra.Command, dst *string, name, usage string) {
+	cmd.Flags().Var(&profileList{dst: dst}, name, usage)
+}
+
+// profileList is a string flag that joins its repeated values with commas.
+type profileList struct{ dst *string }
+
+func (p *profileList) String() string { return *p.dst }
+func (p *profileList) Type() string   { return "string" }
+func (p *profileList) Set(value string) error {
+	if *p.dst != "" && value != "" {
+		value = *p.dst + "," + value
+	}
+	*p.dst = value
+	return nil
 }
 
 func addContainerNameFlag(cmd *cobra.Command, dst *string) {

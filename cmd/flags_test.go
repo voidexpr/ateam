@@ -6,6 +6,7 @@ import (
 
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/runner"
+	"github.com/spf13/cobra"
 )
 
 func TestApplyMaxBudgetUSD(t *testing.T) {
@@ -185,5 +186,18 @@ func TestApplyModelOverrides(t *testing.T) {
 				t.Errorf("warning emitted=%v want=%v (stderr=%q)", hasWarning, tt.wantWarning, stderr)
 			}
 		})
+	}
+}
+
+// A profile flag given several times composes its values in order.
+func TestProfileFlagRepeats(t *testing.T) {
+	var profile, agentName string
+	cmd := &cobra.Command{Use: "x"}
+	addProfileFlags(cmd, &profile, &agentName)
+	if err := cmd.ParseFlags([]string{"--profile", "dev/node", "--agent", "codex", "--profile", "sandbox/fence,dev/go"}); err != nil {
+		t.Fatal(err)
+	}
+	if profile != "dev/node,sandbox/fence,dev/go" || agentName != "codex" {
+		t.Errorf("profile %q, agent %q", profile, agentName)
 	}
 }

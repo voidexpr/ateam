@@ -141,7 +141,7 @@ Configure which profiles the supervisor and code phases use.
 | `code_supervisor_profile` | Profile for the code management supervisor itself |
 
 **Profile resolution order** (first match wins):
-1. CLI flag (`--profile` or `--agent`) — overrides everything
+1. CLI flag (`--profile` or `--agent`) — overrides everything. Both together: the profile, with the agent replaced (`--profile dev/node,sandbox/fence --agent codex`); a `model` the profile sets for another agent is dropped, and `--model` sets one
 2. `role "<id>" { profile = ... }` — per-role override
 3. `supervisor` action-specific profile (for review/code actions)
 4. `supervisor.default_profile`

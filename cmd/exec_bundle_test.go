@@ -211,23 +211,26 @@ func TestBuildRunner_ProjectModeWithProfile(t *testing.T) {
 	}
 }
 
-func TestBuildRunner_ConflictingProfileAndAgent(t *testing.T) {
+// --agent with --profile replaces the profile's agent; the stamped profile
+// names both, and resolves again to the same agent.
+func TestBuildRunner_AgentOnProfile(t *testing.T) {
 	base := t.TempDir()
 	orgDir := testHome(t, base)
-	var err error
 	env := &root.ResolvedEnv{HomeDir: orgDir, Layers: []string{orgDir}}
 
-	// --profile + --agent is a user-facing error.
-	_, _, err = buildRunner(env, RunnerSpec{
+	r, resolved, err := buildRunner(env, RunnerSpec{
 		Profile: "default",
 		Agent:   "mock",
 		Action:  runner.ActionExec,
 	})
-	if err == nil {
-		t.Fatal("expected error from conflicting --profile + --agent")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "mutually exclusive") {
-		t.Errorf("error message: got %q want substring 'mutually exclusive'", err)
+	if resolved.ac.Name != "mock" || r.Profile != "default+a:mock" {
+		t.Errorf("agent %q, profile %q; want mock, default+a:mock", resolved.ac.Name, r.Profile)
+	}
+	if _, ac := resolveProfileAgent(resolved.rtCfg, r.Profile); ac == nil || ac.Name != "mock" {
+		t.Errorf("the stamped profile %q does not resolve to its agent: %+v", r.Profile, ac)
 	}
 }
 

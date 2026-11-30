@@ -111,8 +111,8 @@ func printWarnings(ws []string) {
 // back to its profile and agent blocks. A profile name that is really an
 // agent shorthand (see newRunner) resolves to that agent with no profile.
 func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.ProfileConfig, *runtime.AgentConfig) {
-	name := strings.TrimPrefix(profile, "a:")
-	if !strings.HasPrefix(profile, "a:") {
+	name := strings.TrimPrefix(profile, agentLabelPrefix)
+	if !strings.HasPrefix(profile, agentLabelPrefix) {
 		if prof, ac, cc, _, err := resolveRunProfile(rtCfg, name, noRules); err == nil {
 			run := rtCfg.AgentForRun(prof, ac, runInsideContainer(cc))
 			return prof, &run

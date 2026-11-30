@@ -27,6 +27,9 @@ import (
 type launchFlags struct {
 	profiles []string
 	ruleFlags
+	// agent and model replace the composed profile's.
+	agent   string
+	model   string
 	command string
 	dryRun  bool
 	// backend replaces the profile's container with a sandbox backend, by
@@ -36,6 +39,8 @@ type launchFlags struct {
 
 func addLaunchFlags(cmd *cobra.Command, f *launchFlags) {
 	cmd.Flags().StringSliceVar(&f.profiles, "profile", nil, "profile name or .hcl file to compose, in order (repeatable, comma-separated)")
+	cmd.Flags().StringVar(&f.agent, "agent", "", "agent name from ateam.hcl, replacing the profile's")
+	cmd.Flags().StringVar(&f.model, "model", "", "model of the agent, replacing the profile's")
 	addRuleFlags(cmd, &f.ruleFlags)
 }
 
@@ -167,6 +172,7 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 		names = append(names, defined...)
 	}
 	extra := f.profile()
+	extra.Agent, extra.Model = f.agent, f.model
 	if f.command != "" {
 		extra.Command = strings.Fields(f.command)
 	}
@@ -244,7 +250,11 @@ func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.Age
 		if command == "" {
 			return nil, fmt.Errorf("agent %q (type %q) has no CLI to chat with", ac.Name, ac.TypeName())
 		}
-		return append([]string{command}, args...), nil
+		argv := []string{command}
+		if prof.Model != "" {
+			argv = append(argv, "--model", prof.Model)
+		}
+		return append(argv, args...), nil
 	}
 	if len(prof.Command) > 0 {
 		return append(slices.Clone(prof.Command), args...), nil

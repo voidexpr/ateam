@@ -483,16 +483,16 @@ const supervisorBashSlackMin = 10
 //	  --docker-auto-setup                       (already ran for the parent;
 //	                                             sub-runs reuse those containers)
 //
-// Agent/profile are mutually exclusive (--agent wins, matching the CLI).
+// An agent given with a profile goes on top of it, as on the CLI.
 // Project path is shell-quoted because it can contain spaces or shell-
 // significant chars; other fields are CLI tokens without spaces in practice.
 func buildSubRunArgs(opts CodeOptions, subRunProfile, sourceDir, orgPath, workDir string) string {
 	var parts []string
-	switch {
-	case opts.Agent != "":
-		parts = append(parts, "--agent", opts.Agent)
-	case subRunProfile != "":
+	if subRunProfile != "" {
 		parts = append(parts, "--profile", subRunProfile)
+	}
+	if opts.Agent != "" {
+		parts = append(parts, "--agent", opts.Agent)
 	}
 	if opts.CheaperModel {
 		parts = append(parts, "--cheaper-model")

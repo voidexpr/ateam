@@ -86,12 +86,18 @@ func loadRunnerConfig(env *root.ResolvedEnv) (*runtime.Config, error) {
 	return rtCfg, nil
 }
 
-// checkProfileAgentExclusive rejects --profile and --agent set together.
-func checkProfileAgentExclusive(profileFlag, agentFlag string) error {
-	if profileFlag != "" && agentFlag != "" {
-		return fmt.Errorf("--profile and --agent are mutually exclusive")
+// agentOnProfile returns the rules of a run with the agent the command
+// line names on top of its profile. --agent with no profile is the agent
+// shorthand, a run without a container: the rules are returned as they are.
+func agentOnProfile(profileFlag, agentFlag string, rules runtime.ProfileConfig) (runtime.ProfileConfig, error) {
+	if agentFlag == "" {
+		return rules, nil
 	}
-	return nil
+	if profileFlag == "" {
+		return rules, rejectRulesWithoutProfile(agentFlag, rules)
+	}
+	rules.Agent = agentFlag
+	return rules, nil
 }
 
 // buildRunnerFromBlocks is the one path that turns resolved profile, agent
@@ -201,19 +207,36 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	return r, resolved, nil
 }
 
+// agentLabelPrefix marks an agent in a runner's stamped profile: "a:codex"
+// for an agent shorthand, "sandbox/fence+a:codex" for an agent the command
+// line put on top of a profile.
+const agentLabelPrefix = "a:"
+
 // profileNames splits the profile of an unattended run into the profiles
-// it composes: "a,b", or "a+b", the name ateam gives the composed result
-// (so a runner's stamped profile resolves again).
-func profileNames(profile string) []string {
-	return strings.FieldsFunc(profile, func(r rune) bool { return r == ',' || r == '+' })
+// it composes and the agent put on top of them ("" without one): "a,b",
+// or "a+b+a:AGENT", the name ateam gives the composed result (so a
+// runner's stamped profile resolves again).
+func profileNames(profile string) (names []string, agentName string) {
+	for _, name := range strings.FieldsFunc(profile, func(r rune) bool { return r == ',' || r == '+' }) {
+		if rest, ok := strings.CutPrefix(name, agentLabelPrefix); ok {
+			agentName = rest
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, agentName
 }
 
 // resolveRunProfile resolves the profile of an unattended run and the
 // name to stamp on its runner: one profile as it is, or several composed
-// in order, with the command line's rules on top, as `ateam chat` does.
+// in order, with the command line's rules and agent on top, as `ateam chat`
+// does.
 func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.ProfileConfig) (*runtime.ProfileConfig, *runtime.AgentConfig, *runtime.ContainerConfig, string, error) {
-	names := profileNames(profile)
-	if len(names) <= 1 && !rules.HasPolicy() && len(rules.OutsideCommands) == 0 {
+	names, agentName := profileNames(profile)
+	if rules.Agent == "" && len(names) > 0 {
+		rules.Agent = agentName
+	}
+	if len(names) <= 1 && !rules.HasPolicy() && len(rules.OutsideCommands) == 0 && rules.Agent == "" {
 		prof, ac, cc, err := rtCfg.ResolveProfile(profile)
 		return prof, ac, cc, profile, err
 	}
@@ -221,8 +244,12 @@ func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.Prof
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
+	label := composed.Name
+	if rules.Agent != "" {
+		label += "+" + agentLabelPrefix + rules.Agent
+	}
 	prof, ac, cc, err := rtCfg.ResolveComposed(composed)
-	return prof, ac, cc, composed.Name, err
+	return prof, ac, cc, label, err
 }
 
 // noRules is a command line without rule flags.
@@ -264,7 +291,7 @@ func newRunner(env *root.ResolvedEnv, profileName string, rules runtime.ProfileC
 			if rerr := rejectRulesWithoutProfile(profileName, rules); rerr != nil {
 				return nil, nil, rerr
 			}
-			return buildRunnerFromBlocks(env, rtCfg, nil, &a, nil, "a:"+profileName, config.ProfileSourceAgent, false, "", false)
+			return buildRunnerFromBlocks(env, rtCfg, nil, &a, nil, agentLabelPrefix+profileName, config.ProfileSourceAgent, false, "", false)
 		}
 		return nil, nil, err
 	}
@@ -281,7 +308,7 @@ func newRunnerFromAgent(env *root.ResolvedEnv, agentName string) (*runner.AgentE
 	if !ok {
 		return nil, nil, fmt.Errorf("unknown agent %q", agentName)
 	}
-	return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, "a:"+agentName, config.ProfileSourceAgent, false, "", false)
+	return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, agentLabelPrefix+agentName, config.ProfileSourceAgent, false, "", false)
 }
 
 func minimalRunnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig) *runner.AgentExecutor {
@@ -393,22 +420,20 @@ func newRunnerFromChoice(env *root.ResolvedEnv, choice config.ProfileChoice, rul
 // resolveRunnerMinimal builds a AgentExecutor without project context (just org dir).
 // Docker containers are not supported without project context.
 func resolveRunnerMinimal(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig) (*runner.AgentExecutor, *resolvedRun, error) {
-	if err := checkProfileAgentExclusive(profileFlag, agentFlag); err != nil {
-		return nil, nil, err
-	}
-	if err := rejectRulesWithoutProfile(agentFlag, rules); err != nil {
+	rules, err := agentOnProfile(profileFlag, agentFlag, rules)
+	if err != nil {
 		return nil, nil, err
 	}
 	rtCfg, err := loadRunnerConfig(env)
 	if err != nil {
 		return nil, nil, err
 	}
-	if agentFlag != "" {
+	if agentFlag != "" && profileFlag == "" {
 		ac, ok := rtCfg.Agents[agentFlag]
 		if !ok {
 			return nil, nil, fmt.Errorf("unknown agent %q", agentFlag)
 		}
-		return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, "a:"+agentFlag, config.ProfileSourceAgent, true, "", false)
+		return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, agentLabelPrefix+agentFlag, config.ProfileSourceAgent, true, "", false)
 	}
 	choice := config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}
 	if profileFlag == "" {
@@ -440,17 +465,15 @@ func rejectCodexTmuxWithoutStateDir(ac *runtime.AgentConfig, stateDir string) er
 // resolveRunner builds a AgentExecutor from --profile/--agent flags, falling back to config resolution.
 // rules are the command line's file and network rules, composed on top of the profile.
 func resolveRunner(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig, action, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
-	if err := checkProfileAgentExclusive(profileFlag, agentFlag); err != nil {
-		return nil, nil, err
-	}
-	if err := rejectRulesWithoutProfile(agentFlag, rules); err != nil {
+	rules, err := agentOnProfile(profileFlag, agentFlag, rules)
+	if err != nil {
 		return nil, nil, err
 	}
 	switch {
-	case agentFlag != "":
-		return newRunnerFromAgent(env, agentFlag)
 	case profileFlag != "":
 		return newRunnerFromChoice(env, config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}, rules, roleID, dockerAutoSetup)
+	case agentFlag != "":
+		return newRunnerFromAgent(env, agentFlag)
 	default:
 		return newRunnerFromChoice(env, env.Config.ResolveProfile(action, roleID), rules, roleID, dockerAutoSetup)
 	}

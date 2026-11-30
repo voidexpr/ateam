@@ -476,14 +476,16 @@ func configDirFromRuntime(env *root.ResolvedEnv, row *calldb.RecentRow) string {
 	}
 	agentName := row.Agent
 	switch {
-	case strings.HasPrefix(row.Profile, "a:"):
+	case strings.HasPrefix(row.Profile, agentLabelPrefix):
 		// Synthetic profile created by --agent runs (cmd/runner_setup.go), where
 		// the suffix names the actual agent definition (claude-isolated,
 		// claude-auto, …). row.Agent only stores the kind ("claude").
-		agentName = strings.TrimPrefix(row.Profile, "a:")
+		agentName = strings.TrimPrefix(row.Profile, agentLabelPrefix)
 	case row.Profile != "":
 		if prof, ok := cfg.Profiles[row.Profile]; ok && prof.Agent != "" {
 			agentName = prof.Agent
+		} else if _, onTop := profileNames(row.Profile); onTop != "" {
+			agentName = onTop
 		}
 	}
 	ac, ok := cfg.Agents[agentName]
