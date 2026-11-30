@@ -472,7 +472,7 @@ ateam shell [flags]                          # $SHELL
 | `--domain HOST` | A reachable host, `localhost` or `localhost:PORT` for this launch. Repeatable. |
 | `--listen PORT` | A port the command serves on, to reach from outside the sandbox. `0.0.0.0:PORT` for other machines too. Repeatable. |
 | `--deny-domain HOST` | A host refused for this launch, even when a `--domain` covers it. Repeatable. See [network rules](CONFIG.md#network-rules). |
-| `--outside "COMMAND"` | A command line the sandboxed command may have run with no sandbox, through `ateam outside`: `"make test-sandbox"`, or `"ASKED => COMMAND"`. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
+| `--outside "COMMAND"` | A command line the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside`: `"make test-sandbox"`, or `"ASKED => COMMAND"`. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `--command "CMD"` | `run` only: replaces the profile's saved command (split on spaces). |
 | `--dry-run` | Print the rules and the full command line, run nothing. |
 
@@ -505,6 +505,7 @@ ateam outside [--cwd DIR] -- COMMAND [ARG]...   # run one
 | `--cwd DIR` | Folder to run the command in (default: the current folder). It must be the launch's working folder or below. |
 
 - Only the command lines the launch lists (`outside_commands` in its profile, or `--outside`) are run, word for word. The command's output and exit code come back.
+- A listed command line typed as it is (`make test-sandbox`) is the same request: the first word of each entry is a shim, first in the sandboxed command's `PATH`. The same name with other arguments runs the real program, inside the sandbox.
 - Exit code 126: refused. The reason and the allowed list are printed.
 - Outside an ateam sandbox the command runs in place, after one line on stderr saying so.
 

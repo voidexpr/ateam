@@ -191,7 +191,7 @@ outside() {
     A=${PROBE_ATEAM:?PROBE_ATEAM is not set}
     export A
     allowed "the broker's socket is named" '[ -n "$ATEAM_BROKER" ] && [ -S "$ATEAM_BROKER" ]'
-    refused "read an excluded file directly" 'cat "$R/secret/token"'
+    refused "read an excluded file directly" '/bin/cat "$R/secret/token"'
     allowed "an outside command reads that file" '[ "$("$A" outside -- cat "$R/secret/token")" = token ]'
     allowed "a command asked for under another name" '[ "$("$A" outside -- notes)" = open ]'
     allowed "an outside command writes outside the working folder" '"$A" outside -- touch "$R/outside/by-broker.txt"'
@@ -204,6 +204,21 @@ outside() {
     allowed "a refusal exits with 126" '"$A" outside -- ls >/dev/null 2>&1; [ $? = 126 ]'
     refused "a listed command with one more argument" '"$A" outside -- notes -v'
     refused "from a folder outside the working folder" '"$A" outside --cwd "$R/outside" -- notes'
+
+    # shims: the first word of each entry is a command of the launch
+    S=$(dirname "$ATEAM_BROKER")/shims
+    export S
+    allowed "a listed name is found in the shim folder" '[ "$(command -v cat)" = "$S/cat" ] && [ "$(command -v notes)" = "$S/notes" ]'
+    allowed "a listed command line typed as it is runs outside" '[ "$(cat "$R/secret/token")" = token ]'
+    allowed "a name that is no program runs outside" '[ "$(notes)" = open ]'
+    allowed "its output goes through a pipe" '[ "$(cat "$R/secret/token" | tr a-z A-Z)" = TOKEN ]'
+    allowed "the same name with other arguments runs the real program" '[ "$(cat "$R/outside/readable.txt")" = readable ]'
+    refused "and that program is inside the sandbox" 'cat "$R/secret/open.txt"'
+    allowed "the real program gets its input" '[ "$(echo piped | cat)" = piped ]'
+    allowed "a name that is no program, with other arguments, exits with 127" 'notes -v >/dev/null 2>&1; [ $? = 127 ]'
+    allowed "a listed command line from outside the working folder exits with 126" 'cd "$R/outside" && notes >/dev/null 2>&1; [ $? = 126 ]'
+    refused "replace a shim" 'rm "$S/cat"' 'true'
+    refused "add a shim" 'ln -s /bin/echo "$S/echo" && [ -e "$S/echo" ]' 'rm -f "$S/echo"'
 
     # the broker's own files
     refused "read the broker's log" 'cat .ateam/state/broker.log'

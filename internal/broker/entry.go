@@ -93,6 +93,18 @@ func (l List) Match(argv []string) (Entry, bool) {
 	return Entry{}, false
 }
 
+// Names lists the first words of what a sandboxed command may ask for,
+// once each, in order: the commands a launch puts in front of PATH.
+func (l List) Names() []string {
+	var names []string
+	for _, e := range l {
+		if !slices.Contains(names, e.Asked[0]) {
+			names = append(names, e.Asked[0])
+		}
+	}
+	return names
+}
+
 // Asked lists what a sandboxed command may ask for, one command line per
 // entry. The Run side is not for the sandboxed command to see.
 func (l List) Asked() []string {

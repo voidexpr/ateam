@@ -407,3 +407,34 @@ func TestBrokerIdentifiesARealCaller(t *testing.T) {
 		t.Errorf("an unregistered command: %q, %v", out, err)
 	}
 }
+
+// A shim asks for every call of its name: one that is no entry is told
+// so, not refused and not logged; an entry is served as for any caller.
+func TestBrokerAnswersAShim(t *testing.T) {
+	b, work, log := fixture(t, "sh ./ok.sh", "notes => sh ./ok.sh")
+	script(t, work, "ok.sh", `echo ran`)
+	var out bytes.Buffer
+	_, err := RunShim(b.Path(), []string{"sh", "./other.sh"}, work, &out, &out)
+	var refused *Refused
+	if !errors.As(err, &refused) || !refused.NoEntry {
+		t.Fatalf("a call that is no entry: %v", err)
+	}
+	// Also for a caller the broker would not serve: nothing runs outside.
+	b.cfg.Run = func(int) (string, bool) { return "", false }
+	if _, err := RunShim(b.Path(), []string{"sh", "-c", "true"}, work, &out, &out); !errors.As(err, &refused) || !refused.NoEntry {
+		t.Errorf("a stranger's call that is no entry: %v", err)
+	}
+	if _, err := RunShim(b.Path(), []string{"notes"}, work, &out, &out); !errors.As(err, &refused) || refused.NoEntry {
+		t.Errorf("a stranger's call of an entry must be refused: %v", err)
+	}
+	b.cfg.Run = func(int) (string, bool) { return "exec 7", true }
+	if code, err := RunShim(b.Path(), []string{"notes"}, work, &out, &out); err != nil || code != 0 || out.String() != "ran\n" {
+		t.Errorf("an entry through a shim = %d, %v, %q", code, err, out.String())
+	}
+	if served, refusals := b.Counts(); served != 1 || refusals != 1 || len(logged(t, log)) != 2 {
+		t.Errorf("Counts = %d, %d; log %s", served, refusals, log.String())
+	}
+	if names := b.cfg.List.Names(); !slices.Equal(names, []string{"sh", "notes"}) {
+		t.Errorf("Names = %v", names)
+	}
+}

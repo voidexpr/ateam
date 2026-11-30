@@ -29,11 +29,15 @@ ateam run --profile sandbox/nono --outside "make test-sandbox" -- make check
 Inside the sandbox:
 
 ```bash
+make test-sandbox                     # runs outside; output and exit code come back
+release-notes                         # runs `cat /Users/x/private/release-notes.md` outside
+make build                            # not on the list: the real make, inside the sandbox
 ateam outside                         # what this launch allows
-ateam outside -- make test-sandbox    # runs outside; output and exit code come back
-ateam outside -- release-notes        # runs `cat /Users/x/private/release-notes.md` outside
+ateam outside -- make test-sandbox    # the same request, asked for by name
 ateam outside -- make install         # refused, exit 126: not on the list
 ```
+
+A listed command line typed as it is runs outside: see [Typed as it is](#typed-as-it-is-shims).
 
 ## The list
 
@@ -66,6 +70,24 @@ outside_commands = [
 - The output of what runs comes back. `cat THAT_FILE => cat /foo/bar` hands over the content of `/foo/bar`, even when the profile excludes it: that is what the entry is for.
 - The same left side with two different right sides is an error.
 - The right side is hidden from the listing, not protected as a secret: do not write a token in an entry. `{{` in an entry is an error, kept for a later way to fill in a secret.
+
+## Typed as it is: shims
+
+The first word of each entry (`make`, `release-notes`, `db-shell`) is a command of the launch: ateam puts a folder of links to itself, one per name, first in the sandboxed command's `PATH`.
+
+| What is typed | What happens |
+|---|---|
+| A listed command line (`make test-sandbox`) | It runs outside, as with `ateam outside -- make test-sandbox` |
+| The same name with other arguments (`make build`) | The real program runs in place, inside the sandbox, with its input and its terminal. Not a request, not in the log |
+| A name that is no program (`release-notes`) with other arguments | An error, exit 127 |
+| A listed command line that is refused (asked from outside the working folder, a caller ateam does not recognise) | Refused, exit 126: the real program is not run instead |
+
+- `ateam run --dry-run` and `ateam profile show` name the shims of a launch.
+- The real program is the next one of that name in `PATH`.
+- No shim for an entry whose first word is a path (`./run.sh`, `/usr/bin/make`) or is `ateam`: ask for those with `ateam outside --`.
+- A shim is a convenience, not a rule. `/usr/bin/make test-sandbox`, typed with its path, runs inside the sandbox. To close a program but for its listed command lines, `exclude` its path.
+- Each call of a shimmed name asks the broker once, also the calls that run the real program.
+- The session cannot change the folder: it is ateam's, readable only.
 
 ## What a command gets
 
@@ -131,7 +153,9 @@ The refusal you may meet, on macOS:
 
 | Case | What happens |
 |---|---|
-| The caller's environment was emptied (`env -i`, a tool that passes a fixed environment) | `ATEAM_BROKER` is gone, so `ateam outside` cannot find where to ask. It runs the command in place, where it fails as it would without this feature, and says on stderr that it did so |
+| The caller's environment was emptied (`env -i`, a tool that passes a fixed environment) | `ATEAM_BROKER` is gone, so `ateam outside` cannot find where to ask. It runs the command in place, where it fails as it would without this feature, and says on stderr that it did so. The shims are gone with `PATH`: a listed command line is the real program's |
+| The caller's `PATH` was rebuilt with the program's own folder first (a shell startup file) | The real program runs, inside the sandbox. `command -v make` shows which one is found; `ateam outside -- make test-sandbox` asks whatever `PATH` is |
+| A shim cannot reach the broker | It says so on stderr and runs the real program in place |
 | The request comes from a further sandbox or container inside the launch | The socket is not reachable from there: a connection error |
 | An attended launch has ended and a process it left behind asks later | Nothing answers |
 
@@ -155,6 +179,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 - The broker is part of the ateam process that started the sandbox, which is itself outside it. It listens on a Unix socket in a folder of its own, `state/PID.N/`, closed to the sandbox except for the socket.
 - The sandboxed command gets the socket's path in `ATEAM_BROKER`, and the profile rendered for the backend lets it connect to that one socket (`unix_socket` for nono, `allowUnixSockets` for fence).
+- The shims are in `state/PID.N/shims/`, beside the socket: links to the ateam binary, readable by the sandbox, made when the launch starts and removed with it. ateam started under one of those names sends the command line to the broker; told that it is no entry, it replaces itself with the real program. Two launches in one project each have their own folder.
 - One broker per launch. An unattended command that runs several agents has one per profile, shared by the runs of that profile; a request is tied to its run through the process the runner started for it.
 - Nothing is started for `--dry-run`, `profile show` or `profile export`. An exported profile has no broker.
 
@@ -164,4 +189,4 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 - No input and no terminal for the command.
 - No question to you before a command runs: what is listed runs.
 - `ateam code` and `ateam run-all` do not take `--outside`: list the commands in the profile of their sub-runs.
-- The session must type `ateam outside -- ...`: a listed command typed as it is runs inside the sandbox.
+- A listed command line called by the program's full path runs inside the sandbox: the shim is found through `PATH` only.

@@ -650,7 +650,7 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if err != nil {
 		return nil, err
 	}
-	policy, err := buildSandboxPolicy(rtCfg, &composed, env.WorkDir, env.ProjectDir, env.HomeDir, nil, outside.sockets())
+	policy, err := buildSandboxPolicy(rtCfg, &composed, env.WorkDir, env.ProjectDir, env.HomeDir, nil, outside)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +660,7 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	dir := sandboxStateDir(env.HomeDir)
 	pruneSandboxProfiles(dir)
 	profileFile := filepath.Join(dir, fmt.Sprintf("profile.%d.%d.json", os.Getpid(), sandboxProfileSeq.Add(1)))
-	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env())
+	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env(), outside.shimDir())
 	if err != nil {
 		return nil, err
 	}

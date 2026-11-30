@@ -61,16 +61,16 @@ func FenceNotes(goos string) []string {
 // writable folder can be created by the command: closed "before it
 // exists" does not hold there. Outside a writable folder nothing can be
 // created anyway, and nothing can be created in a sealed folder, which
-// RenderFence mounts read-only. A socket of the launch is not listed: it
-// does not exist when the launch is planned and does when the command
-// starts.
+// RenderFence mounts read-only. What ateam prepares for the launch (its
+// socket, its shims) is not listed: it does not exist when the launch is
+// planned and does when the command starts.
 func FenceGaps(p *Policy, goos string) []Rule {
 	if goos != "linux" {
 		return nil
 	}
 	var gaps []Rule
 	for _, r := range slices.Concat(p.Exclude, p.ReadOnly) {
-		if _, err := os.Lstat(r.Path); err == nil || p.WritableRoot(r.Path) == "" || containsPath(p.Sealed, filepath.Dir(r.Path)) || containsPath(p.Sockets, r.Path) {
+		if _, err := os.Lstat(r.Path); err == nil || p.WritableRoot(r.Path) == "" || containsPath(p.Sealed, filepath.Dir(r.Path)) || containsPath(p.Prepared, r.Path) {
 			continue
 		}
 		gaps = append(gaps, r)

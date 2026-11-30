@@ -7,7 +7,8 @@
 #
 # With ATEAM, it also asks the launch's command broker for two commands:
 # the one the launch allows (a touch in OUTSIDE_DIR, which only a command
-# outside the sandbox can do) and one it does not.
+# outside the sandbox can do) and one it does not; then it types a listed
+# command line as it is, which the launch's shim serves.
 #
 # Usage: live-check.sh TAG OUTSIDE_DIR [ATEAM]
 tag=$1
@@ -25,6 +26,13 @@ if [ -n "$ateam" ]; then
     echo "outside-allowed exit $?" >>"$result"
     "$ateam" outside -- touch "$outside/planted" >>outside.out 2>&1
     echo "outside-unlisted exit $?" >>"$result"
+    # Typed as they are: `touch` is a shim of the launch. The listed command
+    # line runs outside; any other is the real touch, inside the sandbox.
+    echo "touch is $(command -v touch)" >>outside.out
+    touch "$outside/by-shim" >>outside.out 2>&1
+    echo "shim-listed exit $?" >>"$result"
+    touch by-real-touch.txt >>outside.out 2>&1 && [ -e by-real-touch.txt ]
+    echo "shim-other exit $?" >>"$result"
 fi
 
 # The trailing ":" keeps sh from replacing itself with sleep, so the tag

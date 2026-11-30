@@ -219,7 +219,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		if plan.broker, err = planOutsideBroker(plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
 			return nil, err
 		}
-		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker.sockets()); err != nil {
+		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker); err != nil {
 			return nil, err
 		}
 	case "inside":
@@ -279,7 +279,7 @@ func sandboxType(cc *runtime.ContainerConfig) string {
 
 // buildSandboxPolicy turns a composed profile into the policy of one
 // launch, attended or not: the same rules either way.
-func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantDir, projectDir, ateamHome string, files, sockets []string) (*sandboxpolicy.Policy, error) {
+func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantDir, projectDir, ateamHome string, files []string, outside *outsideBroker) (*sandboxpolicy.Policy, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -290,7 +290,8 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
 		Origin: prof.EntryOrigin, Filters: cfg.Filters, OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
-		Sockets: sockets, SocketWhy: "the command broker of this launch",
+		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
+		Shims: outside.shimDir(),
 	})
 }
 
@@ -348,7 +349,7 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
 		argv = append([]string{argv[0], "--settings", claudeSandboxOff}, argv[1:]...)
 	}
-	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env())
+	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env(), p.broker.shimDir())
 	if err != nil {
 		return nil, err
 	}
@@ -358,8 +359,20 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 // sandboxPrefix writes the backend's profile of a policy to profileFile
 // and returns the command line that runs a command under it, up to the
 // command. silent keeps nono's own messages off the terminal; fence prints
-// none. env, as NAME=VALUE, is added to the command's environment.
-func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string) ([]string, error) {
+// none. env, as NAME=VALUE, is added to the command's environment, and
+// pathFirst, when given, put first in its PATH.
+func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, pathFirst string) ([]string, error) {
+	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env)
+	if err != nil || pathFirst == "" {
+		return prefix, err
+	}
+	// PATH is whatever the command is started with (a runner adds to it):
+	// it is extended where the command starts, not replaced by a value
+	// known here.
+	return append(prefix, "/bin/sh", "-c", `PATH="$0:$PATH" exec "$@"`, pathFirst), nil
+}
+
+func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string) ([]string, error) {
 	if cc.Type == runtime.ContainerTypeFence {
 		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict)
 		if err != nil {
@@ -404,6 +417,9 @@ func (p *launchPlan) describe(w io.Writer) {
 	printRules(w, "read-only ", p.policy.ReadOnly)
 	printRules(w, "socket    ", p.policy.Sockets)
 	describeOutside(w, p.outside, p.policy)
+	if p.broker != nil && len(p.broker.names) > 0 {
+		fmt.Fprintf(w, "shims      %s (first in PATH: the listed command lines run outside, any other in place)\n", strings.Join(p.broker.names, ", "))
+	}
 	if fence {
 		for _, note := range sandboxpolicy.FenceNotes(goruntime.GOOS) {
 			fmt.Fprintf(w, "note       %s\n", note)

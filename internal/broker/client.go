@@ -13,6 +13,9 @@ type Refused struct {
 	Reason string
 	// Allowed lists what the launch may ask for.
 	Allowed []string
+	// NoEntry: the command line of a shim is not on the list. Nothing was
+	// refused; the shim runs the real program.
+	NoEntry bool
 }
 
 func (r *Refused) Error() string { return r.Reason }
@@ -35,6 +38,9 @@ func call(socket string, req request, each func(frame) (done bool)) error {
 			}
 			return fmt.Errorf("command broker: %w", err)
 		}
+		if f.NoEntry {
+			return &Refused{Reason: "not an outside command", NoEntry: true}
+		}
 		if f.Refused != "" {
 			return &Refused{Reason: f.Refused, Allowed: f.Entries}
 		}
@@ -48,8 +54,18 @@ func call(socket string, req request, each func(frame) (done bool)) error {
 // command's output to stdout and stderr as it comes, and returns its exit
 // code. A refusal is a *Refused error.
 func Run(socket string, argv []string, cwd string, stdout, stderr io.Writer) (int, error) {
+	return run(socket, request{Op: "run", Argv: argv, Cwd: cwd}, stdout, stderr)
+}
+
+// RunShim is Run for a shim: argv is every call of a shimmed name, and
+// one that is no entry comes back as a *Refused with NoEntry.
+func RunShim(socket string, argv []string, cwd string, stdout, stderr io.Writer) (int, error) {
+	return run(socket, request{Op: "run", Argv: argv, Cwd: cwd, Shim: true}, stdout, stderr)
+}
+
+func run(socket string, req request, stdout, stderr io.Writer) (int, error) {
 	code := 0
-	err := call(socket, request{Op: "run", Argv: argv, Cwd: cwd}, func(f frame) bool {
+	err := call(socket, req, func(f frame) bool {
 		_, _ = stdout.Write(f.Stdout)
 		_, _ = stderr.Write(f.Stderr)
 		if f.Exit != nil {

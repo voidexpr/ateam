@@ -13,12 +13,10 @@ import (
 	"github.com/ateam/internal/sandboxpolicy"
 )
 
-// outside_commands is a profile list like the others: it adds up across
-// `use` and the command line, each entry with its origin, and is shown
-// and saved with the profile.
-func TestOutsideCommandsOfALaunch(t *testing.T) {
-	launchFixture(t)
-	// A short user directory: the broker's socket path has a small limit.
+// shortHome makes a user directory with a short path and returns it: the
+// broker's socket path has a small limit.
+func shortHome(t *testing.T) string {
+	t.Helper()
 	layer, err := os.MkdirTemp("/tmp", "ah")
 	if err != nil {
 		t.Skipf("no /tmp: %v", err)
@@ -28,6 +26,15 @@ func TestOutsideCommandsOfALaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(runtime.HomeEnv, layer)
+	return layer
+}
+
+// outside_commands is a profile list like the others: it adds up across
+// `use` and the command line, each entry with its origin, and is shown
+// and saved with the profile.
+func TestOutsideCommandsOfALaunch(t *testing.T) {
+	launchFixture(t)
+	layer := shortHome(t)
 	if err := os.MkdirAll(filepath.Join(layer, "profiles"), 0o755); err != nil {
 		t.Fatal(err)
 	}

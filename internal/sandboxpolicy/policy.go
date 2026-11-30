@@ -80,6 +80,9 @@ type Policy struct {
 	// be connected to on macOS; on Linux the fence backend has no rule on
 	// sockets and any visible one can.
 	Sockets []Rule
+	// Prepared lists what ateam creates for the launch between planning it
+	// and starting the command: absent when planned, there when it runs.
+	Prepared []Rule
 	// Gaps lists what the policy means to protect and no backend rule
 	// below does; a renderer adds its own. Shown at launch and in exports.
 	Gaps []string
@@ -110,6 +113,10 @@ type Input struct {
 	// (the command broker's), by path: "why" says what for.
 	Sockets   []string
 	SocketWhy string
+	// Shims is the folder of the launch's shims, readable and not
+	// writable: links to ateam under the names of outside commands. ""
+	// without one.
+	Shims string
 
 	// OpenAteam leaves ateam's own files reachable and writable: for a
 	// command that runs ateam itself.
@@ -222,6 +229,15 @@ func Build(in Input) (*Policy, error) {
 		}
 		rule := Rule{Path: RealPath(filepath.Clean(path)), Source: "ateam", Reason: in.SocketWhy}
 		p.Sockets = append(p.Sockets, rule)
+		p.Prepared = append(p.Prepared, rule)
+		p.Read = append(p.Read, rule)
+	}
+	if in.Shims != "" {
+		if !filepath.IsAbs(in.Shims) {
+			return nil, fmt.Errorf("shim folder %q: not an absolute path", in.Shims)
+		}
+		rule := Rule{Path: RealPath(filepath.Clean(in.Shims)), Source: "ateam", Reason: "the outside commands of this launch, by name"}
+		p.Prepared = append(p.Prepared, rule)
 		p.Read = append(p.Read, rule)
 	}
 	// opensAteam reports whether a grant opens one of ateam's own rules.

@@ -47,6 +47,9 @@ type request struct {
 	Argv []string `json:"argv,omitempty"`
 	// Cwd is the caller's working folder.
 	Cwd string `json:"cwd,omitempty"`
+	// Shim marks a request from a shim: a command line that is no entry is
+	// answered with NoEntry, for the shim to run the real program in place.
+	Shim bool `json:"shim,omitempty"`
 }
 
 // frame is what the broker sends back: any number of output frames, then
@@ -59,6 +62,8 @@ type frame struct {
 	Entries []string `json:"entries,omitempty"`
 	// Listed marks the answer to "list": Entries may be empty.
 	Listed bool `json:"listed,omitempty"`
+	// NoEntry answers a shim whose command line is not on the list.
+	NoEntry bool `json:"no_entry,omitempty"`
 }
 
 // Config is what a broker serves.
@@ -241,6 +246,16 @@ func (b *Broker) serve(conn net.Conn) {
 		_ = out.Encode(frame{Refused: reason, Entries: b.cfg.List.Asked()})
 	}
 
+	var req request
+	unreadable := json.NewDecoder(conn).Decode(&req) != nil
+	// A shim asks for every call of its name. One that is no entry is not
+	// a request to run outside: it is answered whoever asks (the caller
+	// then runs the real program, in its sandbox) and not logged.
+	if _, ok := b.cfg.List.Match(req.Argv); !unreadable && req.Op == "run" && req.Shim && !ok {
+		_ = out.Encode(frame{NoEntry: true})
+		return
+	}
+
 	var rec record
 	caller, err := peer(conn)
 	if err != nil {
@@ -260,8 +275,7 @@ func (b *Broker) serve(conn net.Conn) {
 	}
 	rec.Run, rec.By = label, how
 
-	var req request
-	if err := json.NewDecoder(conn).Decode(&req); err != nil {
+	if unreadable {
 		refuse(rec, "unreadable request")
 		return
 	}

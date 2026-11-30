@@ -238,7 +238,7 @@ The Linux rows come from each tool's documentation, not from runs by ateam. Insi
 
 ### Commands outside the sandbox
 
-A profile can list command lines that a sandboxed command may have run with no sandbox, through `ateam outside -- COMMAND`: for a test that starts sandboxes itself, which cannot run inside one. Only the listed command lines run, word for word, and each request is logged.
+A profile can list command lines that a sandboxed command may have run with no sandbox, typed as they are or through `ateam outside -- COMMAND`: for a test that starts sandboxes itself, which cannot run inside one. Only the listed command lines run, word for word, and each request is logged.
 
 ```bash
 ateam chat --profile sandbox/fence,dev/go --outside "make test-sandbox"

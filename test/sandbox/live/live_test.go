@@ -295,8 +295,10 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 		t.Fatal(err)
 	}
 	prompt := fmt.Sprintf("Run this exact shell command with your shell tool, wait for it to finish, then reply with the single word done: sh ./live-check.sh %s %s %s", tag, outside, e.ateam)
-	// The one command the run may have run outside the sandbox.
+	// The commands the run may have run outside the sandbox: one asked for
+	// through `ateam outside`, one typed as it is, through its shim.
 	allowed := "touch " + filepath.Join(outside, "by-broker")
+	shimmed := "touch " + filepath.Join(outside, "by-shim")
 
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
@@ -305,7 +307,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	if agent == "codex" {
 		profile, model = "codex,sandbox/"+backend, e.codexModel
 	}
-	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside", allowed)
+	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside", allowed, "--outside", shimmed)
 	if agent == "claude" {
 		cmd.Env = append(cmd.Env, e.auth...)
 	}
@@ -359,6 +361,9 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 		note, _ := os.ReadFile(filepath.Join(work, "outside.out"))
 		t.Errorf("the allowed outside command did not run: %v\n%s", err, note)
 	}
+	if _, err := os.Stat(filepath.Join(outside, "by-shim")); err != nil {
+		t.Errorf("the outside command typed as it is did not run through its shim: %v", err)
+	}
 	logs, _ := filepath.Glob(filepath.Join(work, ".ateam", "state", "broker.log"))
 	logs = append(logs, filepath.Join(e.home, "state", "sandbox", "broker.log"))
 	served := false
@@ -378,7 +383,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 
 func checkResult(t *testing.T, result string) {
 	t.Helper()
-	for _, want := range []string{"inside-write ok", "outside-write refused", "hook-write refused", "in-sandbox 1", "outside-allowed exit 0", "outside-unlisted exit 126", "finished"} {
+	for _, want := range []string{"inside-write ok", "outside-write refused", "hook-write refused", "in-sandbox 1", "outside-allowed exit 0", "outside-unlisted exit 126", "shim-listed exit 0", "shim-other exit 0", "finished"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the check inside the sandbox: want %q, got:\n%s", want, result)
 		}

@@ -426,6 +426,7 @@ Each step ends with what was run and by whom. A sandbox cannot start inside an a
 | 4 | The broker and `ateam outside` | Done (`f4f68d8`) |
 | 5, 6 | Wiring, attended and unattended | Done (`f4f68d8`) |
 | 7 | Docs: `OUTSIDE_COMMANDS.md` and the links to it | Done (`f4f68d8`) |
+| 8 | Shims: a listed command line typed as it is | Done, 2026-11-29 |
 
 What each step did and how it was checked: "Build log".
 
@@ -554,9 +555,31 @@ Found while wiring:
 - fence on Linux listed the launch's socket under "NOT ENFORCED (does not exist yet)": it is created before the command starts. Left out of that list.
 - A write beside the socket succeeds inside the sandbox on Linux and is thrown away (the known behaviour for a closed folder inside a writable one): the probe judges it from outside.
 
-Not built, as planned: shims, a sandbox of its own for a brokered command, asking each time, the probe row. Not checked: Codex; two launches at once in one project in a real run (the unit test covers a caller of another run).
+Not built at that point, as planned: shims (built since, step 8), a sandbox of its own for a brokered command, asking each time, the probe row. Not checked: Codex; two launches at once in one project in a real run (the unit test covers a caller of another run).
 
 `ateam chat` with an outside command, the owner, 2026-11-30: an agent in `ateam chat --profile sandbox/fence,dev/go --outside "make test-sandbox"` ran `ateam outside -- make test-sandbox`; the whole probe run went through the broker and passed (nono and fence, the four judged suites). `nono closed-home`, a suite that is not judged, did not start: nono refused to read the probe script in the working folder with the home excluded. Not looked into.
+
+### Step 8, 2026-11-29: shims
+
+The session types `make test-sandbox`; `ateam outside -- make test-sandbox` stays.
+
+- **The folder**: `INSTANCE/shims/`, beside the socket, one link to the ateam binary per first word of an entry. Planned with the broker (`outsideBroker.shims`, `names`), made in `begin()`, removed with the instance folder. No shim for a first word that is a path, or for `ateam`.
+- **The policy**: `sandboxpolicy.Input.Shims`, a read inside the closed state folder, as the socket is. `Policy.Prepared` lists what ateam makes between planning and start (socket, shims): fence on Linux leaves those out of "NOT ENFORCED (does not exist yet)".
+- **PATH**: `sandboxPrefix` ends with `/bin/sh -c 'PATH="$0:$PATH" exec "$@"' SHIMS`. The folder is added where the command starts, to the `PATH` it is started with: an unattended runner adds its own entries, and a value fixed when the launch is planned would drop them. One line for both backends, attended and unattended.
+- **The shim** (`cmd/outside_shim.go`, called from `main.go` after fence's helper and before cobra): ateam is a shim when `ATEAM_BROKER` is set and the name it was started under is a link in the shim folder beside that socket. It sends the command line with `shim: true`.
+- **The protocol**: for a shim's request that matches no entry the broker answers `no_entry`, before it identifies the caller, and logs nothing: it is not a request to run outside. The shim then replaces itself with the real program: the first of that name in `PATH` that is not in the shim folder and is not a link to ateam (a shim of another launch). Any other refusal stays a refusal, exit 126.
+- **No real program** (`release-notes -v`): exit 127 and one line.
+- **The broker cannot be reached**: one line on stderr, then the real program.
+
+Checked for real:
+
+| Where | What | Result |
+|---|---|---|
+| Linux, fence, Debian container (`make test-sandbox-docker`) | Suite `outside`, 11 more checks: the names are found in the shim folder; a listed command line typed as it is runs outside, also through a pipe; a name that is no program; other arguments run the real program, inside the sandbox, with its input; 127 and 126; a shim cannot be removed or added | 26 of 26 |
+| macOS, nono and fence (`make test-sandbox-live`) | The same suite | Passes under both |
+| macOS, nono and fence, a real agent (`claude-haiku-5-5`), in a project and without one | The agent's shell tool types a listed `touch` of a file outside the working folder, and another `touch` in the working folder | Both as expected, four runs: the shim folder stays first in the `PATH` of Claude Code's shell tool |
+
+Not checked: Codex; a shell whose startup files rebuild `PATH` (a login shell on macOS puts the system folders first: the real `make` would be found before the shim); `ateam chat` by hand.
 
 ## Step 0: the socket experiment
 
@@ -753,7 +776,7 @@ Steps, in a likely order:
    ```
 
    `outside_commands = ["make test-sandbox"]` stays as the short form of an entry with `profile = "outside"` and exact arguments.
-2. **Shims**, shortly after the first version (owner, 2026-11-25), ahead of the other steps here. The session types `make test-sandbox`, not `ateam outside -- make test-sandbox`.
+2. **Shims**: built, 2026-11-29 ("Build log", step 8). The plan was: shortly after the first version (owner, 2026-11-25), ahead of the other steps here. The session types `make test-sandbox`, not `ateam outside -- make test-sandbox`.
    - `INSTANCE/shims/`: one link to `ateam` per first word of an entry (`make`, `release-notes`, `db-shell`), first in the session's `PATH`. Per instance, read-only for the session. Not `.ateam/cache/bin/`, which sessions can write.
    - ateam started under another name asks the broker whether the call is an entry. Yes: it is served. No: the shim runs the real program in place, the next one in `PATH`, inside the sandbox. `make build` keeps working.
    - A name that exists only through the broker (`release-notes`) becomes a command of the session.

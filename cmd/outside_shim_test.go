@@ -1,0 +1,112 @@
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/sandboxpolicy"
+)
+
+func TestShimNames(t *testing.T) {
+	list, err := broker.ParseList([]string{"make test-sandbox", "make test-docker", "./run.sh", "ateam env", "notes => cat /etc/hosts"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := shimNames(list), []string{"make", "notes"}; !slices.Equal(got, want) {
+		t.Errorf("shimNames = %v, want %v", got, want)
+	}
+}
+
+// A launch with outside commands plans a shim folder beside its socket,
+// readable by the sandbox and first in the command's PATH; the folder and
+// its links are made when the broker starts, and removed with it.
+func TestShimsOfALaunch(t *testing.T) {
+	launchFixture(t)
+	layer := shortHome(t)
+	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{outside: []string{"true", "notes => cat /etc/hosts", "./run.sh"}}}
+	plan, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shims := plan.broker.shimDir()
+	if shims != filepath.Join(filepath.Dir(plan.broker.socket), shimFolder) || !slices.Equal(plan.broker.names, []string{"true", "notes"}) {
+		t.Fatalf("shims %q, names %v", shims, plan.broker.names)
+	}
+	if !slices.ContainsFunc(plan.policy.Read, func(r sandboxpolicy.Rule) bool { return r.Path == shims }) {
+		t.Errorf("the shim folder is not readable in the policy: %v", plan.policy.Read)
+	}
+	if slices.ContainsFunc(plan.policy.Write, func(r sandboxpolicy.Rule) bool { return r.Path == shims }) {
+		t.Error("the shim folder is writable in the policy")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(layer, "state")); len(entries) != 0 {
+		t.Fatalf("planning created %v", entries)
+	}
+
+	if err := plan.broker.begin(); err != nil {
+		t.Fatal(err)
+	}
+	own, err := ownExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"true", "notes"} {
+		if target, err := os.Readlink(filepath.Join(shims, name)); err != nil || target != own {
+			t.Errorf("shim %s -> %q, %v; want %s", name, target, err, own)
+		}
+	}
+	plan.broker.end(nil)
+	if _, err := os.Stat(shims); err == nil {
+		t.Error("the shim folder outlives its broker")
+	}
+
+	// A launch whose entries name no command has no shim folder.
+	f.outside = []string{"./run.sh"}
+	if plan, err = planLaunch(f, modeRun, []string{"true"}); err != nil || plan.broker.shimDir() != "" {
+		t.Errorf("no name: shims %q, %v", plan.broker.shimDir(), err)
+	}
+}
+
+// ateam is a shim only under a name of the launch's shim folder; the
+// real program is the next of that name in PATH that is not a shim.
+func TestShimDispatch(t *testing.T) {
+	base := t.TempDir()
+	own, err := ownExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shims, other, bin := filepath.Join(base, "inst", shimFolder), filepath.Join(base, "other"), filepath.Join(base, "bin")
+	for _, dir := range []string{shims, other, bin} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "tool" is a shim here and in another launch's folder; the real one
+	// is last in PATH.
+	for _, dir := range []string{shims, other} {
+		if err := os.Symlink(own, filepath.Join(dir, "tool")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shims+string(os.PathListSeparator)+other+string(os.PathListSeparator)+bin)
+	if got := realProgram("tool", shims); got != filepath.Join(bin, "tool") {
+		t.Errorf("realProgram = %q", got)
+	}
+	if got := realProgram("nope", shims); got != "" {
+		t.Errorf("realProgram of a name that is no program = %q", got)
+	}
+
+	t.Setenv(broker.SocketEnv, filepath.Join(base, "inst", "broker.sock"))
+	if _, handled := RunShim([]string{"ateam", "env"}); handled {
+		t.Error("ateam under its own name was taken for a shim")
+	}
+	t.Setenv(broker.SocketEnv, "")
+	if _, handled := RunShim([]string{"tool"}); handled {
+		t.Error("outside a launch nothing is a shim")
+	}
+}

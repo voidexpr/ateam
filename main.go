@@ -19,6 +19,11 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	// Started under the name of an outside command, from a launch's shim
+	// folder: not an ateam command line.
+	if code, handled := cmd.RunShim(os.Args); handled {
+		os.Exit(code)
+	}
 	if err := cmd.Execute(); err != nil {
 		var exitErr *cmd.ExitError
 		if errors.As(err, &exitErr) {
