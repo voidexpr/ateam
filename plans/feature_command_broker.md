@@ -222,15 +222,15 @@ A run is one sandboxed command ateam started: its root is ateam's direct child, 
 
 The root is the run, not the ateam process: two runners of one ateam process with different lists (roles with different profiles under `ateam code`) must not be taken for one another.
 
-What the broker does, per connection:
+What the broker does, per connection (as built, `internal/broker/identity.go`):
 
 1. Reads the caller's PID from the socket: `SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS. Never a PID sent by the caller.
-2. Reads its session (`getsid`). A session this broker already holds for a run: accepted. Cheap, so it comes first; it answers repeat calls from one tool, not most first calls.
-3. Walks the caller's ancestors, read from the kernel, up to a direct child of ateam. It is a root of this broker's instance: accepted; the run gives the `exec_id` for the log.
-4. The ancestors do not reach a root, but the caller's session leader is alive and its ancestors do: accepted. A session can be created, never joined, so membership proves descent.
-5. Otherwise refused, and logged with what was seen.
+2. Walks the caller's ancestors, read from the kernel, up to a direct child of ateam: the root.
+3. The ancestors do not lead to one, but the caller's session leader is alive and its ancestors do: that root. A session can be created, never joined, so membership proves descent.
+4. Asks the launch whether that root is a sandboxed command of this broker (attended: the command it started; unattended: a run of this runner in the call database). Yes: served, and the log has the run. No: refused.
+5. No root at all: refused, and logged with what was seen.
 
-A session is held (for rule 2) only when its leader descends from a root of this instance, and only while that leader lives. The terminal's own session, which ateam itself is in, never qualifies: its leader is the user's shell, above ateam.
+No session is remembered between requests: the two lookups are short, and a memory would have to be kept correct. The terminal's own session, which ateam itself is in, never qualifies: its leader is the user's shell, above ateam.
 
 Why the tree and not the session is the main path:
 
@@ -252,7 +252,7 @@ This must be in the user documentation with the same reasons (owner, 2026-11-25)
 
 Other points from the note:
 
-- PID reuse: a root is compared by PID and start time; a held session by its leader's start time. A PID that is still a session or group id is not reused by the kernel while a member lives.
+- PID reuse: a root is a process ateam started and still holds, so its PID cannot be given to another process while it is registered. Nothing else is remembered.
 - PID reuse between the connection and the lookups: a PID file descriptor (`SO_PEERPIDFD`, recent Linux) or the audit token (`LOCAL_PEERTOKEN`, macOS) closes the race; later if needed.
 - One connection per request, made directly by the caller. A process that forwards for another would be the one identified.
 - What it does not cover, as the note says: an accepted process that relays requests for another, or hands over its connected socket. Both need a cooperating process inside the launch.
@@ -354,28 +354,29 @@ Served, but not as a terminal program would expect: the command has no stdin and
 
 ## Log
 
-One line per request, JSON, appended to the log of the launch's state folder (`.ateam/state/broker.log` with a project):
+One line per request, JSON, appended to `broker.log` in the launch's state folder (`.ateam/state/` with a project):
 
 ```json
-{"time":"2026-11-24T18:02:11Z","instance":"41213.1","profile":"ateam-dev","workdir":"/Users/x/projects/ateam","cwd":".","asked":["make","test-sandbox"],"run":["make","test-sandbox"],"entry":"make test-sandbox","decision":"allowed","exit":0,"seconds":212.4}
+{"time":"2026-11-30T01:42:11Z","instance":"41213.1","profile":"ateam-dev","run":"exec 12","caller":41388,"by":"ancestors","workdir":"/Users/x/projects/ateam","cwd":"/Users/x/projects/ateam","asked":["make","test-sandbox"],"ran":["make","test-sandbox"],"entry":"make test-sandbox","decision":"allowed","exit":0,"seconds":212.4}
 ```
 
-- `decision`: `allowed`, `refused: not listed`, `refused: working folder`. The second phase adds `asked` and the refusals by the user.
-- `instance` names the broker (`PID.SEQ`); an unattended run also has `exec_id`.
+- `instance` names the broker (`PID.N`); `run` is the unattended run that asked (`exec N`) or `attended`; `by` is how the caller was recognised (`ancestors`, `session leader`).
+- `decision`: `allowed`, or `refused: ` and the reason.
 - A sandboxed command cannot read or change it: the folder is closed to it.
-- At the end of an attended launch, one line on stderr: how many ran, how many were refused, where the log is.
-- No command reads it in the first version: it is a plain file. The call database is not used in this version: these are not agent calls.
+- At the end of an attended launch that used the broker, one line on stderr: how many ran, how many were refused, where the log is.
+- No command reads it: it is a plain file. The call database is not used for it: these are not agent calls.
 
 ## What a launch shows
 
-`--dry-run`, `ateam profile show` and the line printed at a launch list the entries, each with the profile it comes from:
+`--dry-run` and `ateam profile show` list the entries, each as written and with the profile it comes from, the socket the sandbox may connect to, and the warning about a program the launch can write:
 
 ```
+socket     /Users/x/projects/ateam/.ateam/state/41213.1/broker.sock (ateam: the command broker of this launch)
 outside    make test-sandbox (ateam-dev)
-outside    go test ./internal/sandboxpolicy/ * (ateam-dev)
+outside    notes => cat /Users/x/private/notes.md (command line)
 ```
 
-`ateam profile export`: an exported profile runs without ateam, so it has no broker. `RULES.md` lists the entries under "not available in this export".
+`ateam profile export`: an exported profile runs without ateam, so it has no broker. Not said in `RULES.md` yet.
 
 ## What this opens
 
@@ -414,25 +415,25 @@ Same feature, same list, same code path (owner, 2026-11-24). What differs from a
 
 Each step ends with what was run and by whom. A sandbox cannot start inside an agent's own sandbox: the real runs on macOS are the owner's.
 
-| # | Step | Check |
+| # | Step | State |
 |---|---|---|
-| 0 | Experiment, no feature code: see "Step 0" | Done, Linux and macOS |
-| 0b | Experiment: what the kernel says about a caller: see "Step 0b" | Done, Linux and macOS |
-| 0c | `make test-sandbox-live` (see the build log). Measurement under real agents: session and ancestors of a tool call under Claude Code, both backends: in the foreground and as `cmd &`. Later, by hand: `ateam chat`, Codex, the agent's own background mode. Two launches from one terminal in one project: each refuses the other's caller. A root that exits and a reused PID: nothing is accepted for it | The owner, with scripts the agent writes: it needs real agent sessions outside a sandbox |
-| 1 | Refactoring, no behaviour change: one constructor for containers; named questions on the container configuration in place of `IsSandboxBackend` (enforces the profile's rules, runs on host paths, needs secrets up front); planning a launch separated from starting it; one definition of the profile and rule flags for attended and unattended commands, which gives the unattended ones `--read`, `--write`, `--domain` and the rest | Unit tests; `make test-cli`; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox`; `make test-docker` and `make test-sandbox` by the owner |
-| 1b | The git check after an unattended command ("Attended and unattended: one construction") | Unit tests; one real `ateam exec` under each backend whose agent is asked to write a hook: the owner |
-| 2 | `Policy.Sockets`, rendered by both backends, refused where it cannot be expressed; `checkFenceConfig` covers it | Unit tests; the Seatbelt profile fence generates |
-| 3 | Profile attribute and flag, the `ASKED => RUN` form, composition, the load and plan checks, `--dry-run` and `profile show` | Unit tests; `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox` |
-| 4 | The broker (new package, `internal/broker/`) and `ateam outside`: the caller's identity (a small file per system, with a lookup of the run's root given from outside), matching, working folder, environment, streaming, exit code, interruption, the log | Unit tests against a broker in the same process, no sandbox needed; with `-race` |
-| 5 | Wiring, attended: start, socket in the policy, `ATEAM_BROKER`, stop, the closing line | A new probe suite, `outside`: an allowed command runs outside (it can read a path the sandbox excludes), a command not listed is refused, extra arguments are refused, a remapped entry runs its `RUN` side (it prints a file the sandbox excludes) and the listing shows only its `ASKED` side, another launch's socket is not reachable. Linux: `make test-sandbox-docker`, the agent. macOS: `make test-sandbox`, the owner |
-| 6 | Wiring, unattended: the broker started from `Container.Prepare`, the root and `exec_id` read from the call database | Unit tests; `ateam exec --dry-run`; `make test-docker` by the owner, since `cmd/runner_setup.go` and `internal/container/` change; one real `ateam exec` under each backend, the owner |
-| 7 | Docs: a new `OUTSIDE_COMMANDS.md` (syntax, remapping, when a call is not served with the reasons for the macOS refusal, the log, what this opens), linked from `ISOLATION.md`, `CONFIG.md` and `COMMANDS.md`; `SANDBOX_DIFFERENCES.md` (the socket row); the steps file | `make check-docs` |
+| 0, 0b | The two experiments: a socket through each backend, what the kernel says about a caller | Done |
+| 0c | Measurement under real agents | Done, kept as `make test-sandbox-live` |
+| 1 | Refactoring: one container constructor, named questions on the container configuration, one flag set for attended and unattended commands | Done (`faa5d40`) |
+| 1b | The git check after an unattended command | Done (`e4d8b7e`) |
+| 2 | `Policy.Sockets`, rendered by both backends | Done (`f4f68d8`) |
+| 3 | The profile attribute and the flag, with `ASKED => RUN` | Done (`f4f68d8`) |
+| 4 | The broker and `ateam outside` | Done (`f4f68d8`) |
+| 5, 6 | Wiring, attended and unattended | Done (`f4f68d8`) |
+| 7 | Docs: `OUTSIDE_COMMANDS.md` and the links to it | Done (`f4f68d8`) |
+
+What each step did and how it was checked: "Build log".
 
 Later phases: see "Later". After the shims: the shared construction of attended and unattended launches, read again ("Attended and unattended: one construction").
 
 ## Build log
 
-### Step 1, 2026-11-25: partly done, not committed
+### Step 1, 2026-11-25
 
 Done:
 
@@ -512,7 +513,7 @@ Codex: opt-in (`LIVE_AGENTS="claude codex"`), with `gpt-6-luna` by default. Writ
 
 ### Steps 2 to 4, 2026-11-29: the socket rule, the profile list, the broker and its client
 
-Built, not wired: nothing starts a broker yet (step 5).
+Built here; wired in steps 5 and 6 below.
 
 - **Step 2, `Policy.Sockets`**: a socket of the launch is given to `sandboxpolicy.Build` (`Input.Sockets`); it is a read opened inside ateam's closed folder plus each backend's socket rule (`filesystem.unix_socket` for nono, `network.allowUnixSockets` for fence). `state` joined the names closed in a project's `.ateam` before they exist. The real `nono profile validate` accepts a profile with the rule.
 - **Step 3, the list**: profile attribute `outside_commands` and flag `--outside` (in the shared rule flags, so on attended and unattended commands). Read when a launch is planned (`outsideCommands` in `cmd/outside.go`): an entry that cannot be read, or whose program is not in `PATH`, is an error there. `--dry-run`, `profile show` and `profile save` have it; the warning about a program the launch can write is printed with it.
@@ -527,8 +528,6 @@ Where it differs from the sections above:
 - `golang.org/x/sys` is now a direct requirement (`unix.SysctlKinfoProc` on macOS); it was already in the build.
 
 Checked: unit tests with the race detector, `make run-ci`. The broker's tests include one with the real kernel: a child process, also as the leader of a session of its own, is recognised; one that is not registered is refused. By hand: `--dry-run` shows the entries, the refusals name the entry, `ateam outside` without a broker runs in place and says so. Not run: anything under a sandbox, since no launch starts a broker yet.
-
-Until step 5: `--outside` and `outside_commands` are accepted and shown, and no broker answers. Inside the sandbox `ateam outside` then says that the launch allows no outside command.
 
 ### Steps 5 to 7, 2026-11-30: wired, checked for real, documented
 
@@ -555,7 +554,9 @@ Found while wiring:
 - fence on Linux listed the launch's socket under "NOT ENFORCED (does not exist yet)": it is created before the command starts. Left out of that list.
 - A write beside the socket succeeds inside the sandbox on Linux and is thrown away (the known behaviour for a closed folder inside a writable one): the probe judges it from outside.
 
-Not built, as planned: shims, a sandbox of its own for a brokered command, asking each time, the probe row. Not checked: Codex; two launches at once in one project in a real run (the unit test covers a caller of another run); `ateam chat` with an outside command (the attended path is the one `ateam run` takes in the probes).
+Not built, as planned: shims, a sandbox of its own for a brokered command, asking each time, the probe row. Not checked: Codex; two launches at once in one project in a real run (the unit test covers a caller of another run).
+
+`ateam chat` with an outside command, the owner, 2026-11-30: an agent in `ateam chat --profile sandbox/fence,dev/go --outside "make test-sandbox"` ran `ateam outside -- make test-sandbox`; the whole probe run went through the broker and passed (nono and fence, the four judged suites). `nono closed-home`, a suite that is not judged, did not start: nono refused to read the probe script in the working folder with the home excluded. Not looked into.
 
 ## Step 0: the socket experiment
 
@@ -1009,13 +1010,18 @@ Owner, 2026-11-24:
 
 ## To decide
 
-| # | Question | Proposed |
-|---|---|---|
-| 1 | Listing: `ateam outside` without a command | As written, no `--list` and no second verb |
-| 2 | `.ateam/state/` as the name of the new folder | As written |
-| 3 | Moving the launches' backend profiles to `.ateam/state/` with a project | Not in this feature |
-| 4 | The working folder of the command | The launch's working folder or below; nothing else |
-| 5 | The output | Streamed back in full |
-| 6 | `outside_commands` on a `none` container | Ignored with one line |
-| 7 | The log | A JSON-lines file; no command to read it in the first version |
-| 8 | stdin and a terminal for the command | Not in the first version |
+Nothing is open for the first version. The rows that were here took their proposal when the feature was built (2026-11-30):
+
+| Question | As built |
+|---|---|
+| Listing | `ateam outside` without a command |
+| The new folder in a project | `.ateam/state/`, closed to sessions |
+| The launches' backend profiles | Still in `~/.ateam/state/sandbox/`: not moved |
+| The working folder of a command | The launch's working folder or below |
+| The output | Streamed back in full |
+| `outside_commands` without a sandbox of the launch's own | Not served, said in one line |
+| The log | A JSON-lines file, no command to read it |
+| stdin and a terminal for the command | None |
+| Finding the socket | `ATEAM_BROKER` only |
+
+Open for later: "Later", and in `OUTSIDE_COMMANDS.md`, "Limits".

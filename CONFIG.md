@@ -11,7 +11,7 @@ One directory name, `.ateam/`, and one file, `ateam.hcl`, at every level:
 - **`<project>/.ateam/`** is the project: its `ateam.hcl` has a `project { name = "..." }` block. `ateam init` creates it and registers the project under `~/.ateam/state/projects.hcl`.
 - Any **`.ateam/` in an ancestor directory** of the project (a monorepo root, a team folder) is a config-only layer.
 
-Discovery walks up from the current directory. The nearest `.ateam/` whose `ateam.hcl` names a project is the project; every other `.ateam/` found is a layer. Config layers, lowest precedence first: **built-in defaults → `~/.ateam` → ancestors (outermost first) → project**. Prompts and Dockerfiles resolve the same way, nearest first. Without a project, `exec` and `parallel` run in scratch mode with state under `~/.ateam/state/`.
+Discovery walks up from the current directory. The nearest `.ateam/` whose `ateam.hcl` names a project is the project; every other `.ateam/` found is a layer. `~/.ateam` is not found this way: it is the user-wide layer when no other directory is named for that, and is skipped otherwise. Config layers, lowest precedence first: **built-in defaults → `~/.ateam` → ancestors (outermost first) → project**. Prompts and Dockerfiles resolve the same way, nearest first. Without a project, `exec` and `parallel` run in scratch mode with state under `~/.ateam/state/`.
 
 A `.ateamorg/` directory or a `.ateam/config.toml` from an earlier version stops ateam with an error that spells out the move (see [Migrating from `.ateamorg`](#migrating-from-ateamorg)).
 
@@ -103,7 +103,7 @@ sandbox_extra {
 
 | Key | Description |
 |-----|-------------|
-| `name` | The project's identity: its id in the state db and the registry. Only the project layer sets it; `~/.ateam` is never a project. |
+| `name` | The project's identity: its id in the state db and the registry. Only the project layer sets it; `~/.ateam` is not a project unless its own `ateam.hcl` sets a name (see [Directory Layout](#directory-layout)). |
 | `default_profile` | Profile for every run unless a role or supervisor setting overrides it |
 | `report_max_parallel`, `report_timeout_minutes` | Report fan-out and per-role timeout |
 | `review_timeout_minutes`, `code_timeout_minutes`, `verify_timeout_minutes`, `exec_timeout_minutes` | Per-action timeouts |

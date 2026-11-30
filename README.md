@@ -141,7 +141,7 @@ Once you are familiar with ateam, read [ISOLATION.md](ISOLATION.md) to choose th
 
 `ateam init` creates a `.ateam/` directory in your repo. It holds a small SQLite database tracking agent executions and cost, plus all logs and the markdown artifacts produced by roles. You can run `ateam init` anywhere — the CLI walks up parent directories to find it, like `git`.
 
-Your own `~/.ateam/` (or `$ATEAM_HOME`) holds the prompts and configuration you want in every project, plus your state (scratch runs, the project registry, agent config dirs). Any `.ateam/` in a parent directory of the project is a further config layer.
+Your own `~/.ateam/` (or `$ATEAM_HOME`) holds the prompts and configuration you want in every project, plus your state (scratch runs, the project registry, agent config dirs). Any `.ateam/` in a parent directory of the project is a further config layer (`~/.ateam` itself is only ever the user layer).
 
 Prompts and configuration resolve in order: **project → ancestor layers → `~/.ateam` → embedded defaults.** You can fully override a prompt at any level, or — more commonly — extend it with a post-prompt fragment. Example: drop `*.post.extra.md` into `.ateam/prompts/report/project.security/` with *"do not flag GitHub Actions secrets, we use a separate vault"* and that instruction is appended every time the role runs.
 

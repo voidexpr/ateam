@@ -8,7 +8,7 @@ All commands accept:
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--home DIR` |      | The user-wide ateam directory (default `$ATEAM_HOME`, else `~/.ateam`): lowest config layer and user state |
+| `--home DIR` |      | The user-wide ateam directory (default `$ATEAM_HOME`, else `~/.ateam`): lowest config layer and user state. With either set, `~/.ateam` is not loaded. When `~/.ateam` itself names a project, the default is `~/.config/ateam` |
 | `--project PATH` | `-p` | Project path override: the project root, its `.ateam/`, or any path inside it (walks up from there instead of cwd) |
 | `--work-dir PATH` |       | Agent working directory (overrides the project-aware default). |
 | `--sandbox-detection true\|false` |       | Toggle auto-detection of an outer non-container sandbox. Signal-driven: macOS Seatbelt (sandbox-exec probe), Linux user namespace / Seccomp / NoNewPrivs (/proc), cooperative env vars (`FENCE_SANDBOX`, `FIREJAIL_NAME`, `container=…`). Built-in default `false` — opt in when knowingly running ateam under any outer sandbox. Overrides `ateam.hcl` `sandbox_detection`. See [ISOLATION.md](ISOLATION.md#detection-of-an-outer-sandbox-or-container). |
@@ -57,7 +57,7 @@ To tack on "Additional Instructions" the way the older `--extra-prompt` flag did
 
 ### `ateam init [PATH]`
 
-Create a `.ateam/` project directory at PATH (default `.`) with an `ateam.hcl` naming the project and listing every role with its status, then register the project under `~/.ateam/state/projects.hcl`. The user directory (`~/.ateam`, or `$ATEAM_HOME` / `--home`) is created on first use with a starter `ateam.hcl`.
+Create a `.ateam/` project directory at PATH (default `.`) with an `ateam.hcl` naming the project and listing every role with its status, then register the project under `~/.ateam/state/projects.hcl`. The user directory (`~/.ateam`, or `$ATEAM_HOME` / `--home`) is created on first use with a starter `ateam.hcl`. Run in `$HOME` with no `~/.ateam` yet (an image whose `HOME` is the project root), it makes `~/.ateam` the project and keeps the user directory in `~/.config/ateam`; with a `~/.ateam` already there it refuses.
 
 ```bash
 ateam init                                             # name defaults to the directory name
