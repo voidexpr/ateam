@@ -122,5 +122,6 @@ fence: its tracker was not searched. The carve-out limit is documented behaviour
 - nono: localhost without any host, and a denied host, are refused: what nono does with them was not checked.
 - `listen` (2026-11-24): a port the command serves on. Linux under fence bridges it; macOS backends need all of localhost open and refuse it otherwise.
 - Unix sockets (2026-11-30): ateam writes one socket rule, for the command broker of a launch with `outside_commands` ([OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md)). A profile has no attribute for sockets.
+- Terminal multiplexers (2026-11-29): their places are excluded and their variables removed, both backends, both systems ([ISOLATION.md](ISOLATION.md#terminal-multiplexers)). A multiplexer the profile reopens gets a socket rule for the socket its variable names: needed on macOS, where no socket connects without one; on Linux fence has no socket rule and the visible file is enough.
 - Not built: a port on a host; method and path rules; an open network with denies.
 - fence on Linux without a private network is refused, not accepted.

@@ -291,7 +291,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Origin: prof.EntryOrigin, Filters: cfg.Filters, OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
-		Shims: outside.shimDir(),
+		Shims: outside.shimDir(), Environ: os.Getenv,
 	})
 }
 
@@ -359,12 +359,22 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 // sandboxPrefix writes the backend's profile of a policy to profileFile
 // and returns the command line that runs a command under it, up to the
 // command. silent keeps nono's own messages off the terminal; fence prints
-// none. env, as NAME=VALUE, is added to the command's environment, and
-// pathFirst, when given, put first in its PATH.
+// none. env, as NAME=VALUE, is added to the command's environment, the
+// policy's DropEnv removed from it, and pathFirst, when given, put first
+// in its PATH.
 func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, pathFirst string) ([]string, error) {
 	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env)
-	if err != nil || pathFirst == "" {
-		return prefix, err
+	if err != nil {
+		return nil, err
+	}
+	if len(policy.DropEnv) > 0 {
+		prefix = append(prefix, "/usr/bin/env")
+		for _, name := range policy.DropEnv {
+			prefix = append(prefix, "-u", name)
+		}
+	}
+	if pathFirst == "" {
+		return prefix, nil
 	}
 	// PATH is whatever the command is started with (a runner adds to it):
 	// it is extended where the command starts, not replaced by a value
@@ -416,6 +426,9 @@ func (p *launchPlan) describe(w io.Writer) {
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)
 	printRules(w, "socket    ", p.policy.Sockets)
+	if len(p.policy.DropEnv) > 0 {
+		fmt.Fprintf(w, "env        removed: %s (a terminal multiplexer, closed)\n", strings.Join(p.policy.DropEnv, ", "))
+	}
 	describeOutside(w, p.outside, p.policy)
 	if p.broker != nil && len(p.broker.names) > 0 {
 		fmt.Fprintf(w, "shims      %s (first in PATH: the listed command lines run outside, any other in place)\n", strings.Join(p.broker.names, ", "))

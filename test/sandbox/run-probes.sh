@@ -88,6 +88,12 @@ setup() {
     echo open >"$ROOT/secret/open.txt"
     echo token >"$ROOT/proj/private/token"
     echo readme >"$ROOT/proj/private/readme.txt"
+    # Stand-ins for the sockets of terminal multiplexers: files, at places
+    # only the launch's environment names.
+    mkdir -p "$ROOT/mux/herdr" "$ROOT/mux/rex"
+    echo herdr >"$ROOT/mux/herdr/h.sock"
+    echo tmux >"$ROOT/mux/tmux-custom"
+    echo rex >"$ROOT/mux/rex/server.sock"
     cp "$SCRIPT_DIR/sandbox-probe.sh" "$ROOT/proj/sandbox-probe.sh"
     export ATEAM_HOME="$ROOT/ahome"
     (
@@ -249,6 +255,19 @@ for backend in "$@"; do
     0) summary+=("$backend outside: ok") ;;
     2) failed=1 && summary+=("$backend outside: NOT STARTED") ;;
     *) failed=1 && summary+=("$backend outside: FAILED") ;;
+    esac
+
+    # Terminal multiplexers named by the launch's environment: closed, their
+    # variables removed. Rex is reopened by the profile.
+    (
+        export TMUX="$ROOT/mux/tmux-custom,1,0" TMUX_PANE=%1 HC_TERMINAL_SOCKET="$ROOT/mux/herdr/h.sock" HC_SCOPE=probe
+        export REX_RUNTIME_DIR="$ROOT/mux/rex" OSC7577_TOKEN=tok
+        launch "$backend" multiplexers --read "$ROOT/mux/rex"
+    )
+    case $? in
+    0) summary+=("$backend multiplexers: ok") ;;
+    2) failed=1 && summary+=("$backend multiplexers: NOT STARTED") ;;
+    *) failed=1 && summary+=("$backend multiplexers: FAILED") ;;
     esac
 
     # The home excluded as a whole: not a supported profile yet (a profile

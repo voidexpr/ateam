@@ -13,6 +13,7 @@ import (
 	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 // launchFixture gives a launch a scratch home, ateam home and working
@@ -25,6 +26,10 @@ func launchFixture(t *testing.T) string {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv(runtime.HomeEnv, filepath.Join(home, ".ateam"))
+	// The terminal the tests run in is not part of a launch under test.
+	for _, name := range sandboxpolicy.MultiplexerEnv() {
+		t.Setenv(name, "")
+	}
 	work := filepath.Join(home, "work")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)

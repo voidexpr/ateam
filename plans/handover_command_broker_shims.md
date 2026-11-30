@@ -2,6 +2,8 @@
 
 A prompt for the agent that continues. Written 2026-11-30, at `f4f68d8` plus the doc updates after it.
 
+**State, 2026-11-29: the multiplexers (item 1 of "After the shims") are built too**, but for the `ateam probe` row and the owner's check on the Mac (spec, "Terminal multiplexers: closed by default").
+
 **State, 2026-11-29: the shims are built** (`plans/feature_command_broker.md`, "Build log", step 8). The task of the prompt below is done; its rules, its verification notes and its list "After the shims" still stand for whoever continues.
 
 ```

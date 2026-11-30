@@ -247,6 +247,36 @@ $ ateam outside -- make test-sandbox        # inside the session
 
 It is a hole by design: such a command usually runs files the session can edit. What it opens, the syntax, and when a request is refused: [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md).
 
+### Terminal multiplexers
+
+A terminal multiplexer (tmux, Herdr, Rex) serves a control socket. A sandboxed command that reaches it types into a terminal outside the sandbox. They are closed by default, on macOS and Linux, under both backends, for attended and unattended launches.
+
+| What | How |
+|---|---|
+| The known folders: `~/.local/state/herdr-core`, `~/.config/herdr`, `~/.local/state/rex` (Rex on macOS is under `~/Library/Application Support`, closed already) | Excluded by the filter `system/multiplexers`, part of `agent/secrets` |
+| tmux's folder, `/tmp/tmux-UID` | Excluded for every launch |
+| What the launch's environment names: the socket in `TMUX`, the folder under `TMUX_TMPDIR`, `HC_TERMINAL_SOCKET`, `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH`, `REX_SERVER`, `REX_RUNTIME_DIR` | Excluded for that launch |
+| Those variables, with `TMUX_PANE`, `HC_SCOPE`, `HC_TERMINAL_ID` and Rex's token `OSC7577_TOKEN` | Removed from the sandboxed command's environment |
+
+`--dry-run` and `ateam profile show` list the excluded places and the removed variables.
+
+To let a command drive a multiplexer, reopen it: name the excluded place, exactly, in `read`.
+
+```bash
+ateam chat --profile sandbox/fence --read ~/.local/state/herdr-core
+```
+
+- Its variables then stay, and the socket they name can be connected to (on macOS a socket needs a rule of its own; ateam writes it).
+- A wider `read` (`~/.local/state`) does not reopen it.
+- The other multiplexers stay closed.
+
+Limits:
+
+- A socket at a place nobody declared (a tmux started with `-S PATH`, outside this launch's environment) is refused on macOS, where no socket connects without a rule, and reachable on Linux until you `exclude` it.
+- On Linux, a server started after the launch in a folder that did not exist then is not hidden (a mount needs the path to exist).
+- `codex-tmux` is not affected: it runs on the host, with a socket of its own that it names itself.
+- Checked with stand-in files at those places (`make test-sandbox`, suite `multiplexers`), not with a running tmux, Herdr or Rex.
+
 ### Limits
 
 - fence on Linux is experimental (checked by the probes on a desktop as a plain user and in a Debian container, 2026-11-23; an interactive shell only through a pseudo-terminal in the container; not yet with an agent run):

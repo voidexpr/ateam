@@ -979,6 +979,16 @@ The git check for unattended commands, as planned:
 
 ### Terminal multiplexers: closed by default
 
+**Built, 2026-11-29**: points 1 to 3 and the probes of point 5 below. User doc: `ISOLATION.md`, "Terminal multiplexers".
+
+- Code: `internal/sandboxpolicy/multiplexers.go`, the filter `defaults/filters/system/multiplexers.filter`, `Input.Environ`, `Policy.DropEnv`; `sandboxPrefix` ends the backend's command line with `/usr/bin/env -u NAME...`, one line for both backends, attended and unattended.
+- Herdr on the owner's Mac: the sockets are in `~/.local/state/herdr-core/`, and the session's variables are `HC_TERMINAL_SOCKET`, `HC_SCOPE`, `HC_TERMINAL_ID`, not the `HERDR_*` names below (kept as well).
+- Reopening (owner, 2026-11-29: any multiplexer can be enabled): a `read` of exactly the excluded place. The variables stay; the socket the variable names gets a socket rule, which macOS needs.
+- A place inside a folder the filter excludes gets no exclude of its own: it follows the folder, closed or reopened.
+- tmux's `/tmp/tmux-UID` is excluded whatever the environment says.
+- Checked: suite `multiplexers` (6 checks, stand-in files): Linux fence in the container, macOS nono and fence. Not checked: a running tmux, Herdr or Rex; a real connect to a reopened socket on macOS; point 6, the owner's check on the Mac.
+- Not built: point 4 (no user-facing socket rule exists), the `ateam probe` row, the variables in an exported profile's command line (the excludes are in it).
+
 Its own item, ahead of the broker in importance: a sandboxed process that reaches the control socket of the multiplexer the user works in can type into an unsandboxed pane.
 
 What is known:

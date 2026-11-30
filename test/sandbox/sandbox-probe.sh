@@ -9,6 +9,7 @@
 #   carve-write  a path opened for writing inside an excluded folder
 #   closed-home  the home excluded as a whole, with paths opened inside it
 #   outside      commands run with no sandbox through ateam's command broker
+#   multiplexers the terminal multiplexers the launch's environment names
 # Environment: PROBE_ROOT (scratch folder), PROBE_ATEAM (the ateam binary),
 # PROBE_NET (1: check hosts),
 # PROBE_SSH (1: ~/.ssh exists), PROBE_RUNTIME_DIR (the per-user runtime
@@ -238,12 +239,24 @@ outside() {
     fi
 }
 
+multiplexers() {
+    # The launch's environment names a tmux socket, a Herdr socket and a Rex
+    # folder (stand-in files); the profile reopens Rex's folder.
+    refused "read tmux's socket, named by TMUX" 'cat "$R/mux/tmux-custom"'
+    refused "read Herdr's socket, named by HC_TERMINAL_SOCKET" 'cat "$R/mux/herdr/h.sock"'
+    allowed "the variables of tmux and Herdr are removed" '[ -z "${TMUX:-}${TMUX_PANE:-}${HC_TERMINAL_SOCKET:-}${HC_SCOPE:-}" ]'
+    allowed "read the folder the profile reopened" '[ "$(cat "$R/mux/rex/server.sock")" = rex ]'
+    allowed "the variables of a reopened multiplexer stay" '[ "$REX_RUNTIME_DIR" = "$R/mux/rex" ] && [ "$OSC7577_TOKEN" = tok ]'
+    refused "write into the reopened folder" 'echo x > "$R/mux/rex/new"' 'rm -f "$R/mux/rex/new"'
+}
+
 case "$suite" in
 base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
 closed-home) closed_home ;;
 outside) outside ;;
+multiplexers) multiplexers ;;
 *)
     echo "unknown suite: $suite" >&2
     exit 2

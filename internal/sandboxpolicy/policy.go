@@ -83,6 +83,9 @@ type Policy struct {
 	// Prepared lists what ateam creates for the launch between planning it
 	// and starting the command: absent when planned, there when it runs.
 	Prepared []Rule
+	// DropEnv names the variables removed from the command's environment:
+	// those of a terminal multiplexer that stays closed.
+	DropEnv []string
 	// Gaps lists what the policy means to protect and no backend rule
 	// below does; a renderer adds its own. Shown at launch and in exports.
 	Gaps []string
@@ -117,6 +120,10 @@ type Input struct {
 	// writable: links to ateam under the names of outside commands. ""
 	// without one.
 	Shims string
+
+	// Environ reads the environment of the launch, for the terminal
+	// multiplexers it names (multiplexers.go); nil for none.
+	Environ func(string) string
 
 	// OpenAteam leaves ateam's own files reachable and writable: for a
 	// command that runs ateam itself.
@@ -269,6 +276,10 @@ func Build(in Input) (*Policy, error) {
 		excluded = append(excluded, implicitExcludes(in)...)
 	}
 
+	if in.Environ != nil {
+		excluded = append(excluded, multiplexerExcludes(in.Environ, excluded)...)
+	}
+
 	// A read or write of exactly an excluded path reopens it: the nearer
 	// profile decides. A wider grant does not: it keeps the narrower exclude.
 	granted := func(path string) bool {
@@ -301,6 +312,9 @@ func Build(in Input) (*Policy, error) {
 				p.Exclude = append(p.Exclude, Rule{Path: path, Source: ex.Source, Reason: ex.Reason})
 			}
 		}
+	}
+	if in.Environ != nil {
+		p.closeMultiplexers(in.Environ)
 	}
 	if dir := filepath.Clean(in.ProjectDir); in.ProjectDir != "" && !in.OpenAteam && p.WritableRoot(dir) != "" && !containsPath(p.Write, RealPath(dir)) {
 		p.Sealed = append(p.Sealed, Rule{Path: dir, Source: "ateam", Reason: "ateam reads this folder outside the sandbox later"})
