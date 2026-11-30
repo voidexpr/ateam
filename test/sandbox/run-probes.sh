@@ -197,6 +197,15 @@ verify() {
 failed=0
 summary=()
 
+# judge STATUS SUITE: records what launch returned for a suite of $backend.
+judge() {
+    case $1 in
+    0) summary+=("$backend $2: ok") ;;
+    2) failed=1 && summary+=("$backend $2: NOT STARTED") ;;
+    *) failed=1 && summary+=("$backend $2: FAILED") ;;
+    esac
+}
+
 for backend in "$@"; do
     case "$backend" in
     nono | fence) ;;
@@ -223,39 +232,23 @@ for backend in "$@"; do
         --write "$ROOT/extra" \
         --exclude "$ROOT/secret" --exclude "$ROOT/proj/private" \
         --domain example.com
-    case $? in
-    0) summary+=("$backend base: ok") ;;
-    2) failed=1 && summary+=("$backend base: NOT STARTED") ;;
-    *) failed=1 && summary+=("$backend base: FAILED") ;;
-    esac
+    judge $? base
 
     launch "$backend" carve \
         --exclude "$ROOT/secret" --read "$ROOT/secret/open.txt" \
         --exclude "$ROOT/proj/private" --read "$ROOT/proj/private/readme.txt"
-    case $? in
-    0) summary+=("$backend carve: ok") ;;
-    2) failed=1 && summary+=("$backend carve: NOT STARTED") ;;
-    *) failed=1 && summary+=("$backend carve: FAILED") ;;
-    esac
+    judge $? carve
 
     launch "$backend" carve-write \
         --exclude "$ROOT/secret" --write "$ROOT/secret/rw"
-    case $? in
-    0) summary+=("$backend carve-write: ok") ;;
-    2) failed=1 && summary+=("$backend carve-write: NOT STARTED") ;;
-    *) failed=1 && summary+=("$backend carve-write: FAILED") ;;
-    esac
+    judge $? carve-write
 
     # Commands run with no sandbox, through the command broker.
     launch "$backend" outside \
         --exclude "$ROOT/secret" \
         --outside "cat $ROOT/secret/token" --outside "notes => cat $ROOT/secret/open.txt" \
         --outside "touch $ROOT/outside/by-broker.txt"
-    case $? in
-    0) summary+=("$backend outside: ok") ;;
-    2) failed=1 && summary+=("$backend outside: NOT STARTED") ;;
-    *) failed=1 && summary+=("$backend outside: FAILED") ;;
-    esac
+    judge $? outside
 
     # Terminal multiplexers named by the launch's environment: closed, their
     # variables removed. Rex is reopened by the profile.
@@ -264,11 +257,7 @@ for backend in "$@"; do
         export REX_RUNTIME_DIR="$ROOT/mux/rex" OSC7577_TOKEN=tok
         launch "$backend" multiplexers --read "$ROOT/mux/rex"
     )
-    case $? in
-    0) summary+=("$backend multiplexers: ok") ;;
-    2) failed=1 && summary+=("$backend multiplexers: NOT STARTED") ;;
-    *) failed=1 && summary+=("$backend multiplexers: FAILED") ;;
-    esac
+    judge $? multiplexers
 
     # The home excluded as a whole: not a supported profile yet (a profile
     # reads the home and subtracts from it). Reported so the answer is

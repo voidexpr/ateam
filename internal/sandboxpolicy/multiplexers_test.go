@@ -10,10 +10,6 @@ func environOf(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
-func excludes(p *Policy, path string) bool {
-	return slices.ContainsFunc(p.Exclude, func(r Rule) bool { return r.Path == path })
-}
-
 // The multiplexers a launch's environment names are closed: their places
 // excluded, their variables removed. tmux's default folder is closed
 // whatever the environment says.
@@ -31,7 +27,7 @@ func TestMultiplexersClosedByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{herdr, custom, filepath.Join(in.Home, "rexrun"), tmuxDir("/tmp")} {
-		if !excludes(p, path) {
+		if !containsPath(p.Exclude, path) {
 			t.Errorf("%s is not excluded: %v", path, pathsOf(p.Exclude))
 		}
 	}
@@ -46,7 +42,7 @@ func TestMultiplexersClosedByDefault(t *testing.T) {
 	// Without an environment nothing is added: a policy built to be shown
 	// or compared.
 	in.Environ = nil
-	if p, err = Build(in); err != nil || excludes(p, tmuxDir("/tmp")) || len(p.DropEnv) != 0 {
+	if p, err = Build(in); err != nil || containsPath(p.Exclude, tmuxDir("/tmp")) || len(p.DropEnv) != 0 {
 		t.Errorf("no environment: excludes %v, DropEnv %v, %v", pathsOf(p.Exclude), p.DropEnv, err)
 	}
 }
@@ -60,7 +56,7 @@ func TestTmuxDefaultFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !excludes(p, dir) || excludes(p, filepath.Join(dir, "default")) {
+	if !containsPath(p.Exclude, dir) || containsPath(p.Exclude, filepath.Join(dir, "default")) {
 		t.Errorf("excludes = %v", pathsOf(p.Exclude))
 	}
 }
@@ -78,7 +74,7 @@ func TestMultiplexerReopened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if excludes(p, herdr) || !excludes(p, custom) {
+	if containsPath(p.Exclude, herdr) || !containsPath(p.Exclude, custom) {
 		t.Errorf("excludes = %v", pathsOf(p.Exclude))
 	}
 	if want := []string{"TMUX", "TMUX_PANE"}; !slices.Equal(p.DropEnv, want) {
@@ -90,7 +86,7 @@ func TestMultiplexerReopened(t *testing.T) {
 
 	// A wider grant is not a reopening.
 	in.Read = []string{filepath.Join(in.Home, "sockets")}
-	if p, err = Build(in); err != nil || !excludes(p, herdr) || !slices.Contains(p.DropEnv, "HC_TERMINAL_SOCKET") {
+	if p, err = Build(in); err != nil || !containsPath(p.Exclude, herdr) || !slices.Contains(p.DropEnv, "HC_TERMINAL_SOCKET") {
 		t.Errorf("a wider read reopened Herdr: excludes %v, DropEnv %v, %v", pathsOf(p.Exclude), p.DropEnv, err)
 	}
 
@@ -98,8 +94,20 @@ func TestMultiplexerReopened(t *testing.T) {
 	rex := filepath.Join(in.Home, "rexrun")
 	in.Environ = environOf(map[string]string{"REX_RUNTIME_DIR": rex, "OSC7577_TOKEN": "t"})
 	in.Read = []string{rex}
-	if p, err = Build(in); err != nil || excludes(p, rex) || len(p.DropEnv) != 0 {
+	if p, err = Build(in); err != nil || containsPath(p.Exclude, rex) || len(p.DropEnv) != 0 {
 		t.Errorf("a reopened folder: excludes %v, DropEnv %v, %v", pathsOf(p.Exclude), p.DropEnv, err)
+	}
+
+	// A socket the environment names inside a folder it names too follows
+	// that folder.
+	server := filepath.Join(rex, "server.sock")
+	in.Environ = environOf(map[string]string{"REX_SERVER": server, "REX_RUNTIME_DIR": rex})
+	if p, err = Build(in); err != nil || containsPath(p.Exclude, rex) || containsPath(p.Exclude, server) || len(p.DropEnv) != 0 || len(p.Sockets) != 1 {
+		t.Errorf("a reopened folder with its socket named: excludes %v, DropEnv %v, sockets %v, %v", pathsOf(p.Exclude), p.DropEnv, p.Sockets, err)
+	}
+	in.Read = nil
+	if p, err = Build(in); err != nil || !containsPath(p.Exclude, rex) || containsPath(p.Exclude, server) || len(p.DropEnv) != 2 {
+		t.Errorf("a folder with its socket named: excludes %v, DropEnv %v, %v", pathsOf(p.Exclude), p.DropEnv, err)
 	}
 
 	// A socket in a folder a filter closes follows that folder.
@@ -107,11 +115,11 @@ func TestMultiplexerReopened(t *testing.T) {
 	inside := filepath.Join(folder, "default", "default.sock")
 	in.Environ = environOf(map[string]string{"HC_TERMINAL_SOCKET": inside})
 	in.Read, in.Exclude = nil, []string{folder}
-	if p, err = Build(in); err != nil || !excludes(p, folder) || excludes(p, inside) || !slices.Equal(p.DropEnv, []string{"HC_TERMINAL_SOCKET"}) {
+	if p, err = Build(in); err != nil || !containsPath(p.Exclude, folder) || containsPath(p.Exclude, inside) || !slices.Equal(p.DropEnv, []string{"HC_TERMINAL_SOCKET"}) {
 		t.Errorf("closed by its folder: excludes %v, DropEnv %v, %v", pathsOf(p.Exclude), p.DropEnv, err)
 	}
 	in.Read = []string{folder}
-	if p, err = Build(in); err != nil || excludes(p, folder) || len(p.DropEnv) != 0 || len(p.Sockets) != 1 {
+	if p, err = Build(in); err != nil || containsPath(p.Exclude, folder) || len(p.DropEnv) != 0 || len(p.Sockets) != 1 {
 		t.Errorf("folder reopened: excludes %v, DropEnv %v, sockets %v, %v", pathsOf(p.Exclude), p.DropEnv, p.Sockets, err)
 	}
 }

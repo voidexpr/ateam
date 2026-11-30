@@ -57,7 +57,7 @@ func TestCheckModelConfigRefusesAndSkipFlagDemotes(t *testing.T) {
 	}
 	checkModelConfigFor := func(env *root.ResolvedEnv, o RunnerOverrides) error {
 		t.Helper()
-		_, rr, err := newRunnerFromAgent(env, "claude")
+		_, rr, err := newRunnerFromAgent(env, "claude", false)
 		if err != nil {
 			t.Fatal(err)
 		}

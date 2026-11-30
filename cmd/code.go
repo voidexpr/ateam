@@ -157,7 +157,7 @@ func runCode(opts CodeOptions) error {
 	// Resolve sub-run profile/agent once — used here for the DinD check and
 	// folded into subRunArgs so the supervisor pastes the full --profile /
 	// --agent / --project / --org / etc. fragment into each `ateam exec`.
-	// --agent and --profile are mutually exclusive on ateam exec.
+	// An --agent given with a --profile goes on top of it on ateam exec.
 	subRunProfile := opts.Profile
 	if subRunProfile == "" && opts.Agent == "" {
 		subRunProfile = env.Config.ResolveProfile(runner.ActionExec, "").Name

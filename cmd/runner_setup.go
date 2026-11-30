@@ -88,16 +88,17 @@ func loadRunnerConfig(env *root.ResolvedEnv) (*runtime.Config, error) {
 
 // agentOnProfile returns the rules of a run with the agent the command
 // line names on top of its profile. --agent with no profile is the agent
-// shorthand, a run without a container: the rules are returned as they are.
-func agentOnProfile(profileFlag, agentFlag string, rules runtime.ProfileConfig) (runtime.ProfileConfig, error) {
+// shorthand, a run without a container: shorthand is true and the rules
+// are returned as they are.
+func agentOnProfile(profileFlag, agentFlag string, rules runtime.ProfileConfig) (out runtime.ProfileConfig, shorthand bool, err error) {
 	if agentFlag == "" {
-		return rules, nil
+		return rules, false, nil
 	}
 	if profileFlag == "" {
-		return rules, rejectRulesWithoutProfile(agentFlag, rules)
+		return rules, true, rejectRulesWithoutProfile(agentFlag, rules)
 	}
 	rules.Agent = agentFlag
-	return rules, nil
+	return rules, false, nil
 }
 
 // buildRunnerFromBlocks is the one path that turns resolved profile, agent
@@ -249,6 +250,11 @@ func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.Prof
 		label += "+" + agentLabelPrefix + rules.Agent
 	}
 	prof, ac, cc, err := rtCfg.ResolveComposed(composed)
+	if err == nil {
+		// The runner stamps the label on its runs: the broker finds them by
+		// the profile's name.
+		prof.Name = label
+	}
 	return prof, ac, cc, label, err
 }
 
@@ -287,11 +293,11 @@ func newRunner(env *root.ResolvedEnv, profileName string, rules runtime.ProfileC
 		// If the profile name matches a known agent, treat it as an agent
 		// shorthand (like --agent). This allows config.toml [profiles.roles]
 		// to reference agent names directly: critical_code_reviewer = "codex"
-		if a, ok := rtCfg.Agents[profileName]; ok {
+		if _, ok := rtCfg.Agents[profileName]; ok && rules.Agent == "" {
 			if rerr := rejectRulesWithoutProfile(profileName, rules); rerr != nil {
 				return nil, nil, rerr
 			}
-			return buildRunnerFromBlocks(env, rtCfg, nil, &a, nil, agentLabelPrefix+profileName, config.ProfileSourceAgent, false, "", false)
+			return agentShorthandRunner(env, rtCfg, profileName, false)
 		}
 		return nil, nil, err
 	}
@@ -299,16 +305,22 @@ func newRunner(env *root.ResolvedEnv, profileName string, rules runtime.ProfileC
 }
 
 // newRunnerFromAgent creates a AgentExecutor using a named agent directly (no profile).
-func newRunnerFromAgent(env *root.ResolvedEnv, agentName string) (*runner.AgentExecutor, *resolvedRun, error) {
+func newRunnerFromAgent(env *root.ResolvedEnv, agentName string, minimal bool) (*runner.AgentExecutor, *resolvedRun, error) {
 	rtCfg, err := loadRunnerConfig(env)
 	if err != nil {
 		return nil, nil, err
 	}
+	return agentShorthandRunner(env, rtCfg, agentName, minimal)
+}
+
+// agentShorthandRunner builds the runner of an agent shorthand: the agent
+// with no profile and no container.
+func agentShorthandRunner(env *root.ResolvedEnv, rtCfg *runtime.Config, agentName string, minimal bool) (*runner.AgentExecutor, *resolvedRun, error) {
 	ac, ok := rtCfg.Agents[agentName]
 	if !ok {
 		return nil, nil, fmt.Errorf("unknown agent %q", agentName)
 	}
-	return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, agentLabelPrefix+agentName, config.ProfileSourceAgent, false, "", false)
+	return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, agentLabelPrefix+agentName, config.ProfileSourceAgent, minimal, "", false)
 }
 
 func minimalRunnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig) *runner.AgentExecutor {
@@ -420,20 +432,16 @@ func newRunnerFromChoice(env *root.ResolvedEnv, choice config.ProfileChoice, rul
 // resolveRunnerMinimal builds a AgentExecutor without project context (just org dir).
 // Docker containers are not supported without project context.
 func resolveRunnerMinimal(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig) (*runner.AgentExecutor, *resolvedRun, error) {
-	rules, err := agentOnProfile(profileFlag, agentFlag, rules)
+	rules, shorthand, err := agentOnProfile(profileFlag, agentFlag, rules)
 	if err != nil {
 		return nil, nil, err
+	}
+	if shorthand {
+		return newRunnerFromAgent(env, agentFlag, true)
 	}
 	rtCfg, err := loadRunnerConfig(env)
 	if err != nil {
 		return nil, nil, err
-	}
-	if agentFlag != "" && profileFlag == "" {
-		ac, ok := rtCfg.Agents[agentFlag]
-		if !ok {
-			return nil, nil, fmt.Errorf("unknown agent %q", agentFlag)
-		}
-		return buildRunnerFromBlocks(env, rtCfg, nil, &ac, nil, agentLabelPrefix+agentFlag, config.ProfileSourceAgent, true, "", false)
 	}
 	choice := config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}
 	if profileFlag == "" {
@@ -465,15 +473,15 @@ func rejectCodexTmuxWithoutStateDir(ac *runtime.AgentConfig, stateDir string) er
 // resolveRunner builds a AgentExecutor from --profile/--agent flags, falling back to config resolution.
 // rules are the command line's file and network rules, composed on top of the profile.
 func resolveRunner(env *root.ResolvedEnv, profileFlag, agentFlag string, rules runtime.ProfileConfig, action, roleID string, dockerAutoSetup bool) (*runner.AgentExecutor, *resolvedRun, error) {
-	rules, err := agentOnProfile(profileFlag, agentFlag, rules)
+	rules, shorthand, err := agentOnProfile(profileFlag, agentFlag, rules)
 	if err != nil {
 		return nil, nil, err
 	}
 	switch {
+	case shorthand:
+		return newRunnerFromAgent(env, agentFlag, false)
 	case profileFlag != "":
 		return newRunnerFromChoice(env, config.ProfileChoice{Name: profileFlag, Source: config.ProfileSourceFlag}, rules, roleID, dockerAutoSetup)
-	case agentFlag != "":
-		return newRunnerFromAgent(env, agentFlag)
 	default:
 		return newRunnerFromChoice(env, env.Config.ResolveProfile(action, roleID), rules, roleID, dockerAutoSetup)
 	}

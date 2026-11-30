@@ -63,8 +63,12 @@ func (m multiplexer) placesIn(environ func(string) string) []multiplexerPlace {
 	var out []multiplexerPlace
 	named := true
 	add := func(path, socket string) {
-		if filepath.IsAbs(path) && !slices.ContainsFunc(out, func(p multiplexerPlace) bool { return p.path == path }) {
-			out = append(out, multiplexerPlace{path: filepath.Clean(path), socket: socket, named: named})
+		if !filepath.IsAbs(path) {
+			return
+		}
+		path = filepath.Clean(path)
+		if !slices.ContainsFunc(out, func(p multiplexerPlace) bool { return p.path == path }) {
+			out = append(out, multiplexerPlace{path: path, socket: socket, named: named})
 		}
 	}
 	for _, name := range m.places {
@@ -106,13 +110,18 @@ func (m multiplexer) set(environ func(string) string) []string {
 }
 
 // multiplexerExcludes returns the places of the launch's multiplexers to
-// close. A place inside a path that is excluded already (by the filter)
-// follows that exclude: reopening the folder reopens it.
+// close. A place inside a path that is excluded already (by the filter, or
+// as another place of the same multiplexer) follows that exclude:
+// reopening the folder reopens it.
 func multiplexerExcludes(environ func(string) string, excluded []Rule) []Rule {
 	var rules []Rule
 	for _, m := range multiplexers {
-		for _, place := range m.placesIn(environ) {
-			if covered(excluded, place.path) {
+		places := m.placesIn(environ)
+		for _, place := range places {
+			inside := slices.ContainsFunc(places, func(o multiplexerPlace) bool {
+				return o.path != place.path && Within(place.path, o.path)
+			})
+			if inside || covered(excluded, place.path) {
 				continue
 			}
 			rules = append(rules, Rule{Path: place.path, Source: "ateam",
@@ -124,8 +133,9 @@ func multiplexerExcludes(environ func(string) string, excluded []Rule) []Rule {
 
 // covered reports whether path is, or lies below, one of rules.
 func covered(rules []Rule, path string) bool {
+	real := RealPath(path)
 	return slices.ContainsFunc(rules, func(r Rule) bool {
-		return Within(path, r.Path) || Within(RealPath(path), r.Path) || Within(path, RealPath(r.Path))
+		return Within(path, r.Path) || Within(real, r.Path) || Within(path, RealPath(r.Path))
 	})
 }
 
@@ -138,18 +148,14 @@ func (p *Policy) closeMultiplexers(environ func(string) string) {
 	for _, m := range multiplexers {
 		places := m.placesIn(environ)
 		// Open: every place the environment names is reachable.
-		open := false
+		named, closed := false, false
 		for _, place := range places {
 			if place.named {
-				open = true
+				named = true
+				closed = closed || covered(p.Exclude, place.path)
 			}
 		}
-		for _, place := range places {
-			if place.named && covered(p.Exclude, place.path) {
-				open = false
-			}
-		}
-		if !open {
+		if !named || closed {
 			p.DropEnv = append(p.DropEnv, m.set(environ)...)
 			continue
 		}

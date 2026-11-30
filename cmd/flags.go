@@ -161,18 +161,24 @@ func applyMaxBudgetUSD(r *runner.AgentExecutor, value, action string) error {
 // Use this in any command that exposes both flags; commands that only expose
 // --model can keep using applyModel.
 func applyModelOverrides(r *runner.AgentExecutor, cheaper bool, model string) {
-	chosen := model
 	if cheaper && model != "" {
 		fmt.Fprintf(os.Stderr,
 			"Warning: both --model %q and --cheaper-model set; --model wins (--cheaper-model ignored).\n",
 			model)
-	} else if cheaper {
-		chosen = cheaperModelName
 	}
-	if chosen != "" {
+	if chosen := flagModel(cheaper, model); chosen != "" {
 		r.Agent.SetModel(chosen)
 		r.ModelOverride = chosen
 	}
+}
+
+// flagModel returns the model the command line asks for: --model, else
+// --cheaper-model's, else "".
+func flagModel(cheaper bool, model string) string {
+	if model == "" && cheaper {
+		return cheaperModelName
+	}
+	return model
 }
 
 func addDockerAutoSetupFlag(cmd *cobra.Command, dst *bool) {

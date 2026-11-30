@@ -88,10 +88,7 @@ func buildRunner(env *root.ResolvedEnv, spec RunnerSpec) (*runner.AgentExecutor,
 // agent's model_pattern check; --skip-model-name-check demotes that
 // refusal to a warning.
 func checkModelConfig(rr *resolvedRun, o RunnerOverrides) error {
-	cliModel := o.Model
-	if cliModel == "" && o.CheaperModel {
-		cliModel = cheaperModelName
-	}
+	cliModel := flagModel(o.CheaperModel, o.Model)
 	printWarnings(rr.rtCfg.ModelWarnings(rr.prof, rr.ac, cliModel))
 	err := rr.rtCfg.ModelNameError(rr.prof, rr.ac, cliModel)
 	if err != nil && skipModelNameCheck {
@@ -111,8 +108,8 @@ func printWarnings(ws []string) {
 // back to its profile and agent blocks. A profile name that is really an
 // agent shorthand (see newRunner) resolves to that agent with no profile.
 func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.ProfileConfig, *runtime.AgentConfig) {
-	name := strings.TrimPrefix(profile, agentLabelPrefix)
-	if !strings.HasPrefix(profile, agentLabelPrefix) {
+	name, shorthand := strings.CutPrefix(profile, agentLabelPrefix)
+	if !shorthand {
 		if prof, ac, cc, _, err := resolveRunProfile(rtCfg, name, noRules); err == nil {
 			run := rtCfg.AgentForRun(prof, ac, runInsideContainer(cc))
 			return prof, &run

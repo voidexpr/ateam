@@ -571,7 +571,7 @@ func TestResolveRunProfile(t *testing.T) {
 	}
 	// An agent on top of profiles: it replaces theirs, and their model,
 	// which is a model of their agent, does not follow.
-	onTop, err := agentOnProfile("cheap,sandbox/fence", "codex", noRules)
+	onTop, _, err := agentOnProfile("cheap,sandbox/fence", "codex", noRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,6 +581,10 @@ func TestResolveRunProfile(t *testing.T) {
 	}
 	if ac.Name != "codex" || prof.Model != "" || cc.Type != runtime.ContainerTypeFence || label != "cheap+sandbox/fence+a:codex" {
 		t.Errorf("agent on profiles: agent %q, model %q, container %q, label %q", ac.Name, prof.Model, cc.Type, label)
+	}
+	// The broker finds the runner's runs under the profile's name.
+	if prof.Name != label {
+		t.Errorf("agent on profiles: profile named %q, runs stamped %q", prof.Name, label)
 	}
 	if _, again, _, _, err := resolveRunProfile(cfg, label, noRules); err != nil || again.Name != "codex" {
 		t.Errorf("label %q resolves to agent %+v, err %v", label, again, err)

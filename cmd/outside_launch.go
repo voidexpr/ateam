@@ -28,9 +28,7 @@ type outsideBroker struct {
 	stateDir string // the state folder of the launch, closed to the sandbox
 	dir      string // this broker's folder in it
 	socket   string
-	// shims is the folder put first in the sandboxed command's PATH, with
-	// one link to ateam per name in names; "" without any name.
-	shims    string
+	// names are the shims of the launch: links to ateam in shimDir.
 	names    []string
 	instance string
 	profile  string
@@ -78,9 +76,6 @@ func planOutsideBroker(list broker.List, ateamHome, projectDir, workDir, profile
 		o.dir = filepath.Join(stateDir, o.instance)
 		o.socket = filepath.Join(o.dir, "broker.sock")
 		if err = broker.CheckSocketPath(o.socket); err == nil {
-			if len(o.names) > 0 {
-				o.shims = shimDir(o.socket)
-			}
 			o.owns = o.started
 			return o, nil
 		}
@@ -99,26 +94,27 @@ func (o *outsideBroker) sockets() []string {
 // shimDir returns the folder put first in the sandboxed command's PATH.
 // "" without any shim.
 func (o *outsideBroker) shimDir() string {
-	if o == nil {
+	if o == nil || len(o.names) == 0 {
 		return ""
 	}
-	return o.shims
+	return shimDir(o.socket)
 }
 
 // makeShims creates the shim folder: one link to this ateam per name.
 func (o *outsideBroker) makeShims() error {
-	if o.shims == "" {
+	shims := o.shimDir()
+	if shims == "" {
 		return nil
 	}
 	ateam, err := ownExecutable()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(o.shims, 0o700); err != nil {
+	if err := os.MkdirAll(shims, 0o700); err != nil {
 		return err
 	}
 	for _, name := range o.names {
-		if err := os.Symlink(ateam, filepath.Join(o.shims, name)); err != nil {
+		if err := os.Symlink(ateam, filepath.Join(shims, name)); err != nil {
 			return err
 		}
 	}

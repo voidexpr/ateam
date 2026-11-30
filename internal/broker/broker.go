@@ -251,9 +251,11 @@ func (b *Broker) serve(conn net.Conn) {
 	// A shim asks for every call of its name. One that is no entry is not
 	// a request to run outside: it is answered whoever asks (the caller
 	// then runs the real program, in its sandbox) and not logged.
-	if _, ok := b.cfg.List.Match(req.Argv); !unreadable && req.Op == "run" && req.Shim && !ok {
-		_ = out.Encode(frame{NoEntry: true})
-		return
+	if !unreadable && req.Op == "run" && req.Shim {
+		if _, ok := b.cfg.List.Match(req.Argv); !ok {
+			_ = out.Encode(frame{NoEntry: true})
+			return
+		}
 	}
 
 	var rec record
