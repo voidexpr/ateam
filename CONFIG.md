@@ -703,6 +703,7 @@ profile "myproject" {
 
 - Lists add up across `use`, in order, then the profile's own entries. For `agent`, `container`, `model`, `effort`, `max_budget_usd` and `command`, the profile's own value wins, then the later `use` entry.
 - A profile without an agent or a container runs with the `default` profile's.
+- The command line comes last, on every command that takes a profile: several `--profile` (or `a,b`) compose in order, then `--agent` and `--model` replace what they give. A `model` the profiles set for another agent than `--agent` is dropped: `--profile cheap --agent codex` does not send `sonnet` to codex.
 - An unknown name or a cycle in `use` is a load error.
 - Paths start with `~` or `/`. Reading is open below the home, except what is excluded.
 - The rules need a sandbox backend. Any run, attended or not, on a container that cannot enforce them is refused. `nono` enforces all of them. `fence` enforces them too (as built into ateam; the upstream `fence` command keeps a folder closed as a whole).

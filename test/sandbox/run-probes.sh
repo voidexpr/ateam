@@ -123,7 +123,7 @@ launch() {
             "$ATEAM" run --profile "sandbox/$backend" "$@" ${dry[@]+"${dry[@]}"} -- \
                 /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
                 PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" \
-                /bin/sh ./sandbox-probe.sh "$suite"
+                /bin/sh ./sandbox-probe.sh "$suite" </dev/null
     ) 2>&1 | tee "$out"
     status=${PIPESTATUS[0]}
     if [ ${#dry[@]} -gt 0 ]; then

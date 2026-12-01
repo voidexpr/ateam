@@ -49,8 +49,9 @@ Example:
 var chatCmd = &cobra.Command{
 	Use:   "chat [flags] [-- AGENT_ARG...]",
 	Short: "Start an attended agent session under a profile",
-	Long: `Start the profile's agent (the default agent when it names none) in this
-terminal, with your own agent configuration. Arguments after -- go to the
+	Long: `Start the profile's agent (the default agent when it names none, --agent
+to pick another) in this terminal, with your own agent configuration.
+--model, or the profile's model, is passed to the agent. Arguments after -- go to the
 agent.
 
 Under a sandbox backend the agent/<type> profile is added (the agent's own
@@ -58,7 +59,8 @@ files and API hosts), and Claude's own sandbox is turned off for the launch.
 
 Example:
   ateam chat --profile sandbox/nono,dev/go
-  ateam chat --profile myproject -- --continue`,
+  ateam chat --profile myproject -- --continue
+  ateam chat --profile sandbox/fence --agent codex --model gpt-6-astra`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLaunch(&chatFlags, modeChat, args)

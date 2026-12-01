@@ -2,6 +2,8 @@
 
 A sandboxed command can have a short list of commands run **with no sandbox**, through ateam. The list is in the profile or on the command line of the launch. Nothing else gets out.
 
+The session types a listed command line as it is (`make test-sandbox`), or asks for it by name (`ateam outside -- make test-sandbox`). Both are the same request to the same broker.
+
 It is a hole in the sandbox by design, and a last resort: for a command that cannot run in a sandbox at all, when the other choices are a wider profile for everything, running it by hand, or a VM. The typical case is a test that starts sandboxes itself: a sandbox cannot start inside another one.
 
 How the sandbox works: [ISOLATION.md](ISOLATION.md#-nono-sandbox). Profiles: [CONFIG.md](CONFIG.md#composable-profiles).
@@ -36,8 +38,6 @@ ateam outside                         # what this launch allows
 ateam outside -- make test-sandbox    # the same request, asked for by name
 ateam outside -- make install         # refused, exit 126: not on the list
 ```
-
-A listed command line typed as it is runs outside: see [Typed as it is](#typed-as-it-is-shims).
 
 ## The list
 
@@ -158,6 +158,7 @@ The refusal you may meet, on macOS:
 | A shim cannot reach the broker | It says so on stderr and runs the real program in place |
 | The request comes from a further sandbox or container inside the launch | The socket is not reachable from there: a connection error |
 | An attended launch has ended and a process it left behind asks later | Nothing answers |
+| A caller connects and sends no request for 10 seconds | Refused, and the connection is closed. A command that then runs for an hour is not concerned |
 
 **When the launch is planned**: an entry that cannot be read, or whose program is not found, is an error that names it. So is a launch with shims whose profile excludes the ateam program itself: a shim is a link to ateam, started inside the sandbox, which must be able to read it. The error names the path and the rule; a `read` of that path fixes it.
 
@@ -189,4 +190,4 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 - No input and no terminal for the command.
 - No question to you before a command runs: what is listed runs.
 - `ateam code` and `ateam run-all` do not take `--outside`: list the commands in the profile of their sub-runs.
-- A listed command line called by the program's full path runs inside the sandbox: the shim is found through `PATH` only.
+- A listed command line called by the program's full path, or from a shell that rebuilt `PATH`, runs inside the sandbox: a shim is found through `PATH` only. `ateam outside -- ...` always asks.

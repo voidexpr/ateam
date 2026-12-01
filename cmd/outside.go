@@ -80,6 +80,10 @@ outside_commands (or --outside) are run, word for word; the command's
 output and exit code come back. Without a command, list what the launch
 allows.
 
+A listed command line typed as it is (make test-sandbox) is the same
+request: the first word of each entry is first in the sandboxed command's
+PATH.
+
 Outside an ateam sandbox the command is run in place: one instruction
 works with and without the sandbox.
 

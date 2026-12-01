@@ -115,21 +115,59 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 	}
 	log = &bytes.Buffer{}
 	me := os.Getpid()
+	h := &hooks{
+		run:    func(root int) (string, bool) { return "exec 7", root == me },
+		lookup: func(pid int) (process, bool) { return process{pid: pid, ppid: me, sid: pid}, pid == me },
+	}
 	b, err = Listen(filepath.Join(base, "b.sock"), Config{
 		List: list, WorkDir: work, Log: log, Instance: "1.1", Profile: "test",
 		Env:   OutsideEnviron(append(os.Environ(), "ATEAM_IN_SANDBOX=1", SocketEnv+"=x")),
-		Run:   func(root int) (string, bool) { return "exec 7", root == me },
 		Grace: 200 * time.Millisecond, RequestWait: 300 * time.Millisecond,
-		self: 1,
+		self: me,
+		Run: func(root int) (string, bool) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.run(root)
+		},
 		lookup: func(pid int) (process, bool) {
-			return process{pid: pid, ppid: 1, sid: pid}, pid == me
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.lookup(pid)
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(b.Close)
+	brokerHooks.Store(b, h)
+	t.Cleanup(func() {
+		b.Close()
+		brokerHooks.Delete(b)
+	})
 	return b, work, log
+}
+
+// hooks are what a test changes of a running broker: who a caller is and
+// whether it is served. The broker reads them from its own goroutines.
+type hooks struct {
+	mu     sync.Mutex
+	run    func(root int) (string, bool)
+	lookup processes
+}
+
+var brokerHooks sync.Map // *Broker -> *hooks
+
+func setRun(b *Broker, run func(root int) (string, bool)) {
+	h, _ := brokerHooks.Load(b)
+	h.(*hooks).mu.Lock()
+	defer h.(*hooks).mu.Unlock()
+	h.(*hooks).run = run
+}
+
+func setLookup(b *Broker, lookup processes) {
+	h, _ := brokerHooks.Load(b)
+	h.(*hooks).mu.Lock()
+	defer h.(*hooks).mu.Unlock()
+	h.(*hooks).lookup = lookup
 }
 
 func script(t *testing.T, dir, name, body string) {
@@ -251,7 +289,7 @@ func TestBrokerRefuses(t *testing.T) {
 func TestBrokerRefusesAStranger(t *testing.T) {
 	b, work, _ := fixture(t, "sh ./ok.sh")
 	script(t, work, "ok.sh", `echo ran > ran.txt`)
-	b.cfg.lookup = func(pid int) (process, bool) { return process{pid: pid, ppid: 5, sid: pid}, pid == os.Getpid() }
+	setLookup(b, func(pid int) (process, bool) { return process{pid: pid, ppid: 5, sid: pid}, pid == os.Getpid() })
 	var out bytes.Buffer
 	_, err := Run(b.Path(), []string{"sh", "./ok.sh"}, work, &out, &out)
 	var refused *Refused
@@ -259,8 +297,10 @@ func TestBrokerRefusesAStranger(t *testing.T) {
 		t.Errorf("a stranger: %v", err)
 	}
 	// A process of another sandboxed command of the same ateam.
-	b.cfg.lookup = func(pid int) (process, bool) { return process{pid: pid, ppid: 1, sid: pid}, pid == os.Getpid() }
-	b.cfg.Run = func(int) (string, bool) { return "", false }
+	setLookup(b, func(pid int) (process, bool) {
+		return process{pid: pid, ppid: os.Getpid(), sid: pid}, pid == os.Getpid()
+	})
+	setRun(b, func(int) (string, bool) { return "", false })
 	if _, err := Run(b.Path(), []string{"sh", "./ok.sh"}, work, &out, &out); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "another sandboxed command") {
 		t.Errorf("another run's caller: %v", err)
 	}
@@ -367,14 +407,14 @@ func TestMain(m *testing.M) {
 func TestBrokerIdentifiesARealCaller(t *testing.T) {
 	b, work, _ := fixture(t, "sh ./ok.sh")
 	script(t, work, "ok.sh", `echo served`)
-	b.cfg.lookup, b.cfg.self = kernelProcess, os.Getpid()
+	setLookup(b, kernelProcess)
 	var mu sync.Mutex
 	roots := map[int]bool{}
-	b.cfg.Run = func(root int) (string, bool) {
+	setRun(b, func(root int) (string, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		return "run", roots[root]
-	}
+	})
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -420,14 +460,14 @@ func TestBrokerAnswersAShim(t *testing.T) {
 		t.Fatalf("a call that is no entry: %v", err)
 	}
 	// Also for a caller the broker would not serve: nothing runs outside.
-	b.cfg.Run = func(int) (string, bool) { return "", false }
+	setRun(b, func(int) (string, bool) { return "", false })
 	if _, err := RunShim(b.Path(), []string{"sh", "-c", "true"}, work, &out, &out); !errors.As(err, &refused) || !refused.NoEntry {
 		t.Errorf("a stranger's call that is no entry: %v", err)
 	}
 	if _, err := RunShim(b.Path(), []string{"notes"}, work, &out, &out); !errors.As(err, &refused) || refused.NoEntry {
 		t.Errorf("a stranger's call of an entry must be refused: %v", err)
 	}
-	b.cfg.Run = func(int) (string, bool) { return "exec 7", true }
+	setRun(b, func(int) (string, bool) { return "exec 7", true })
 	if code, err := RunShim(b.Path(), []string{"notes"}, work, &out, &out); err != nil || code != 0 || out.String() != "ran\n" {
 		t.Errorf("an entry through a shim = %d, %v, %q", code, err, out.String())
 	}

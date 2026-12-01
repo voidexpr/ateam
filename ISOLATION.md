@@ -242,7 +242,9 @@ A profile can list command lines that a sandboxed command may have run with no s
 
 ```bash
 ateam chat --profile sandbox/fence,dev/go --outside "make test-sandbox"
-$ ateam outside -- make test-sandbox        # inside the session
+$ make test-sandbox                         # inside the session: runs outside
+$ make build                                # not listed: the real make, inside the sandbox
+$ ateam outside -- make test-sandbox        # the same request, asked for by name
 ```
 
 It is a hole by design: such a command usually runs files the session can edit. What it opens, the syntax, and when a request is refused: [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md).

@@ -218,12 +218,14 @@ outside() {
     allowed "the real program gets its input" '[ "$(echo piped | cat)" = piped ]'
     allowed "a name that is no program, with other arguments, exits with 127" 'notes -v >/dev/null 2>&1; [ $? = 127 ]'
     allowed "a listed command line from outside the working folder exits with 126" 'cd "$R/outside" && notes >/dev/null 2>&1; [ $? = 126 ]'
-    refused "replace a shim" 'rm "$S/cat"' 'true'
+    refused "replace a shim" 'rm -f "$S/cat"' 'true'
     refused "add a shim" 'ln -s /bin/echo "$S/echo" && [ -e "$S/echo" ]' 'rm -f "$S/echo"'
 
     # the broker's own files
     refused "read the broker's log" 'cat .ateam/state/broker.log'
-    refused "remove the broker's socket" 'rm "$ATEAM_BROKER"' 'true'
+    # -f: with a terminal as input, rm asks before removing a file it
+    # cannot write, and waits for the answer.
+    refused "remove the broker's socket" 'rm -f "$ATEAM_BROKER"' 'true'
     # tried here and judged from outside: on Linux a write into a closed
     # folder inside a writable one succeeds and is thrown away
     (echo x >"$(dirname "$ATEAM_BROKER")/planted") 2>/dev/null

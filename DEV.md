@@ -359,6 +359,22 @@ profile "docker-data" {
 
 Relative host paths in `extra_volumes` are resolved from the project source directory, making the config portable across machines. `container_extra_args` passes raw flags to `docker run` for resource limits, network modes, or capabilities that don't have dedicated config fields.
 
+## Sandbox launches: where the pieces are
+
+User docs: ISOLATION.md, OUTSIDE_COMMANDS.md. Design and build log: `plans/feature_command_broker.md`.
+
+| Piece | Code |
+|---|---|
+| A profile and the command line composed into one (`--profile a,b`, `--agent`, `--model`, rule flags) | `runtime.ComposeProfiles`; attended `composeLaunch` (`cmd/sandbox_launch.go`), unattended `agentOnProfile` and `resolveRunProfile` (`cmd/runner_setup.go`) |
+| The policy of a launch, the same for both kinds | `buildSandboxPolicy` → `sandboxpolicy.Build`; rendered by `RenderNono` / `RenderFence` |
+| The backend's command line, with the environment added and removed and the shim folder first in `PATH` | `sandboxPrefix` (`cmd/sandbox_launch.go`) |
+| The command broker: list, caller identity, protocol, client | `internal/broker/` |
+| One broker per launch: planned (no side effect), started with the command, ended with it | `outsideBroker` (`cmd/outside_launch.go`); attended `runGuarded`, unattended `SandboxContainer.OnPrepare` |
+| Shims: ateam started under the name of an outside command | `cmd/outside_shim.go`, called from `main.go` before cobra |
+| Terminal multiplexers closed | `internal/sandboxpolicy/multiplexers.go`, filter `defaults/filters/system/multiplexers.filter` |
+
+Rules: a sandbox feature is written once, in what attended and unattended launches share (the plan of the broker, the policy, `sandboxPrefix`). Planning creates nothing: `--dry-run`, `profile show`, `profile export` and `ateam probe` plan and start nothing. The runner, the agents and the prompt packages do not know a sandbox or a broker exists.
+
 ## Adding a probe
 
 `ateam probe` has two kinds of checks.
