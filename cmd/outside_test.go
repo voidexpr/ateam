@@ -271,7 +271,6 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if place == nil || place.docker == nil {
 		t.Fatalf("places = %+v", o.places)
 	}
-	place.ready.Do(func() {}) // no image is built in a unit test
 	entry, _ := list.Match([]string{"lint", "--fix"})
 	cmd, err := o.command(entry, filepath.Join(proj, "web"))
 	if err != nil {
@@ -300,7 +299,6 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if o, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p"); err != nil {
 		t.Fatal(err)
 	}
-	o.places["docker"].ready.Do(func() {})
 	if cmd, err = o.command(entry, filepath.Join(proj, "web")); err != nil {
 		t.Fatal(err)
 	}

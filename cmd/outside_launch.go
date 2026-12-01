@@ -98,9 +98,10 @@ func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.L
 
 // outsidePlace is where the outside commands of one "@ PROFILE" run: a
 // sandbox or a container of their own, apart from the session's. It is
-// planned with the launch and made ready later: the backend profile of a
-// sandbox when the broker starts, a container at the first request for it
-// (an image build takes time a launch that never asks should not pay).
+// planned with the launch and made ready when the broker starts, before
+// the sandboxed command does: the backend profile of a sandbox is written,
+// a container's image is built. A build prints on this terminal, which an
+// attended session would otherwise have to share with it.
 type outsidePlace struct {
 	container *runtime.ContainerConfig
 
@@ -112,8 +113,6 @@ type outsidePlace struct {
 	// A Docker container, one-shot or running already.
 	docker  container.Container
 	workDir string // the launch's working folder, on the host
-	ready   sync.Once
-	err     error
 }
 
 // inside returns, for a Docker place, the folder in the container that is
@@ -212,10 +211,15 @@ func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.Pro
 	return ct, nil
 }
 
-// preparePlaces writes the backend profile of each sandbox place.
+// preparePlaces makes each place ready: the backend profile of a sandbox,
+// the image or the running container of a Docker place.
 func (o *outsideBroker) preparePlaces() error {
 	for where, place := range o.places {
 		if place.docker != nil {
+			fmt.Fprintf(os.Stderr, "ateam: preparing the %s container of the outside commands of %s\n", place.container.Type, where)
+			if err := place.docker.Prepare(context.Background()); err != nil {
+				return fmt.Errorf("outside commands of %s: %w", where, err)
+			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(place.file), 0o700); err != nil {
@@ -240,10 +244,6 @@ func (o *outsideBroker) command(entry broker.Entry, cwd string) (*exec.Cmd, erro
 	}
 	move := []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`}
 	if place.docker != nil {
-		place.ready.Do(func() { place.err = place.docker.Prepare(context.Background()) })
-		if place.err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Where, place.err)
-		}
 		inside, err := place.inside(cwd)
 		if err != nil {
 			return nil, err

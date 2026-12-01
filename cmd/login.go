@@ -89,7 +89,9 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 		if err != nil {
 			// config.toml may name an agent where a profile is expected (see newRunner).
 			shorthand, ok := rtCfg.Agents[choice.Name]
-			if !ok {
+			// An agent on top of an agent names no profile: refused, as
+			// for a run.
+			if !ok || onTop.Agent != "" {
 				return loginTarget{}, err
 			}
 			a, label = &shorthand, choice.Name

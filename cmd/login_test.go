@@ -94,6 +94,9 @@ profile "shared" {
 	if err != nil || got.Agent.Name != "codex-home" {
 		t.Errorf("--profile with --agent: got %+v, %v", got.Agent, err)
 	}
+	if _, err := resolveLoginTarget(env, rtCfg, "codex-home", "shared"); err == nil {
+		t.Error("--agent on top of a profile that is an agent name must be refused")
+	}
 	got, err = resolveLoginTarget(env, rtCfg, "default,shared", "")
 	if err != nil || got.Agent.Name != "shared" {
 		t.Errorf("composed profiles: got %+v, %v", got.Agent, err)

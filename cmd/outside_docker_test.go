@@ -81,6 +81,9 @@ func TestOutsideCommandForRealInDockerRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := o.preparePlaces(); err != nil {
+		t.Fatal(err)
+	}
 	web := filepath.Join(env.WorkDir, "web")
 	out, err := runOutsideEntry(t, o, []string{"sh", "-c", "pwd && cat hello.txt && cat /etc/alpine-release"}, web)
 	if err != nil || !strings.HasPrefix(out, "/workspace/web\nhello\n3.20") {
@@ -135,6 +138,9 @@ profile "inbox" {
 	}
 	o, err := planOutsideBroker(cfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, "p")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.preparePlaces(); err != nil {
 		t.Fatal(err)
 	}
 	web := filepath.Join(env.WorkDir, "web")
