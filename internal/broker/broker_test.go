@@ -176,6 +176,14 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 			defer h.mu.Unlock()
 			return h.lookup(pid)
 		},
+		Command: func(entry Entry, cwd string) (*exec.Cmd, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.command == nil {
+				return nil, nil
+			}
+			return h.command(entry, cwd)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -214,9 +222,10 @@ func shortTempDir(t *testing.T, prefix string) string {
 // hooks are what a test changes of a running broker: who a caller is and
 // whether it is served. The broker reads them from its own goroutines.
 type hooks struct {
-	mu     sync.Mutex
-	run    func(root int) (string, bool)
-	lookup processes
+	mu      sync.Mutex
+	run     func(root int) (string, bool)
+	lookup  processes
+	command func(entry Entry, cwd string) (*exec.Cmd, error)
 }
 
 var brokerHooks sync.Map // *Broker -> *hooks
@@ -226,6 +235,13 @@ func setRun(b *Broker, run func(root int) (string, bool)) {
 	h.(*hooks).mu.Lock()
 	defer h.(*hooks).mu.Unlock()
 	h.(*hooks).run = run
+}
+
+func setCommand(b *Broker, command func(entry Entry, cwd string) (*exec.Cmd, error)) {
+	h, _ := brokerHooks.Load(b)
+	h.(*hooks).mu.Lock()
+	defer h.(*hooks).mu.Unlock()
+	h.(*hooks).command = command
 }
 
 func setLookup(b *Broker, lookup processes) {
@@ -563,5 +579,34 @@ func TestBrokerDoesNotWaitForARequest(t *testing.T) {
 	var out bytes.Buffer
 	if code, err := Run(b.Path(), []string{"sh", "./ok.sh"}, work, &out, &out); err != nil || code != 0 || out.String() != "ran\n" {
 		t.Errorf("a command longer than the wait = %d, %v, %q", code, err, out.String())
+	}
+}
+
+// An entry that does not run as it is: the broker starts the process its
+// Command gives, with its own environment, and reports a place that could
+// not be made ready.
+func TestBrokerStartsAnEntryInItsPlace(t *testing.T) {
+	b, work, _ := fixture(t, "sh ./ok.sh", "boxed", "broken")
+	script(t, work, "ok.sh", `echo direct`)
+	setCommand(b, func(entry Entry, cwd string) (*exec.Cmd, error) {
+		switch entry.Asked[0] {
+		case "boxed":
+			cmd := exec.Command("/bin/sh", "-c", `echo "in a place, from $0, caller=${CALLER_ONLY:-none}"`, cwd)
+			cmd.Env = []string{"CALLER_ONLY=leaked"}
+			return cmd, nil
+		case "broken":
+			return nil, errors.New("the image does not build")
+		}
+		return nil, nil
+	})
+	for argv, want := range map[string]string{"boxed": "in a place, from " + work + ", caller=none\n", "sh ./ok.sh": "direct\n"} {
+		var out bytes.Buffer
+		if code, err := Run(b.Path(), strings.Fields(argv), work, &out, &out); err != nil || code != 0 || out.String() != want {
+			t.Errorf("%s = %d, %v, %q; want %q", argv, code, err, out.String(), want)
+		}
+	}
+	var out bytes.Buffer
+	if code, err := Run(b.Path(), []string{"broken"}, work, &out, &out); err != nil || code != 127 || !strings.Contains(out.String(), "the image does not build") {
+		t.Errorf("a place that cannot be made ready = %d, %v, %q", code, err, out.String())
 	}
 }

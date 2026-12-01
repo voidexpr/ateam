@@ -15,9 +15,11 @@ import (
 	"syscall"
 
 	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
+	"github.com/ateam/internal/secret"
 )
 
 // outsideBroker is the command broker of one sandboxed launch: the
@@ -72,12 +74,12 @@ func outsideStateDir(ateamHome, projectDir string) string {
 //
 // A Unix socket path is short (about 100 bytes): for a project deep in
 // the tree the broker's files go to the user directory instead.
-func planOutsideBroker(cfg *runtime.Config, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
+func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
 	o := &outsideBroker{list: list, profile: profile, workDir: workDir, names: shimNames(list)}
-	if err := o.planPlaces(cfg, ateamHome, projectDir); err != nil {
+	if err := o.planPlaces(cfg, env, ateamHome, projectDir); err != nil {
 		return nil, err
 	}
 	o.instance = fmt.Sprintf("%d.%d", os.Getpid(), outsideSeq.Add(1))
@@ -95,18 +97,43 @@ func planOutsideBroker(cfg *runtime.Config, list broker.List, ateamHome, project
 }
 
 // outsidePlace is where the outside commands of one "@ PROFILE" run: a
-// sandbox of their own, apart from the session's. It is planned with the
-// launch; its backend profile is written when the broker starts.
+// sandbox or a container of their own, apart from the session's. It is
+// planned with the launch and made ready later: the backend profile of a
+// sandbox when the broker starts, a container at the first request for it
+// (an image build takes time a launch that never asks should not pay).
 type outsidePlace struct {
 	container *runtime.ContainerConfig
-	policy    *sandboxpolicy.Policy
-	file      string   // the backend profile
-	prefix    []string // the backend's command line, up to the command
+
+	// A sandbox backend.
+	policy *sandboxpolicy.Policy
+	file   string   // the backend profile
+	prefix []string // the backend's command line, up to the command
+
+	// A Docker container, one-shot or running already.
+	docker  container.Container
+	workDir string // the launch's working folder, on the host
+	ready   sync.Once
+	err     error
+}
+
+// inside returns, for a Docker place, the folder in the container that is
+// cwd on the host: cwd lies in the launch's working folder, which the
+// container holds as its own working folder.
+func (p *outsidePlace) inside(cwd string) (string, error) {
+	rel, err := filepath.Rel(p.workDir, cwd)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", fmt.Errorf("the folder %s is not in the container", cwd)
+	}
+	base := p.docker.TranslatePath(p.workDir)
+	if running, ok := p.docker.(*container.DockerExecContainer); ok {
+		base = running.WorkDir
+	}
+	return filepath.Join(base, rel), nil
 }
 
 // planPlaces resolves where each entry runs. A profile must give a sandbox
 // backend: an outside command has no sandbox only when its entry says so.
-func (o *outsideBroker) planPlaces(cfg *runtime.Config, ateamHome, projectDir string) error {
+func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, ateamHome, projectDir string) error {
 	for _, entry := range o.list {
 		if entry.Where == broker.Unsandboxed || o.places[entry.Where] != nil {
 			continue
@@ -114,14 +141,22 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, ateamHome, projectDir st
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("outside command %q (%s): %s", entry.Text, entry.Source, fmt.Sprintf(format, args...))
 		}
-		prof, _, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
+		prof, ac, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
 		if err != nil {
 			return fail("%v", err)
+		}
+		if o.places == nil {
+			o.places = map[string]*outsidePlace{}
 		}
 		switch {
 		case cc.EnforcesPolicy():
 		case cc.Launches():
-			return fail("container type %q (profile %s) is not built for outside commands yet; use a profile with a nono or fence container", cc.Type, entry.Where)
+			docker, err := outsideDocker(env, cfg, prof, ac, cc)
+			if err != nil {
+				return fail("%v", err)
+			}
+			o.places[entry.Where] = &outsidePlace{container: cc, docker: docker, workDir: o.workDir}
+			continue
 		default:
 			return fail("profile %s gives no sandbox and no container (container %q); name one that does (sandbox/nono, sandbox/fence), or write %q to run it with none",
 				entry.Where, cc.Name, "@ "+broker.Unsandboxed)
@@ -129,9 +164,6 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, ateamHome, projectDir st
 		policy, err := buildSandboxPolicy(cfg, prof, o.workDir, projectDir, ateamHome, nil, nil)
 		if err != nil {
 			return fail("%v", err)
-		}
-		if o.places == nil {
-			o.places = map[string]*outsidePlace{}
 		}
 		o.places[entry.Where] = &outsidePlace{
 			container: cc, policy: policy,
@@ -141,9 +173,43 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, ateamHome, projectDir st
 	return nil
 }
 
-// preparePlaces writes the backend profile of each place.
+// outsideDocker builds the container of a Docker place with the
+// constructor of unattended runs, without what is an agent's: ateam's user
+// directory, the agent's credentials and the ateam binary are not mounted.
+// The project is read-only in a one-shot container; a running container
+// (docker-exec) has the mounts its owner gave it.
+func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig) (container.Container, error) {
+	if env == nil || !env.HasProject() {
+		return nil, fmt.Errorf("a %s container needs a project (its image, its mounts): there is none here", cc.Type)
+	}
+	ct, err := buildContainer(env, cfg, prof, ac, cc, "", false)
+	if err != nil {
+		return nil, err
+	}
+	switch c := ct.(type) {
+	case *container.DockerContainer:
+		c.HomeDir, c.ProjectDir, c.HostCLIPath, c.ClaudeCredentialsFile = "", "", "", ""
+	case *container.DockerExecContainer:
+		c.HostCLIPath = ""
+		// A name left as a template ({{container.name}}, {{CONTAINER_NAME}})
+		// is the one a run takes from the CONTAINER_NAME secret.
+		if strings.Contains(c.ContainerName, "{{") {
+			name := secretResolver(env, secret.DefaultBackend()).Resolve("CONTAINER_NAME")
+			if !name.Found {
+				return nil, fmt.Errorf("the container has no name: set docker_container on the container, or `ateam secret CONTAINER_NAME=<name> --scope project`")
+			}
+			c.ContainerName = name.Value
+		}
+	}
+	return ct, nil
+}
+
+// preparePlaces writes the backend profile of each sandbox place.
 func (o *outsideBroker) preparePlaces() error {
 	for where, place := range o.places {
+		if place.docker != nil {
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(place.file), 0o700); err != nil {
 			return err
 		}
@@ -157,17 +223,30 @@ func (o *outsideBroker) preparePlaces() error {
 }
 
 // command returns the process of an entry that runs in a place of its own,
-// nil for an unsandboxed one. The backend starts in the launch's working
+// nil for an unsandboxed one. The place starts in the launch's working
 // folder; the command moves to the folder it was asked from.
-func (o *outsideBroker) command(entry broker.Entry, cwd string) *exec.Cmd {
+func (o *outsideBroker) command(entry broker.Entry, cwd string) (*exec.Cmd, error) {
 	place := o.places[entry.Where]
 	if place == nil {
-		return nil
+		return nil, nil
 	}
-	argv := slices.Concat(place.prefix, []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`, cwd}, entry.Run)
+	move := []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`}
+	if place.docker != nil {
+		place.ready.Do(func() { place.err = place.docker.Prepare(context.Background()) })
+		if place.err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Where, place.err)
+		}
+		inside, err := place.inside(cwd)
+		if err != nil {
+			return nil, err
+		}
+		argv := slices.Concat(move, []string{inside}, entry.Run)
+		return place.docker.CmdFactory()(context.Background(), argv[0], argv[1:]...), nil
+	}
+	argv := slices.Concat(place.prefix, move, []string{cwd}, entry.Run)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = place.policy.WorkDir
-	return cmd
+	return cmd, nil
 }
 
 // sockets returns what the sandbox must let the command connect to.
@@ -295,7 +374,9 @@ func (o *outsideBroker) end(w io.Writer) {
 	_ = o.log.Close()
 	_ = os.RemoveAll(o.dir)
 	for _, place := range o.places {
-		_ = os.Remove(place.file)
+		if place.file != "" {
+			_ = os.Remove(place.file)
+		}
 	}
 	if w != nil && served+refused > 0 {
 		fmt.Fprintf(w, "ateam: outside commands: %d ran, %d refused (log: %s)\n", served, refused, filepath.Join(o.stateDir, "broker.log"))

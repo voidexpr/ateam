@@ -99,12 +99,20 @@ ateam chat --profile sandbox/fence,dev/go --outside-command "gh issue * @ tools/
 ```
 
 - The command runs under the profile after `@`, in a sandbox ateam starts for it, apart from the session's. The session's own rules do not apply to it, and its rules do not apply to the session: here `gh` reaches GitHub with your token, and the session reaches neither.
-- The profile must give a sandbox: a `nono` or `fence` container (`sandbox/nono`, `sandbox/fence`, or a profile that uses one). A profile that gives none is an error that names the entry; so is a `docker` or `docker-exec` container, not built for outside commands yet.
+- The profile must give a sandbox or a container: `nono`, `fence`, `docker` or `docker-exec`. A profile that gives none is an error that names the entry.
 - Its working folder is the launch's, writable, as for any launch. The command starts in the folder it was asked from.
 - It has no outside commands of its own.
 - `--dry-run` and `profile show` print one line per such place: the backend, what it may write and its network.
 - The output still comes back to the session: a command that prints a credential hands it over.
 - Each call starts a sandbox: a fraction of a second, not measured.
+
+In a Docker container (`"npm test @ docker"`):
+
+- `docker`: a one-shot container from the project's image, as for an unattended run, built at the first request. The project is mounted **read-only**. ateam's user directory, the agent's credentials and the ateam binary are not mounted: they are an agent's.
+- `docker-exec`: the command runs in the container that is running already, with the mounts its owner gave it. Its name comes from `docker_container` on the container, or the `CONTAINER_NAME` secret.
+- It needs a project. The command starts in the folder of the container that is the folder it was asked from.
+- Stopping the caller stops a one-shot container. A command started with `docker exec` keeps running in its container: Docker does not pass the signal on.
+- Checked in `make test-docker`, with real containers: the folder, the read-only project, the exit code, a running container. Not yet from a sandboxed session through the broker.
 
 ## Typed as it is: shims
 
@@ -128,7 +136,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 
 | | |
 |---|---|
-| Sandbox | The profile's, with `@ PROFILE`. None with `@ unsandboxed`: such a command may start sandboxes of its own |
+| Sandbox | The profile's sandbox or container, with `@ PROFILE`. None with `@ unsandboxed`: such a command may start sandboxes of its own |
 | Working folder | The folder it was asked from, which must be the launch's working folder or below it |
 | Environment | The one ateam was started with. Nothing from the caller: a session cannot set `PATH`, `LD_PRELOAD` or `MAKEFLAGS` for it. `ATEAM_OUTSIDE_COMMAND=1` is added |
 | Input | None, and no terminal: test runs, not interactive programs |
@@ -222,7 +230,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 ## Limits
 
-- No Docker container for an outside command yet: `@ PROFILE` takes a nono or fence profile.
+- A one-shot Docker container has the project read-only: there is no rule yet to make it writable for an outside command.
 - No pattern on a word or in the middle of a command line: `*` is the last word only.
 - No input and no terminal for the command.
 - No question to you before a command runs: what is listed runs.

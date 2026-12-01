@@ -26,8 +26,10 @@ VFLAG=${VERBOSE:+-v}
 
 echo "==> Running tests with tags: $TAGS"
 cd /src
-go test -tags "$TAGS" $VFLAG -count=1 -timeout 10m ./internal/container/
-TEST_EXIT=$?
+TEST_EXIT=0
+go test -tags "$TAGS" $VFLAG -count=1 -timeout 10m ./internal/container/ || TEST_EXIT=$?
+# An outside command in a Docker container of its own (cmd/outside_docker_test.go).
+go test -tags "$TAGS" $VFLAG -count=1 -timeout 10m -run 'ForRealInDocker' ./cmd/ || TEST_EXIT=$?
 
 echo "==> Stopping dockerd..."
 kill "$DOCKERD_PID" 2>/dev/null || true

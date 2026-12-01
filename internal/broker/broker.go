@@ -88,7 +88,8 @@ type Config struct {
 	// Command returns the process to start for an entry asked from cwd,
 	// when the entry does not run as it is: in a sandbox or a container of
 	// its own. nil, or a nil result: entry.Run is started directly, in cwd.
-	Command func(entry Entry, cwd string) *exec.Cmd
+	// An error is a place that could not be made ready: nothing runs.
+	Command func(entry Entry, cwd string) (*exec.Cmd, error)
 	// Log receives one JSON line per request; nil for none.
 	Log io.Writer
 	// Instance and Profile name the broker in the log.
@@ -374,7 +375,11 @@ func (b *Broker) run(conn net.Conn, out *json.Encoder, entry Entry, cwd string) 
 	stderr := frameWriter{mu: &mu, out: out, stderr: true}
 	var cmd *exec.Cmd
 	if b.cfg.Command != nil {
-		cmd = b.cfg.Command(entry, cwd)
+		var err error
+		if cmd, err = b.cfg.Command(entry, cwd); err != nil {
+			fmt.Fprintf(stderr, "ateam: cannot start %s: %v\n", entry.Run[0], err)
+			return 127
+		}
 	}
 	if cmd == nil {
 		cmd = exec.Command(entry.Run[0], entry.Run[1:]...)

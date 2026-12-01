@@ -209,6 +209,9 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		}
 	}
 	plan := &launchPlan{prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
+	// The project of the launch, nil without one: a Docker place of an
+	// outside command is built from it.
+	launchEnv, _ := lookupEnv()
 	if plan.argv, err = launchCommand(mode, prof, ac, args); err != nil {
 		return nil, err
 	}
@@ -217,7 +220,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		if plan.broker, err = planOutsideBroker(cfg, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
+		if plan.broker, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
 			return nil, err
 		}
 		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker); err != nil {
@@ -438,6 +441,10 @@ func (p *launchPlan) describe(w io.Writer) {
 	if p.broker != nil {
 		for _, where := range slices.Sorted(maps.Keys(p.broker.places)) {
 			place := p.broker.places[where]
+			if place.docker != nil {
+				fmt.Fprintf(w, "outside in %s: a %s container; the project is in it as that container mounts it\n", where, place.container.Type)
+				continue
+			}
 			fmt.Fprintf(w, "outside in %s: a %s sandbox of its own; writable %s; network %s\n", where, place.container.Type,
 				strings.Join(append([]string{place.policy.WorkDir}, pathsOfRules(place.policy.Write)...), ", "),
 				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))

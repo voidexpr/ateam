@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/config"
+	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 )
@@ -125,7 +127,6 @@ profile "dev" {
 		"nowhere to run":                "true",
 		"a profile with no sandbox":     "true @ default",
 		"a profile that does not exist": "true @ no/such",
-		"a container, not built yet":    "true @ docker",
 	} {
 		f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{entry}}}
 		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil {
@@ -222,19 +223,73 @@ func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
 	}
 	entry, _ := plan.outside.Match([]string{"hosts"})
 	sub := filepath.Join(work, "sub")
-	cmd := plan.broker.command(entry, sub)
-	if cmd == nil || cmd.Dir != work || !slices.Contains(cmd.Args, "fence-exec") || !slices.Contains(cmd.Args, place.file) {
+	cmd, err := plan.broker.command(entry, sub)
+	if err != nil || cmd == nil || cmd.Dir != work || !slices.Contains(cmd.Args, "fence-exec") || !slices.Contains(cmd.Args, place.file) {
 		t.Fatalf("command = %+v", cmd)
 	}
 	if n := len(cmd.Args); !slices.Equal(cmd.Args[n-6:], []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`, sub, "cat", "/etc/hosts"}) {
 		t.Errorf("command line ends with %v", cmd.Args[n-6:])
 	}
 	plain, _ := plan.outside.Match([]string{"true"})
-	if plain.Where != broker.Unsandboxed || plan.broker.command(plain, work) != nil {
+	if cmd, err := plan.broker.command(plain, work); plain.Where != broker.Unsandboxed || cmd != nil || err != nil {
 		t.Errorf("an unsandboxed entry got a place: %+v", plain)
 	}
 	plan.broker.end(nil)
 	if _, err := os.Stat(place.file); err == nil {
 		t.Error("the backend profile of the place outlives the broker")
+	}
+}
+
+// An entry with a Docker profile runs in a container built as for an
+// unattended run, without what is an agent's, from the folder in the
+// container that is the folder it was asked from.
+func TestOutsideCommandInADockerContainer(t *testing.T) {
+	launchFixture(t)
+	base := shortTempDir(t, "dk")
+	home := testHome(t, base)
+	proj := filepath.Join(base, "proj")
+	if err := os.MkdirAll(filepath.Join(proj, ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := &root.ResolvedEnv{HomeDir: home, Layers: []string{home}, ProjectDir: filepath.Join(proj, ".ateam"), WorkDir: proj, SourceDir: proj, Config: &config.Config{}}
+	cfg, err := runtime.Load(env.Layers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := broker.ParseList([]string{"lint * => npm run lint @ docker"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planOutsideBroker(cfg, nil, list, home, "", proj, "p"); err == nil || !strings.Contains(err.Error(), "needs a project") {
+		t.Errorf("a Docker place without a project: %v", err)
+	}
+	o, err := planOutsideBroker(cfg, env, list, home, env.ProjectDir, proj, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := o.places["docker"]
+	if place == nil || place.docker == nil {
+		t.Fatalf("places = %+v", o.places)
+	}
+	place.ready.Do(func() {}) // no image is built in a unit test
+	entry, _ := list.Match([]string{"lint", "--fix"})
+	cmd, err := o.command(entry, filepath.Join(proj, "web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Join(cmd.Args, " ")
+	if !strings.HasPrefix(line, "docker run --rm -i ") || !strings.Contains(line, "-v "+proj+":/workspace:ro") {
+		t.Errorf("command line = %s", line)
+	}
+	for _, agents := range []string{"ATEAM_HOME", ".credentials.json", "/usr/local/bin/ateam", home} {
+		if strings.Contains(line, agents) {
+			t.Errorf("the container has what is an agent's (%s): %s", agents, line)
+		}
+	}
+	if n := len(cmd.Args); !slices.Equal(cmd.Args[n-8:], []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`, "/workspace/web", "npm", "run", "lint", "--fix"}) {
+		t.Errorf("command line ends with %v", cmd.Args[n-8:])
+	}
+	if _, err := o.command(entry, base); err == nil {
+		t.Error("a folder outside the project must be refused")
 	}
 }
