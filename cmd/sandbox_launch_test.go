@@ -30,6 +30,10 @@ func launchFixture(t *testing.T) string {
 	for _, name := range sandboxpolicy.MultiplexerEnv() {
 		t.Setenv(name, "")
 	}
+	// Nor is where the developer's own agents keep their configuration.
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		t.Setenv(name, "")
+	}
 	work := filepath.Join(home, "work")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)

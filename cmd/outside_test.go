@@ -51,6 +51,7 @@ func shortTempDir(t *testing.T, prefix string) string {
 // `use` and the command line, each entry with its origin, and is shown
 // and saved with the profile.
 func TestOutsideCommandsOfALaunch(t *testing.T) {
+	needFence(t)
 	launchFixture(t)
 	layer := shortHome(t)
 	if err := os.MkdirAll(filepath.Join(layer, "profiles"), 0o755); err != nil {
@@ -188,6 +189,7 @@ func TestOutsideWithoutABroker(t *testing.T) {
 // launch, its backend profile written when the broker starts, and the
 // command started through the backend from the folder it was asked from.
 func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
+	needFence(t)
 	work := launchFixture(t)
 	shortHome(t)
 	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{

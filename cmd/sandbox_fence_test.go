@@ -12,6 +12,15 @@ import (
 	"github.com/fencesandbox/fence/pkg/fence"
 )
 
+// needFence skips a test that plans a fence launch on a host where fence
+// cannot start: the launch is refused there before anything is written.
+func needFence(t *testing.T) {
+	t.Helper()
+	if err := fencePreflight(); err != nil {
+		t.Skipf("fence cannot start here: %v", err)
+	}
+}
+
 // The embedded fence must turn a rendered configuration into the Seatbelt
 // rules the policy means: a rule fence reads differently than ateam writes
 // it would be a rule dropped. The profile is only generated here, not run.
