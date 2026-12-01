@@ -662,7 +662,7 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if err != nil {
 		return nil, err
 	}
-	for _, warning := range replaceableWarnings(list, policy) {
+	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}
 	dir := sandboxStateDir(env.HomeDir)

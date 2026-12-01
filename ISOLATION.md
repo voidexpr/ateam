@@ -238,13 +238,13 @@ The Linux rows come from each tool's documentation, not from runs by ateam. Insi
 
 ### Commands outside the sandbox
 
-A profile can list command lines that a sandboxed command may have run with no sandbox, typed as they are or through `ateam outside -- COMMAND`: for a test that starts sandboxes itself, which cannot run inside one. Only the listed command lines run, word for word, and each request is logged.
+A profile can list command lines that a sandboxed command may have run with no sandbox, typed as they are or through `ateam outside-command -- COMMAND`: for a test that starts sandboxes itself, which cannot run inside one. Only the listed command lines run, word for word, and each request is logged.
 
 ```bash
-ateam chat --profile sandbox/fence,dev/go --outside "make test-sandbox"
+ateam chat --profile sandbox/fence,dev/go --outside-command "make test-sandbox @ unsandboxed"
 $ make test-sandbox                         # inside the session: runs outside
 $ make build                                # not listed: the real make, inside the sandbox
-$ ateam outside -- make test-sandbox        # the same request, asked for by name
+$ ateam outside-command -- make test-sandbox        # the same request, asked for by name
 ```
 
 It is a hole by design: such a command usually runs files the session can edit. What it opens, the syntax, and when a request is refused: [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md).

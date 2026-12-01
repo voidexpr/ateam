@@ -27,11 +27,31 @@ func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
 		return nil, err
 	}
 	for _, entry := range list {
+		if entry.Where != broker.Unsandboxed {
+			return nil, fmt.Errorf("outside command %q (%s): a sandbox of its own (%s) is not built yet; only %q runs today",
+				entry.Text, entry.Source, entry.Where, "@ "+broker.Unsandboxed)
+		}
 		if _, err := exec.LookPath(entry.Run[0]); err != nil && !strings.ContainsRune(entry.Run[0], filepath.Separator) {
 			return nil, fmt.Errorf("outside command %q (%s): %s is not a program in PATH", entry.Text, entry.Source, entry.Run[0])
 		}
 	}
 	return list, nil
+}
+
+// outsideWarnings is what a launch says about its outside commands before
+// it starts: the ones that give more than their text suggests.
+func outsideWarnings(list broker.List, policy *sandboxpolicy.Policy) []string {
+	var warnings []string
+	for _, entry := range list {
+		if entry.Open && entry.Where == broker.Unsandboxed {
+			warnings = append(warnings, fmt.Sprintf(
+				"outside command %q runs %s with any arguments and no sandbox:\n"+
+					"  the sandboxed command has all of that program, with your access.\n"+
+					"  To narrow it: list the exact command lines, or give it a sandbox (@ PROFILE).",
+				entry.Text, entry.Run[0]))
+		}
+	}
+	return append(warnings, replaceableWarnings(list, policy)...)
 }
 
 // replaceableWarnings names the outside commands whose program the
@@ -72,11 +92,11 @@ func replaceableWarnings(list broker.List, policy *sandboxpolicy.Policy) []strin
 var outsideCwd string
 
 var outsideCmd = &cobra.Command{
-	Use:   "outside [--cwd DIR] [-- COMMAND [ARG]...]",
+	Use:   "outside-command [--cwd DIR] [-- COMMAND [ARG]...]",
 	Short: "Run an allowed command outside the sandbox, or list what is allowed",
 	Long: `Inside a sandbox ateam started, ask the launch's command broker to run a
 command with no sandbox. Only the command lines the profile lists in
-outside_commands (or --outside) are run, word for word; the command's
+outside_commands (or --outside-command) are run, word for word; the command's
 output and exit code come back. Without a command, list what the launch
 allows.
 
@@ -88,8 +108,8 @@ Outside an ateam sandbox the command is run in place: one instruction
 works with and without the sandbox.
 
 Exit code 126: the broker refused the request.`,
-	Example: `  ateam outside                          # what this launch allows
-  ateam outside -- make test-sandbox     # run it outside the sandbox`,
+	Example: `  ateam outside-command                          # what this launch allows
+  ateam outside-command -- make test-sandbox     # run it outside the sandbox`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runOutside(args)
 	},
@@ -118,9 +138,9 @@ func runOutside(argv []string) error {
 
 	switch {
 	case socket == "" && sandboxed:
-		return fmt.Errorf("this launch allows no outside command: its profile lists none (outside_commands, or --outside)")
+		return fmt.Errorf("this launch allows no outside command: its profile lists none (outside_commands, or --outside-command)")
 	case socket == "" && len(argv) == 0:
-		fmt.Println("Not inside an ateam sandbox: `ateam outside -- COMMAND` runs the command in place.")
+		fmt.Println("Not inside an ateam sandbox: `ateam outside-command -- COMMAND` runs the command in place.")
 		return nil
 	case socket == "":
 		// Said every time: a caller whose environment was emptied inside a

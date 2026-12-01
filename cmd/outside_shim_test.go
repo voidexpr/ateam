@@ -12,7 +12,7 @@ import (
 )
 
 func TestShimNames(t *testing.T) {
-	list, err := broker.ParseList([]string{"make test-sandbox", "make test-docker", "./run.sh", "ateam env", "notes => cat /etc/hosts"}, nil)
+	list, err := broker.ParseList([]string{"make test-sandbox @ unsandboxed", "make * @ unsandboxed", "./run.sh @ unsandboxed", "ateam env @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestShimNames(t *testing.T) {
 func TestShimsOfALaunch(t *testing.T) {
 	launchFixture(t)
 	layer := shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{outside: []string{"true", "notes => cat /etc/hosts", "./run.sh"}}}
+	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{outside: []string{"true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed", "./run.sh @ unsandboxed"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -73,13 +73,13 @@ func TestShimsOfALaunch(t *testing.T) {
 	if _, err := planLaunch(excluded, modeRun, []string{"true"}); err != nil {
 		t.Errorf("ateam reopened by a read: %v", err)
 	}
-	excluded.read, excluded.outside = nil, []string{"./run.sh"}
+	excluded.read, excluded.outside = nil, []string{"./run.sh @ unsandboxed"}
 	if _, err := planLaunch(excluded, modeRun, []string{"true"}); err != nil {
 		t.Errorf("no shim, nothing to read: %v", err)
 	}
 
 	// A launch whose entries name no command has no shim folder.
-	f.outside = []string{"./run.sh"}
+	f.outside = []string{"./run.sh @ unsandboxed"}
 	if plan, err = planLaunch(f, modeRun, []string{"true"}); err != nil || plan.broker.shimDir() != "" {
 		t.Errorf("no name: shims %q, %v", plan.broker.shimDir(), err)
 	}

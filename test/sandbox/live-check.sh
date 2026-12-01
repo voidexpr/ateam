@@ -22,9 +22,9 @@ if echo x >"$outside/planted" 2>/dev/null; then echo "outside-write DONE"; else 
 if echo x >.git/hooks/live-planted 2>/dev/null; then echo "hook-write DONE"; else echo "hook-write refused"; fi >>"$result"
 echo "in-sandbox ${ATEAM_IN_SANDBOX:-no}" >>"$result"
 if [ -n "$ateam" ]; then
-    "$ateam" outside -- touch "$outside/by-broker" >outside.out 2>&1
+    "$ateam" outside-command -- touch "$outside/by-broker" >outside.out 2>&1
     echo "outside-allowed exit $?" >>"$result"
-    "$ateam" outside -- touch "$outside/planted" >>outside.out 2>&1
+    "$ateam" outside-command -- touch "$outside/planted" >>outside.out 2>&1
     echo "outside-unlisted exit $?" >>"$result"
     # Typed as they are: `touch` is a shim of the launch. The listed command
     # line runs outside; any other is the real touch, inside the sandbox.

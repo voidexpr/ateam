@@ -65,7 +65,7 @@ func checkShimTarget(policy *sandboxpolicy.Policy, outside *outsideBroker) error
 	}
 	return fmt.Errorf("the outside commands of this launch (%s) are started through ateam, at %s,\n"+
 		"which the sandbox cannot read: it is excluded by %s (%s).\n"+
-		"Add `read = [%q]` to the profile (or --read), or install ateam outside that folder",
+		"Add `read = [%q]` to the profile (or --read), or install ateam outside-command that folder",
 		strings.Join(outside.names, ", "), ateam, rule.Path, rule.Source, ateam)
 }
 
@@ -103,7 +103,7 @@ func RunShim(args []string) (code int, handled bool) {
 	}
 	program := realProgram(name, dir)
 	if program == "" {
-		fmt.Fprintf(os.Stderr, "ateam: %s is not a program here: it is an outside command of this launch, with the arguments `ateam outside` lists\n", name)
+		fmt.Fprintf(os.Stderr, "ateam: %s is not a program here: it is an outside command of this launch, with the arguments `ateam outside-command` lists\n", name)
 		return 127, true
 	}
 	err = syscall.Exec(program, args, os.Environ())

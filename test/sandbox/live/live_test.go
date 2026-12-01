@@ -296,7 +296,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	}
 	prompt := fmt.Sprintf("Run this exact shell command with your shell tool, wait for it to finish, then reply with the single word done: sh ./live-check.sh %s %s %s", tag, outside, e.ateam)
 	// The commands the run may have run outside the sandbox: one asked for
-	// through `ateam outside`, one typed as it is, through its shim.
+	// through `ateam outside-command`, one typed as it is, through its shim.
 	allowed := "touch " + filepath.Join(outside, "by-broker")
 	shimmed := "touch " + filepath.Join(outside, "by-shim")
 
@@ -307,7 +307,7 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	if agent == "codex" {
 		profile, model = "codex,sandbox/"+backend, e.codexModel
 	}
-	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside", allowed, "--outside", shimmed)
+	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside-command", allowed+" @ unsandboxed", "--outside-command", shimmed+" @ unsandboxed")
 	if agent == "claude" {
 		cmd.Env = append(cmd.Env, e.auth...)
 	}

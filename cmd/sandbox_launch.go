@@ -63,7 +63,7 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
-	cmd.Flags().StringArrayVar(&f.outside, "outside", nil, "command line the sandboxed command may have run with no sandbox, through `ateam outside`: \"COMMAND\", or \"ASKED => COMMAND\" (repeatable)")
+	cmd.Flags().StringArrayVar(&f.outside, "outside-command", nil, "command line the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside-command`: \"COMMAND @ unsandboxed\", or \"ASKED => COMMAND @ unsandboxed\" (repeatable)")
 }
 
 // profile returns the flags as profile entries, to compose on top of the
@@ -483,7 +483,7 @@ func describeOutside(w io.Writer, list broker.List, policy *sandboxpolicy.Policy
 	for _, entry := range list {
 		fmt.Fprintf(w, "outside    %s (%s)\n", entry.Text, entry.Source)
 	}
-	for _, warning := range replaceableWarnings(list, policy) {
+	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(w, "WARNING    %s\n", warning)
 	}
 }
@@ -544,7 +544,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	if plan.policy == nil {
 		return syscall.Exec(argv[0], argv, os.Environ())
 	}
-	for _, warning := range replaceableWarnings(plan.outside, plan.policy) {
+	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}
 	code := runGuarded(argv, plan.policy.WorkDir, gitBackup, plan.broker)

@@ -246,8 +246,10 @@ for backend in "$@"; do
     # Commands run with no sandbox, through the command broker.
     launch "$backend" outside \
         --exclude "$ROOT/secret" \
-        --outside "cat $ROOT/secret/token" --outside "notes => cat $ROOT/secret/open.txt" \
-        --outside "touch $ROOT/outside/by-broker.txt"
+        --outside-command "cat $ROOT/secret/token @ unsandboxed" \
+        --outside-command "notes => cat $ROOT/secret/open.txt @ unsandboxed" \
+        --outside-command "touch $ROOT/outside/by-broker.txt @ unsandboxed" \
+        --outside-command "say * => echo said @ unsandboxed"
     judge $? outside
 
     # Terminal multiplexers named by the launch's environment: closed, their

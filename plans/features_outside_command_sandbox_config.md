@@ -174,8 +174,8 @@ The idea was to watch the processes an unsandboxed command starts and record whi
 
 | # | Step | Checked by |
 |---|---|---|
-| 1 | Names: flag, verb, variable. Docs | unit tests, `make test-cli` |
-| 2 | `@ WHERE` in entries, required; `*` suffix; errors that name the entry | unit tests |
+| 1 | Names: flag, verb, variable. Docs. **Done, 2026-11-30** | unit tests, `make test-cli` |
+| 2 | `@ WHERE` in entries, required; `*` suffix; errors that name the entry. **Done, 2026-11-30**: only `@ unsandboxed` runs; `@ PROFILE` is read and refused as not built, until step 3. Two entries that allow one command line are an error only when they answer it differently (the design said always): profiles that add up may repeat each other | unit tests; suite `outside` (28 checks) on Linux fence and macOS nono and fence; four real agent runs |
 | 3 | The broker starts a command through a container; nono and fence | suite `outside` of the probes, both systems; `make test-sandbox-live` |
 | 4 | docker and docker-exec: the same path, plus the folder a command is asked from | `make test-docker` |
 | 5 | Docs: `OUTSIDE_COMMANDS.md`, `CONFIG.md`, `COMMANDS.md`, `ISOLATION.md` | `make check-docs` |

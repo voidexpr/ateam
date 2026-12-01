@@ -23,7 +23,7 @@ const (
 	SocketEnv = "ATEAM_BROKER"
 	// OutsideEnv is set for a command the broker runs, so a script can
 	// tell it is outside.
-	OutsideEnv = "ATEAM_OUTSIDE"
+	OutsideEnv = "ATEAM_OUTSIDE_COMMAND"
 	// inSandboxEnv is what ateam sets for every sandboxed command
 	// (sandboxpolicy.InSandboxEnv); an outside command must not inherit it.
 	inSandboxEnv = "ATEAM_IN_SANDBOX"
@@ -223,6 +223,7 @@ type record struct {
 	Asked    []string `json:"asked,omitempty"`
 	Ran      []string `json:"ran,omitempty"`
 	Entry    string   `json:"entry,omitempty"`
+	Where    string   `json:"where,omitempty"`
 	Decision string   `json:"decision"`
 	Exit     *int     `json:"exit,omitempty"`
 	Seconds  float64  `json:"seconds,omitempty"`
@@ -315,7 +316,7 @@ func (b *Broker) serve(conn net.Conn) {
 		refuse(rec, "not an allowed outside command: "+strings.Join(req.Argv, " "))
 		return
 	}
-	rec.Entry, rec.Ran = entry.Text, entry.Run
+	rec.Entry, rec.Ran, rec.Where = entry.Text, entry.Run, entry.Where
 
 	started := time.Now()
 	code := b.run(conn, out, entry, cwd)

@@ -697,7 +697,7 @@ profile "myproject" {
 | `domains` | What is reachable: hosts, `localhost` or `localhost:PORT`. With none, a sandbox backend closes the network. See [Network rules](#network-rules). |
 | `deny_domains` | Hosts refused even when a `domains` entry covers them. |
 | `listen` | Ports the command serves on, for others to reach: `"3000"` or `"127.0.0.1:3000"` (this machine only), `"0.0.0.0:3000"` (other machines too). |
-| `outside_commands` | Command lines the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside`: `"make test-sandbox"`, or `"ASKED => COMMAND"`. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
+| `outside_commands` | Command lines the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside-command`: `"make test-sandbox @ unsandboxed"`, or `"ASKED => COMMAND @ unsandboxed"`; `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |
 | `ateam_files` | `"open"`: the command may read and write ateam's own files (its user directory and the project's `.ateam/`). For a command that runs ateam itself. Default: closed. |
 

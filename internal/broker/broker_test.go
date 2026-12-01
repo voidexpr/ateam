@@ -19,15 +19,34 @@ import (
 )
 
 func TestParseEntry(t *testing.T) {
-	e, err := ParseEntry("make  test-sandbox")
+	e, err := ParseEntry("make  test-sandbox @ unsandboxed")
 	if err != nil || !slices.Equal(e.Asked, []string{"make", "test-sandbox"}) || !slices.Equal(e.Run, e.Asked) {
 		t.Errorf("plain entry: %+v, %v", e, err)
 	}
-	e, err = ParseEntry("cat THAT_FILE => cat /foo/bar")
+	e, err = ParseEntry("cat THAT_FILE => cat /foo/bar @ tools/read")
 	if err != nil || !slices.Equal(e.Asked, []string{"cat", "THAT_FILE"}) || !slices.Equal(e.Run, []string{"cat", "/foo/bar"}) {
 		t.Errorf("remapped entry: %+v, %v", e, err)
 	}
-	for _, bad := range []string{"", "   ", "=> make", "make =>", "a => b => c", "go test *", "make *", "deploy --token {{secret.x}}"} {
+	if e.Where != "tools/read" || e.Open {
+		t.Errorf("where = %q, open = %v", e.Where, e.Open)
+	}
+	// "*" last: any further arguments, which follow what runs.
+	e, err = ParseEntry("gh issue * @ sandbox/fence,tools/gh")
+	if err != nil || !e.Open || !slices.Equal(e.Asked, []string{"gh", "issue"}) || !slices.Equal(e.Run, e.Asked) || e.Where != "sandbox/fence,tools/gh" {
+		t.Errorf("open entry: %+v, %v", e, err)
+	}
+	e, err = ParseEntry("db * => psql --port 6543 @ unsandboxed")
+	if err != nil || !e.Open || !slices.Equal(e.Asked, []string{"db"}) || !slices.Equal(e.Run, []string{"psql", "--port", "6543"}) {
+		t.Errorf("open remapped entry: %+v, %v", e, err)
+	}
+	for _, bad := range []string{
+		"", "   ", "@ unsandboxed", "=> make @ unsandboxed", "make => @ unsandboxed", "a => b => c @ unsandboxed",
+		// where it runs is required, last, and one word
+		"make test", "make test @", "make @ unsandboxed test", "make test @ a b", "make @ x @ unsandboxed",
+		// "*" is the last asked word only
+		"* @ unsandboxed", "go * test @ unsandboxed", "make te* @ unsandboxed", "a => b * @ unsandboxed", "make @ *",
+		"deploy --token {{secret.x}} @ unsandboxed",
+	} {
 		if _, err := ParseEntry(bad); err == nil {
 			t.Errorf("ParseEntry(%q) must be refused", bad)
 		}
@@ -35,7 +54,7 @@ func TestParseEntry(t *testing.T) {
 }
 
 func TestParseListAndMatch(t *testing.T) {
-	list, err := ParseList([]string{"make test", "notes => cat /n", "make test"}, func(string) string { return "p" })
+	list, err := ParseList([]string{"make test @ unsandboxed", "notes => cat /n @ unsandboxed", "make test @ unsandboxed"}, func(string) string { return "p" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +69,34 @@ func TestParseListAndMatch(t *testing.T) {
 			t.Errorf("%v must not match", argv)
 		}
 	}
-	if _, err := ParseList([]string{"notes => cat /a", "notes => cat /b"}, nil); err == nil {
-		t.Error("the same command asked for with two commands to run must be refused")
+	for name, pair := range map[string][]string{
+		"two commands to run":          {"notes => cat /a @ unsandboxed", "notes => cat /b @ unsandboxed"},
+		"two places":                   {"make test @ unsandboxed", "make test @ tools/make"},
+		"open and exact, two places":   {"gh issue * @ tools/gh", "gh issue list @ unsandboxed"},
+		"open and exact, two commands": {"gh * @ tools/gh", "gh issue => glab issue @ tools/gh"},
+	} {
+		if _, err := ParseList(pair, nil); err == nil {
+			t.Errorf("%s: %v must be refused", name, pair)
+		}
+	}
+	// An open entry and one it covers, answered the same way, add up.
+	list, err = ParseList([]string{"gh issue * @ tools/gh", "gh issue list @ tools/gh", "gh pr view * @ tools/gh"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := list.Asked(); !slices.Equal(got, []string{"gh issue *", "gh issue list", "gh pr view *"}) {
+		t.Errorf("Asked = %v", got)
+	}
+	if e, ok := list.Match([]string{"gh", "issue", "view", "12"}); !ok || !slices.Equal(e.Run, []string{"gh", "issue", "view", "12"}) || e.Where != "tools/gh" {
+		t.Errorf("open match = %+v, %v", e, ok)
+	}
+	if e, ok := list.Match([]string{"gh", "issue"}); !ok || !slices.Equal(e.Run, []string{"gh", "issue"}) {
+		t.Errorf("an open entry with nothing after it = %+v, %v", e, ok)
+	}
+	for _, argv := range [][]string{{"gh"}, {"gh", "pr", "merge"}, {"gh", "issues"}} {
+		if _, ok := list.Match(argv); ok {
+			t.Errorf("%v must not match", argv)
+		}
 	}
 }
 
@@ -109,7 +154,12 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	list, err := ParseList(entries, func(string) string { return "test" })
+	// Every test command runs with no sandbox: the broker starts it itself.
+	texts := make([]string, len(entries))
+	for i, entry := range entries {
+		texts[i] = entry + " @ " + Unsandboxed
+	}
+	list, err := ParseList(texts, func(string) string { return "test" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +245,7 @@ func logged(t *testing.T, log *bytes.Buffer) []record {
 
 func TestBrokerRunsAnAllowedCommand(t *testing.T) {
 	b, work, log := fixture(t, "sh ./ok.sh", "notes => sh ./secret.sh")
-	script(t, work, "ok.sh", `echo "out in $(pwd)"; echo err >&2; echo "sandbox=${ATEAM_IN_SANDBOX:-none} broker=${ATEAM_BROKER:-none} outside=$ATEAM_OUTSIDE caller=${CALLER_ONLY:-none}"; exit 3`)
+	script(t, work, "ok.sh", `echo "out in $(pwd)"; echo err >&2; echo "sandbox=${ATEAM_IN_SANDBOX:-none} broker=${ATEAM_BROKER:-none} outside=$ATEAM_OUTSIDE_COMMAND caller=${CALLER_ONLY:-none}"; exit 3`)
 	script(t, work, "secret.sh", `echo the notes`)
 	t.Setenv("CALLER_ONLY", "leaked") // set after the broker took its environment
 

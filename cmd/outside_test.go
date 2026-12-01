@@ -39,17 +39,17 @@ func TestOutsideCommandsOfALaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	hcl := `profile "tests" {
-  outside_commands = ["true", "notes => cat /etc/hosts"]
+  outside_commands = ["true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed"]
 }
 profile "dev" {
   use = ["sandbox/fence", "tests"]
-  outside_commands = ["true", "env"]
+  outside_commands = ["true @ unsandboxed", "env @ unsandboxed"]
 }
 `
 	if err := os.WriteFile(filepath.Join(layer, "profiles", "dev.hcl"), []byte(hcl), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{"cat /etc/hosts"}}}
+	f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{"cat /etc/hosts @ unsandboxed"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -79,13 +79,13 @@ profile "dev" {
 	for _, e := range plan.outside {
 		sources[e.Text] = e.Source
 	}
-	if sources["true"] != "tests" || sources["env"] != "dev" || sources["cat /etc/hosts"] != "command line" {
+	if sources["true @ unsandboxed"] != "tests" || sources["env @ unsandboxed"] != "dev" || sources["cat /etc/hosts @ unsandboxed"] != "command line" {
 		t.Errorf("origins = %v", sources)
 	}
 
 	var out bytes.Buffer
 	plan.describe(&out)
-	for _, want := range []string{"outside    notes => cat /etc/hosts (tests)", "outside    cat /etc/hosts (command line)"} {
+	for _, want := range []string{"outside    notes => cat /etc/hosts @ unsandboxed (tests)", "outside    cat /etc/hosts @ unsandboxed (command line)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the launch does not show %q:\n%s", want, out.String())
 		}
@@ -103,9 +103,11 @@ profile "dev" {
 	}
 
 	for name, entry := range map[string]string{
-		"a program that does not exist": "no-such-program-here x",
-		"a wildcard":                    "go test *",
-		"two commands for one":          "notes => cat /etc/passwd",
+		"a program that does not exist": "no-such-program-here x @ unsandboxed",
+		"a wildcard in the middle":      "go * test @ unsandboxed",
+		"two commands for one":          "notes => cat /etc/passwd @ unsandboxed",
+		"nowhere to run":                "true",
+		"a sandbox of its own, not yet": "true @ sandbox/fence",
 	} {
 		f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{entry}}}
 		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil {
@@ -131,14 +133,24 @@ func TestReplaceableOutsideProgram(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Join(work, "scripts")+string(os.PathListSeparator)+os.Getenv("PATH"))
-	list, err := broker.ParseList([]string{"mytool run", "check", "true"}, func(string) string { return "p" })
+	list, err := broker.ParseList([]string{"mytool run @ unsandboxed", "check @ unsandboxed", "true @ unsandboxed"}, func(string) string { return "p" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := &sandboxpolicy.Policy{WorkDir: work, Write: []sandboxpolicy.Rule{{Path: bin, Source: "dev/tools"}}}
 	warnings := replaceableWarnings(list, policy)
-	if len(warnings) != 1 || !strings.Contains(warnings[0], `"mytool run"`) || !strings.Contains(warnings[0], bin) || !strings.Contains(warnings[0], "dev/tools") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `"mytool run @ unsandboxed"`) || !strings.Contains(warnings[0], bin) || !strings.Contains(warnings[0], "dev/tools") {
 		t.Errorf("warnings = %q", warnings)
+	}
+
+	// Any arguments and no sandbox: said before the launch starts.
+	open, err := broker.ParseList([]string{"true * @ unsandboxed", "check @ unsandboxed"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings = outsideWarnings(open, &sandboxpolicy.Policy{WorkDir: work})
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `"true * @ unsandboxed"`) || !strings.Contains(warnings[0], "any arguments") {
+		t.Errorf("warnings for an open entry = %q", warnings)
 	}
 }
 
