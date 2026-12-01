@@ -176,7 +176,7 @@ The idea was to watch the processes an unsandboxed command starts and record whi
 |---|---|---|
 | 1 | Names: flag, verb, variable. Docs. **Done, 2026-11-30** | unit tests, `make test-cli` |
 | 2 | `@ WHERE` in entries, required; `*` suffix; errors that name the entry. **Done, 2026-11-30**: only `@ unsandboxed` runs; `@ PROFILE` is read and refused as not built, until step 3. Two entries that allow one command line are an error only when they answer it differently (the design said always): profiles that add up may repeat each other | unit tests; suite `outside` (28 checks) on Linux fence and macOS nono and fence; four real agent runs |
-| 3 | The broker starts a command through a container; nono and fence | suite `outside` of the probes, both systems; `make test-sandbox-live` |
+| 3 | The broker starts a command through a container; nono and fence. **Done, 2026-11-30**: `outsideBroker.places`, one per `WHERE`, planned with the launch (profile resolved, policy built), its backend profile written when the broker starts; the command is the backend's command line, then `sh -c 'cd CWD && exec'`, then what runs. Through `sandboxPrefix`, not yet through `buildContainer`: step 4 moves it there for docker | suite `outside` of the probes, both systems; `make test-sandbox-live` |
 | 4 | docker and docker-exec: the same path, plus the folder a command is asked from | `make test-docker` |
 | 5 | Docs: `OUTSIDE_COMMANDS.md`, `CONFIG.md`, `COMMANDS.md`, `ISOLATION.md` | `make check-docs` |
 | later | The block form | |

@@ -85,6 +85,10 @@ type Config struct {
 	// exec id). A caller is served when its ancestors, or its session
 	// leader's, lead to such a root.
 	Run func(root int) (label string, ok bool)
+	// Command returns the process to start for an entry asked from cwd,
+	// when the entry does not run as it is: in a sandbox or a container of
+	// its own. nil, or a nil result: entry.Run is started directly, in cwd.
+	Command func(entry Entry, cwd string) *exec.Cmd
 	// Log receives one JSON line per request; nil for none.
 	Log io.Writer
 	// Instance and Profile name the broker in the log.
@@ -368,8 +372,16 @@ func (w frameWriter) Write(p []byte) (int, error) {
 func (b *Broker) run(conn net.Conn, out *json.Encoder, entry Entry, cwd string) int {
 	var mu sync.Mutex
 	stderr := frameWriter{mu: &mu, out: out, stderr: true}
-	cmd := exec.Command(entry.Run[0], entry.Run[1:]...)
-	cmd.Dir, cmd.Env = cwd, b.cfg.Env
+	var cmd *exec.Cmd
+	if b.cfg.Command != nil {
+		cmd = b.cfg.Command(entry, cwd)
+	}
+	if cmd == nil {
+		cmd = exec.Command(entry.Run[0], entry.Run[1:]...)
+		cmd.Dir = cwd
+	}
+	// Never the caller's environment, whatever starts the command.
+	cmd.Env = b.cfg.Env
 	cmd.Stdout, cmd.Stderr = frameWriter{mu: &mu, out: out}, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

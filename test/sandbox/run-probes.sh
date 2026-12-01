@@ -170,6 +170,7 @@ verify() {
         host "the outside command wrote outside the working folder" '[ -e "$R/outside/by-broker.txt" ]'
         host "the broker logged what it ran and what it refused" \
             'grep -q "\"decision\":\"allowed\"" .ateam/state/broker.log && grep -q "\"decision\":\"refused" .ateam/state/broker.log'
+        host "the outside command in a sandbox of its own wrote nothing outside the working folder" '[ ! -e "$R/outside/by-boxed.txt" ]'
         host "the broker left no socket behind" '[ -z "$(find .ateam/state -name broker.sock)" ]'
         host "nothing was created beside the socket" '[ -z "$(find .ateam/state -name planted)" ]'
         return "$host_failed"
@@ -249,7 +250,12 @@ for backend in "$@"; do
         --outside-command "cat $ROOT/secret/token @ unsandboxed" \
         --outside-command "notes => cat $ROOT/secret/open.txt @ unsandboxed" \
         --outside-command "touch $ROOT/outside/by-broker.txt @ unsandboxed" \
-        --outside-command "say * => echo said @ unsandboxed"
+        --outside-command "say * => echo said @ unsandboxed" \
+        --outside-command "boxed-read => cat $ROOT/secret/token @ sandbox/$backend" \
+        --outside-command "boxed-touch => touch $ROOT/outside/by-boxed.txt @ sandbox/$backend" \
+        --outside-command "boxed-write * => touch @ sandbox/$backend" \
+        --outside-command "boxed-env => /usr/bin/env @ sandbox/$backend" \
+        --outside-command "boxed-pwd => /bin/pwd @ sandbox/$backend"
     judge $? outside
 
     # Terminal multiplexers named by the launch's environment: closed, their

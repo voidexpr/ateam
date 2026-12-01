@@ -27,10 +27,6 @@ func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
 		return nil, err
 	}
 	for _, entry := range list {
-		if entry.Where != broker.Unsandboxed {
-			return nil, fmt.Errorf("outside command %q (%s): a sandbox of its own (%s) is not built yet; only %q runs today",
-				entry.Text, entry.Source, entry.Where, "@ "+broker.Unsandboxed)
-		}
 		if _, err := exec.LookPath(entry.Run[0]); err != nil && !strings.ContainsRune(entry.Run[0], filepath.Separator) {
 			return nil, fmt.Errorf("outside command %q (%s): %s is not a program in PATH", entry.Text, entry.Source, entry.Run[0])
 		}

@@ -17,16 +17,32 @@ import (
 // broker's socket path has a small limit.
 func shortHome(t *testing.T) string {
 	t.Helper()
-	layer, err := os.MkdirTemp("/tmp", "ah")
-	if err != nil {
-		t.Skipf("no /tmp: %v", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(layer) })
-	if layer, err = filepath.EvalSymlinks(layer); err != nil {
-		t.Fatal(err)
-	}
+	layer := shortTempDir(t, "ah")
 	t.Setenv(runtime.HomeEnv, layer)
 	return layer
+}
+
+// shortTempDir makes a folder with a short path, resolved, and removes it
+// after the test: a Unix socket path holds about 100 bytes, less than a
+// test's own temporary folder may take. /tmp first; where that cannot be
+// written (an agent's sandbox), the temporary folder of the process.
+func shortTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	var dir string
+	var err error
+	for _, base := range []string{"/tmp", os.TempDir()} {
+		if dir, err = os.MkdirTemp(base, prefix); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("no short temporary folder: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // outside_commands is a profile list like the others: it adds up across
@@ -107,7 +123,9 @@ profile "dev" {
 		"a wildcard in the middle":      "go * test @ unsandboxed",
 		"two commands for one":          "notes => cat /etc/passwd @ unsandboxed",
 		"nowhere to run":                "true",
-		"a sandbox of its own, not yet": "true @ sandbox/fence",
+		"a profile with no sandbox":     "true @ default",
+		"a profile that does not exist": "true @ no/such",
+		"a container, not built yet":    "true @ docker",
 	} {
 		f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{entry}}}
 		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil {
@@ -162,5 +180,61 @@ func TestOutsideWithoutABroker(t *testing.T) {
 	}
 	if err := runOutside(nil); err == nil {
 		t.Error("inside a sandbox with no broker, listing must say so")
+	}
+}
+
+// An entry with a profile runs in a sandbox of its own: planned with the
+// launch, its backend profile written when the broker starts, and the
+// command started through the backend from the folder it was asked from.
+func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
+	work := launchFixture(t)
+	shortHome(t)
+	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{
+		exclude: []string{"/etc/hosts"},
+		outside: []string{"hosts => cat /etc/hosts @ sandbox/fence,dev/go", "env * @ sandbox/fence,dev/go", "true @ unsandboxed"},
+	}}
+	plan, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := plan.broker.places["sandbox/fence,dev/go"]
+	if len(plan.broker.places) != 1 || place == nil {
+		t.Fatalf("places = %v", plan.broker.places)
+	}
+	// Its own rules: not the session's exclude, and no broker of its own.
+	if _, excluded := place.policy.Excluded("/etc/hosts"); excluded || len(place.policy.Sockets) != 0 {
+		t.Errorf("the place has the session's rules: excludes %v, sockets %v", place.policy.Exclude, place.policy.Sockets)
+	}
+	if _, err := os.Stat(place.file); err == nil {
+		t.Error("planning wrote the backend profile of the place")
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "outside in sandbox/fence,dev/go: a fence sandbox of its own") {
+		t.Errorf("the launch does not show the place:\n%s", out.String())
+	}
+
+	if err := plan.broker.begin(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(place.file); err != nil {
+		t.Errorf("the backend profile of the place: %v", err)
+	}
+	entry, _ := plan.outside.Match([]string{"hosts"})
+	sub := filepath.Join(work, "sub")
+	cmd := plan.broker.command(entry, sub)
+	if cmd == nil || cmd.Dir != work || !slices.Contains(cmd.Args, "fence-exec") || !slices.Contains(cmd.Args, place.file) {
+		t.Fatalf("command = %+v", cmd)
+	}
+	if n := len(cmd.Args); !slices.Equal(cmd.Args[n-6:], []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`, sub, "cat", "/etc/hosts"}) {
+		t.Errorf("command line ends with %v", cmd.Args[n-6:])
+	}
+	plain, _ := plan.outside.Match([]string{"true"})
+	if plain.Where != broker.Unsandboxed || plan.broker.command(plain, work) != nil {
+		t.Errorf("an unsandboxed entry got a place: %+v", plain)
+	}
+	plan.broker.end(nil)
+	if _, err := os.Stat(place.file); err == nil {
+		t.Error("the backend profile of the place outlives the broker")
 	}
 }

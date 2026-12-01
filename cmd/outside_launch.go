@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +16,8 @@ import (
 
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runtime"
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 // outsideBroker is the command broker of one sandboxed launch: the
@@ -28,6 +33,9 @@ type outsideBroker struct {
 	stateDir string // the state folder of the launch, closed to the sandbox
 	dir      string // this broker's folder in it
 	socket   string
+	// places are the sandboxes the commands of the list run in, by the
+	// Where of their entries. An unsandboxed entry has none.
+	places map[string]*outsidePlace
 	// names are the shims of the launch: links to ateam in shimDir.
 	names    []string
 	instance string
@@ -64,11 +72,14 @@ func outsideStateDir(ateamHome, projectDir string) string {
 //
 // A Unix socket path is short (about 100 bytes): for a project deep in
 // the tree the broker's files go to the user directory instead.
-func planOutsideBroker(list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
+func planOutsideBroker(cfg *runtime.Config, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
 	o := &outsideBroker{list: list, profile: profile, workDir: workDir, names: shimNames(list)}
+	if err := o.planPlaces(cfg, ateamHome, projectDir); err != nil {
+		return nil, err
+	}
 	o.instance = fmt.Sprintf("%d.%d", os.Getpid(), outsideSeq.Add(1))
 	var err error
 	for _, stateDir := range []string{outsideStateDir(ateamHome, projectDir), sandboxStateDir(ateamHome)} {
@@ -81,6 +92,82 @@ func planOutsideBroker(list broker.List, ateamHome, projectDir, workDir, profile
 		}
 	}
 	return nil, err
+}
+
+// outsidePlace is where the outside commands of one "@ PROFILE" run: a
+// sandbox of their own, apart from the session's. It is planned with the
+// launch; its backend profile is written when the broker starts.
+type outsidePlace struct {
+	container *runtime.ContainerConfig
+	policy    *sandboxpolicy.Policy
+	file      string   // the backend profile
+	prefix    []string // the backend's command line, up to the command
+}
+
+// planPlaces resolves where each entry runs. A profile must give a sandbox
+// backend: an outside command has no sandbox only when its entry says so.
+func (o *outsideBroker) planPlaces(cfg *runtime.Config, ateamHome, projectDir string) error {
+	for _, entry := range o.list {
+		if entry.Where == broker.Unsandboxed || o.places[entry.Where] != nil {
+			continue
+		}
+		fail := func(format string, args ...any) error {
+			return fmt.Errorf("outside command %q (%s): %s", entry.Text, entry.Source, fmt.Sprintf(format, args...))
+		}
+		prof, _, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
+		if err != nil {
+			return fail("%v", err)
+		}
+		switch {
+		case cc.EnforcesPolicy():
+		case cc.Launches():
+			return fail("container type %q (profile %s) is not built for outside commands yet; use a profile with a nono or fence container", cc.Type, entry.Where)
+		default:
+			return fail("profile %s gives no sandbox and no container (container %q); name one that does (sandbox/nono, sandbox/fence), or write %q to run it with none",
+				entry.Where, cc.Name, "@ "+broker.Unsandboxed)
+		}
+		policy, err := buildSandboxPolicy(cfg, prof, o.workDir, projectDir, ateamHome, nil, nil)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if o.places == nil {
+			o.places = map[string]*outsidePlace{}
+		}
+		o.places[entry.Where] = &outsidePlace{
+			container: cc, policy: policy,
+			file: filepath.Join(sandboxStateDir(ateamHome), fmt.Sprintf("profile.%d.outside.%d.json", os.Getpid(), sandboxProfileSeq.Add(1))),
+		}
+	}
+	return nil
+}
+
+// preparePlaces writes the backend profile of each place.
+func (o *outsideBroker) preparePlaces() error {
+	for where, place := range o.places {
+		if err := os.MkdirAll(filepath.Dir(place.file), 0o700); err != nil {
+			return err
+		}
+		prefix, err := sandboxPrefix(context.Background(), place.policy, place.container, place.file, true, nil, "")
+		if err != nil {
+			return fmt.Errorf("outside commands of %s: %w", where, err)
+		}
+		place.prefix = prefix
+	}
+	return nil
+}
+
+// command returns the process of an entry that runs in a place of its own,
+// nil for an unsandboxed one. The backend starts in the launch's working
+// folder; the command moves to the folder it was asked from.
+func (o *outsideBroker) command(entry broker.Entry, cwd string) *exec.Cmd {
+	place := o.places[entry.Where]
+	if place == nil {
+		return nil
+	}
+	argv := slices.Concat(place.prefix, []string{"/bin/sh", "-c", `cd "$0" && exec "$@"`, cwd}, entry.Run)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = place.policy.WorkDir
+	return cmd
 }
 
 // sockets returns what the sandbox must let the command connect to.
@@ -182,13 +269,16 @@ func (o *outsideBroker) begin() error {
 		if o.err = o.makeShims(); o.err != nil {
 			return
 		}
+		if o.err = o.preparePlaces(); o.err != nil {
+			return
+		}
 		pruneOutsideDirs(o.stateDir)
 		if o.log, o.err = os.OpenFile(filepath.Join(o.stateDir, "broker.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); o.err != nil {
 			return
 		}
 		o.b, o.err = broker.Listen(o.socket, broker.Config{
 			List: o.list, WorkDir: o.workDir, Env: broker.OutsideEnviron(os.Environ()),
-			Run: o.owns, Log: o.log, Instance: o.instance, Profile: o.profile,
+			Run: o.owns, Log: o.log, Instance: o.instance, Profile: o.profile, Command: o.command,
 		})
 	})
 	return o.err
@@ -204,6 +294,9 @@ func (o *outsideBroker) end(w io.Writer) {
 	o.b.Close()
 	_ = o.log.Close()
 	_ = os.RemoveAll(o.dir)
+	for _, place := range o.places {
+		_ = os.Remove(place.file)
+	}
 	if w != nil && served+refused > 0 {
 		fmt.Fprintf(w, "ateam: outside commands: %d ran, %d refused (log: %s)\n", served, refused, filepath.Join(o.stateDir, "broker.log"))
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -63,7 +64,7 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
-	cmd.Flags().StringArrayVar(&f.outside, "outside-command", nil, "command line the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside-command`: \"COMMAND @ unsandboxed\", or \"ASKED => COMMAND @ unsandboxed\" (repeatable)")
+	cmd.Flags().StringArrayVar(&f.outside, "outside-command", nil, "command line the sandboxed command may have run outside its sandbox, typed as it is or through `ateam outside-command`: \"ASKED [=> COMMAND] @ WHERE\", WHERE a profile (a sandbox of its own) or `unsandboxed` (repeatable)")
 }
 
 // profile returns the flags as profile entries, to compose on top of the
@@ -216,7 +217,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		if plan.broker, err = planOutsideBroker(plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
+		if plan.broker, err = planOutsideBroker(cfg, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
 			return nil, err
 		}
 		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker); err != nil {
@@ -434,6 +435,14 @@ func (p *launchPlan) describe(w io.Writer) {
 		fmt.Fprintf(w, "env        removed: %s (a terminal multiplexer, closed)\n", strings.Join(p.policy.DropEnv, ", "))
 	}
 	describeOutside(w, p.outside, p.policy)
+	if p.broker != nil {
+		for _, where := range slices.Sorted(maps.Keys(p.broker.places)) {
+			place := p.broker.places[where]
+			fmt.Fprintf(w, "outside in %s: a %s sandbox of its own; writable %s; network %s\n", where, place.container.Type,
+				strings.Join(append([]string{place.policy.WorkDir}, pathsOfRules(place.policy.Write)...), ", "),
+				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))
+		}
+	}
 	if p.broker != nil && len(p.broker.names) > 0 {
 		fmt.Fprintf(w, "shims      %s (first in PATH: the listed command lines run outside, any other in place)\n", strings.Join(p.broker.names, ", "))
 	}
@@ -486,6 +495,14 @@ func describeOutside(w io.Writer, list broker.List, policy *sandboxpolicy.Policy
 	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(w, "WARNING    %s\n", warning)
 	}
+}
+
+func pathsOfRules(rules []sandboxpolicy.Rule) []string {
+	paths := make([]string, len(rules))
+	for i, r := range rules {
+		paths[i] = r.Path
+	}
+	return paths
 }
 
 func printRules(w io.Writer, label string, rules []sandboxpolicy.Rule) {

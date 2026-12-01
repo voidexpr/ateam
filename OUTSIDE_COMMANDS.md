@@ -1,10 +1,10 @@
 # Outside commands
 
-A sandboxed command can have a short list of commands run **with no sandbox**, through ateam. The list is in the profile or on the command line of the launch. Nothing else gets out.
+A sandboxed command can have a short list of commands run **outside its sandbox**, by ateam: in another sandbox, of their own (`@ PROFILE`), or with none (`@ unsandboxed`). The list is in the profile or on the command line of the launch. Nothing else gets out.
 
 The session types a listed command line as it is (`make test-sandbox`), or asks for it by name (`ateam outside-command -- make test-sandbox`). Both are the same request to the same broker.
 
-It is a hole in the sandbox by design, and a last resort: for a command that cannot run in a sandbox at all, when the other choices are a wider profile for everything, running it by hand, or a VM. The typical case is a test that starts sandboxes itself: a sandbox cannot start inside another one.
+Prefer a sandbox of its own: a tool that needs one host, one folder or one credential gets them, and the session does not. `@ unsandboxed` is a hole in the sandbox by design, and a last resort: for a command that cannot run in a sandbox at all, when the other choices are a wider profile for everything, running it by hand, or a VM. The typical case is a test that starts sandboxes itself: a sandbox cannot start inside another one.
 
 How the sandbox works: [ISOLATION.md](ISOLATION.md#-nono-sandbox). Profiles: [CONFIG.md](CONFIG.md#composable-profiles).
 
@@ -17,7 +17,8 @@ profile "ateam-dev" {
   outside_commands = [
     "make test-sandbox @ unsandboxed",
     "make test-docker @ unsandboxed",
-    "release-notes => cat /Users/x/private/release-notes.md @ unsandboxed",
+    "release-notes => cat /Users/x/private/release-notes.md @ sandbox/fence",
+    "gh issue * @ sandbox/fence,tools/gh",
   ]
 }
 ```
@@ -33,6 +34,7 @@ Inside the sandbox:
 ```bash
 make test-sandbox                     # runs outside; output and exit code come back
 release-notes                         # runs `cat /Users/x/private/release-notes.md` outside
+gh issue list --limit 5               # runs in its own sandbox, with what tools/gh allows
 make build                            # not on the list: the real make, inside the sandbox
 ateam outside-command                         # what this launch allows
 ateam outside-command -- make test-sandbox    # the same request, asked for by name
@@ -49,12 +51,14 @@ ateam outside-command -- make install         # refused, exit 126: not on the li
 An entry is one string, split into words on spaces:
 
 ```
-ASKED [=> RUN] @ unsandboxed
+ASKED [=> RUN] @ WHERE
 ```
 
-- **`@ unsandboxed` is required**, last. It says that the command runs with no sandbox. An entry without it is an error: no sandbox is never the silent default. A sandbox of its own for an outside command (`@ PROFILE`) is planned and not built yet.
+- **`@ WHERE` is required**, last: where the command runs. An entry without it is an error: no sandbox is never the silent default.
+  - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/fence,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
+  - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
-- **`*` as the last word: any further arguments.** `"make * @ unsandboxed"` allows `make`, `make build`, `make test V=1`. It gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
+- **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
 - **No shell.** The words are run as they are. An entry that needs a shell names it.
 - **The program is found by ateam**, with the `PATH` ateam itself had, not the caller's. An entry whose program is not found is an error when the launch is planned.
 - A word cannot contain a space.
@@ -79,6 +83,29 @@ outside_commands = [
 - Two entries that allow the same command line and answer it differently are an error: two right sides for one left side, or `gh * => glab` beside `gh issue list`.
 - The right side is hidden from the listing, not protected as a secret: do not write a token in an entry. `{{` in an entry is an error, kept for a later way to fill in a secret.
 
+## A sandbox of its own
+
+```hcl
+# ~/.ateam/profiles/tools.hcl
+profile "tools/gh" {
+  use     = ["sandbox/fence"]
+  domains = ["api.github.com"]
+  read    = ["~/.config/gh"]        # reopens what agent/secrets closes
+}
+```
+
+```bash
+ateam chat --profile sandbox/fence,dev/go --outside-command "gh issue * @ tools/gh"
+```
+
+- The command runs under the profile after `@`, in a sandbox ateam starts for it, apart from the session's. The session's own rules do not apply to it, and its rules do not apply to the session: here `gh` reaches GitHub with your token, and the session reaches neither.
+- The profile must give a sandbox: a `nono` or `fence` container (`sandbox/nono`, `sandbox/fence`, or a profile that uses one). A profile that gives none is an error that names the entry; so is a `docker` or `docker-exec` container, not built for outside commands yet.
+- Its working folder is the launch's, writable, as for any launch. The command starts in the folder it was asked from.
+- It has no outside commands of its own.
+- `--dry-run` and `profile show` print one line per such place: the backend, what it may write and its network.
+- The output still comes back to the session: a command that prints a credential hands it over.
+- Each call starts a sandbox: a fraction of a second, not measured.
+
 ## Typed as it is: shims
 
 The first word of each entry (`make`, `release-notes`, `db-shell`) is a command of the launch: ateam puts a folder of links to itself, one per name, first in the sandboxed command's `PATH`.
@@ -101,7 +128,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 
 | | |
 |---|---|
-| Sandbox | None. It may start sandboxes of its own |
+| Sandbox | The profile's, with `@ PROFILE`. None with `@ unsandboxed`: such a command may start sandboxes of its own |
 | Working folder | The folder it was asked from, which must be the launch's working folder or below it |
 | Environment | The one ateam was started with. Nothing from the caller: a session cannot set `PATH`, `LD_PRELOAD` or `MAKEFLAGS` for it. `ATEAM_OUTSIDE_COMMAND=1` is added |
 | Input | None, and no terminal: test runs, not interactive programs |
@@ -186,6 +213,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 ## How it works
 
+- A command with `@ PROFILE` is started by the broker through the backend, with a profile rendered for that place when the launch starts: the code a launch uses for the session itself.
 - The broker is part of the ateam process that started the sandbox, which is itself outside it. It listens on a Unix socket in a folder of its own, `state/PID.N/`, closed to the sandbox except for the socket.
 - The sandboxed command gets the socket's path in `ATEAM_BROKER`, and the profile rendered for the backend lets it connect to that one socket (`unix_socket` for nono, `allowUnixSockets` for fence).
 - The shims are in `state/PID.N/shims/`, beside the socket: links to the ateam binary, readable by the sandbox, made when the launch starts and removed with it. ateam started under one of those names sends the command line to the broker; told that it is no entry, it replaces itself with the real program. Two launches in one project each have their own folder.
@@ -194,7 +222,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 ## Limits
 
-- No sandbox of its own for an outside command yet: `@ unsandboxed` is the only place.
+- No Docker container for an outside command yet: `@ PROFILE` takes a nono or fence profile.
 - No pattern on a word or in the middle of a command line: `*` is the last word only.
 - No input and no terminal for the command.
 - No question to you before a command runs: what is listed runs.

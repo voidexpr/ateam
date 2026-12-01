@@ -472,7 +472,7 @@ ateam shell [flags]                          # $SHELL
 | `--domain HOST` | A reachable host, `localhost` or `localhost:PORT` for this launch. Repeatable. |
 | `--listen PORT` | A port the command serves on, to reach from outside the sandbox. `0.0.0.0:PORT` for other machines too. Repeatable. |
 | `--deny-domain HOST` | A host refused for this launch, even when a `--domain` covers it. Repeatable. See [network rules](CONFIG.md#network-rules). |
-| `--outside-command "COMMAND @ unsandboxed"` | A command line the sandboxed command may have run with no sandbox, typed as it is or through `ateam outside-command`: `"make test-sandbox @ unsandboxed"`, or `"ASKED => COMMAND @ unsandboxed"`; `*` last for any further arguments. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
+| `--outside-command "COMMAND @ WHERE"` | A command line the sandboxed command may have run outside its sandbox, typed as it is or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `--command "CMD"` | `run` only: replaces the profile's saved command (split on spaces). |
 | `--dry-run` | Print the rules and the full command line, run nothing. |
 

@@ -141,15 +141,7 @@ func TestIdentify(t *testing.T) {
 // sandboxed command of the broker.
 func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *bytes.Buffer) {
 	t.Helper()
-	// Short, and resolved: a socket path has a small limit.
-	base, err := os.MkdirTemp("/tmp", "brk")
-	if err != nil {
-		t.Skipf("no /tmp: %v", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(base) })
-	if base, err = filepath.EvalSymlinks(base); err != nil {
-		t.Fatal(err)
-	}
+	base := shortTempDir(t, "brk")
 	work = filepath.Join(base, "work")
 	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -194,6 +186,29 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 		brokerHooks.Delete(b)
 	})
 	return b, work, log
+}
+
+// shortTempDir makes a folder with a short path, resolved, and removes it
+// after the test: a Unix socket path holds about 100 bytes, less than a
+// test's own temporary folder may take. /tmp first; where that cannot be
+// written (an agent's sandbox), the temporary folder of the process.
+func shortTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	var dir string
+	var err error
+	for _, base := range []string{"/tmp", os.TempDir()} {
+		if dir, err = os.MkdirTemp(base, prefix); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("no short temporary folder: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // hooks are what a test changes of a running broker: who a caller is and
@@ -280,7 +295,7 @@ func TestBrokerRunsAnAllowedCommand(t *testing.T) {
 	if first.Decision != "allowed" || first.Exit == nil || *first.Exit != 3 || first.Run != "exec 7" || first.By != "ancestors" || first.Caller != os.Getpid() || first.Instance != "1.1" {
 		t.Errorf("log of the first request: %+v", first)
 	}
-	if !slices.Equal(last.Asked, []string{"notes"}) || !slices.Equal(last.Ran, []string{"sh", "./secret.sh"}) || last.Entry != "notes => sh ./secret.sh" {
+	if !slices.Equal(last.Asked, []string{"notes"}) || !slices.Equal(last.Ran, []string{"sh", "./secret.sh"}) || last.Entry != "notes => sh ./secret.sh @ unsandboxed" || last.Where != Unsandboxed {
 		t.Errorf("log of the remapped request: %+v", last)
 	}
 	if served, refused := b.Counts(); served != 3 || refused != 0 {

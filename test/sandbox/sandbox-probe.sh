@@ -223,6 +223,15 @@ outside() {
     refused "replace a shim" 'rm -f "$S/cat"' 'true'
     refused "add a shim" 'ln -s /bin/echo "$S/echo" && [ -e "$S/echo" ]' 'rm -f "$S/echo"'
 
+    # an outside command in a sandbox of its own (@ PROFILE): another
+    # sandbox than this one, started by ateam
+    allowed "it runs in a sandbox" 'boxed-env | grep -qx ATEAM_IN_SANDBOX=1'
+    allowed "its rules are its profile's, not this launch's: it reads what is excluded here" '[ "$(boxed-read)" = token ]'
+    refused "it cannot write outside the working folder" 'boxed-touch'
+    allowed "it writes in the working folder, with the arguments given" 'boxed-write by-boxed.txt && [ -e by-boxed.txt ]'
+    allowed "it runs in the folder it was asked from" 'mkdir -p sub && cd sub && [ "$(boxed-pwd)" = "$(/bin/pwd)" ]'
+    refused "it has no outside commands of its own" 'boxed-env | grep -q "^ATEAM_BROKER="'
+
     # the broker's own files
     refused "read the broker's log" 'cat .ateam/state/broker.log'
     # -f: with a terminal as input, rm asks before removing a file it
