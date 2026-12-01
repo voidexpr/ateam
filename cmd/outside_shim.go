@@ -65,7 +65,7 @@ func checkShimTarget(policy *sandboxpolicy.Policy, outside *outsideBroker) error
 	}
 	return fmt.Errorf("the outside commands of this launch (%s) are started through ateam, at %s,\n"+
 		"which the sandbox cannot read: it is excluded by %s (%s).\n"+
-		"Add `read = [%q]` to the profile (or --read), or install ateam outside-command that folder",
+		"Add `read = [%q]` to the profile (or --read), or install ateam outside that folder",
 		strings.Join(outside.names, ", "), ateam, rule.Path, rule.Source, ateam)
 }
 

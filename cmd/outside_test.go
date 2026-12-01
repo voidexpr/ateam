@@ -292,4 +292,29 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if _, err := o.command(entry, base); err == nil {
 		t.Error("a folder outside the project must be refused")
 	}
+
+	// A launch started below the project root: the container's working
+	// folder is the launch's, the root, not where ateam was started.
+	below := *env
+	below.WorkDir = filepath.Join(proj, "web")
+	if o, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p"); err != nil {
+		t.Fatal(err)
+	}
+	o.places["docker"].ready.Do(func() {})
+	if cmd, err = o.command(entry, filepath.Join(proj, "web")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cmd.Args, "/workspace/web") || !strings.Contains(strings.Join(cmd.Args, " "), "-v "+proj+":/workspace:ro") {
+		t.Errorf("started below the root: %v", cmd.Args)
+	}
+
+	// A container enforces no file or network rule: a profile that has
+	// some is refused, not run without them.
+	ruled, err := broker.ParseList([]string{"lint @ docker,dev/go"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p"); err == nil {
+		t.Error("a Docker place with file rules must be refused")
+	}
 }

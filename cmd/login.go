@@ -92,7 +92,7 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 			if !ok {
 				return loginTarget{}, err
 			}
-			a = &shorthand
+			a, label = &shorthand, choice.Name
 		}
 		ac, source = a, fmt.Sprintf("profile %q, chosen by %s", label, choice.Source)
 	}

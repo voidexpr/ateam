@@ -151,7 +151,10 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 		switch {
 		case cc.EnforcesPolicy():
 		case cc.Launches():
-			docker, err := outsideDocker(env, cfg, prof, cc)
+			if err := rejectUnenforcedPolicy(prof, cc, entry.Where); err != nil {
+				return fail("%v", err)
+			}
+			docker, err := outsideDocker(env, cfg, prof, cc, o.workDir)
 			if err != nil {
 				return fail("%v", err)
 			}
@@ -176,9 +179,20 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 // outsideDocker builds the container of a Docker place with the
 // constructor of unattended runs, for a command that is no agent. A
 // running container (docker-exec) has the mounts its owner gave it.
-func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.ProfileConfig, cc *runtime.ContainerConfig) (container.Container, error) {
+//
+// The container's working folder is workDir, the launch's: an attended
+// launch started below the project root has the root as its working
+// folder, not the folder it was started from.
+func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.ProfileConfig, cc *runtime.ContainerConfig, workDir string) (container.Container, error) {
 	if env == nil || !env.HasProject() {
 		return nil, fmt.Errorf("a %s container needs a project (its image, its mounts): there is none here", cc.Type)
+	}
+	if workDir != "" && workDir != env.WorkDir {
+		placeEnv := *env
+		if err := placeEnv.OverrideWorkDir(workDir); err != nil {
+			return nil, err
+		}
+		env = &placeEnv
 	}
 	ct, err := buildContainer(env, cfg, prof, nil, cc, "", false)
 	if err != nil {
