@@ -141,7 +141,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("outside command %q (%s): %s", entry.Text, entry.Source, fmt.Sprintf(format, args...))
 		}
-		prof, ac, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
+		prof, _, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -151,7 +151,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 		switch {
 		case cc.EnforcesPolicy():
 		case cc.Launches():
-			docker, err := outsideDocker(env, cfg, prof, ac, cc)
+			docker, err := outsideDocker(env, cfg, prof, cc)
 			if err != nil {
 				return fail("%v", err)
 			}
@@ -174,23 +174,17 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 }
 
 // outsideDocker builds the container of a Docker place with the
-// constructor of unattended runs, without what is an agent's: ateam's user
-// directory, the agent's credentials and the ateam binary are not mounted.
-// The project is read-only in a one-shot container; a running container
-// (docker-exec) has the mounts its owner gave it.
-func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig) (container.Container, error) {
+// constructor of unattended runs, for a command that is no agent. A
+// running container (docker-exec) has the mounts its owner gave it.
+func outsideDocker(env *root.ResolvedEnv, cfg *runtime.Config, prof *runtime.ProfileConfig, cc *runtime.ContainerConfig) (container.Container, error) {
 	if env == nil || !env.HasProject() {
 		return nil, fmt.Errorf("a %s container needs a project (its image, its mounts): there is none here", cc.Type)
 	}
-	ct, err := buildContainer(env, cfg, prof, ac, cc, "", false)
+	ct, err := buildContainer(env, cfg, prof, nil, cc, "", false)
 	if err != nil {
 		return nil, err
 	}
-	switch c := ct.(type) {
-	case *container.DockerContainer:
-		c.HomeDir, c.ProjectDir, c.HostCLIPath, c.ClaudeCredentialsFile = "", "", "", ""
-	case *container.DockerExecContainer:
-		c.HostCLIPath = ""
+	if c, ok := ct.(*container.DockerExecContainer); ok {
 		// A name left as a template ({{container.name}}, {{CONTAINER_NAME}})
 		// is the one a run takes from the CONTAINER_NAME secret.
 		if strings.Contains(c.ContainerName, "{{") {

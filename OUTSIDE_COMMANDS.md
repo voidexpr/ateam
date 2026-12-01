@@ -108,7 +108,8 @@ ateam chat --profile sandbox/fence,dev/go --outside-command "gh issue * @ tools/
 
 In a Docker container (`"npm test @ docker"`):
 
-- `docker`: a one-shot container from the project's image, as for an unattended run, built at the first request. The project is mounted **read-only**. ateam's user directory, the agent's credentials and the ateam binary are not mounted: they are an agent's.
+- `docker`: a one-shot container (started for the command, removed after it) from the project's image, as for an unattended run, built at the first request. ateam's user directory, the agent's credentials and the ateam binary are not mounted: they are an agent's.
+- **The project is read-only in a one-shot container**, `.ateam/` included. A command that writes into the project (a test cache, a coverage report) fails there. This is how it is built today, not a decision for good: a sandbox place can write the project with `.ateam/` and git's files protected, and a container should get the same when a command needs it.
 - `docker-exec`: the command runs in the container that is running already, with the mounts its owner gave it. Its name comes from `docker_container` on the container, or the `CONTAINER_NAME` secret.
 - It needs a project. The command starts in the folder of the container that is the folder it was asked from.
 - Stopping the caller stops a one-shot container. A command started with `docker exec` keeps running in its container: Docker does not pass the signal on.
@@ -230,7 +231,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 ## Limits
 
-- A one-shot Docker container has the project read-only: there is no rule yet to make it writable for an outside command.
+- A one-shot Docker container has the project read-only (current implementation, to change when a command needs to write).
 - No pattern on a word or in the middle of a command line: `*` is the last word only.
 - No input and no terminal for the command.
 - No question to you before a command runs: what is listed runs.

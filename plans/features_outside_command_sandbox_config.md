@@ -183,6 +183,10 @@ The idea was to watch the processes an unsandboxed command starts and record whi
 
 Each step leaves the feature working. Steps 1 and 2 change what an existing profile must say: the owner's profiles are edited in the same step.
 
+## To change later
+
+- **A one-shot Docker container has the project read-only** for an outside command, `.ateam/` included (owner, 2026-11-30: keep it so for now, change it when needed). The way to make it writable without giving up ateam's files: the project mounted writable, with `.ateam/`, `.git/config` and `.git/hooks` mounted read-only on top, which is what a nono or fence place gives. Limit to expect: a mount needs the path to exist, so a repository without a `.git/hooks` folder is not covered, as under fence on Linux.
+
 ## Decided
 
 | What | Decision |

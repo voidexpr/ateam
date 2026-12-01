@@ -27,10 +27,16 @@ func deriveDockerImageName(projectDir string) string {
 // from its container config. Returns nil without one (the runner treats
 // nil as host execution). roleID is used for Dockerfile resolution
 // (role-specific Dockerfiles).
+//
+// A nil ac is a container for a command that is no agent (an outside
+// command): what is an agent's is left out. A Docker container then has
+// no ateam user directory, no agent credentials and no ateam binary, and
+// its project is read-only, .ateam included.
 func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig, roleID string, dockerAutoSetup bool) (container.Container, error) {
 	if !cc.Launches() {
 		return nil, nil
 	}
+	forAgent := ac != nil
 	sourceDir, projectDir, homeDir, gitRepoDir := env.WorkDir, env.ProjectDir, env.HomeDir, env.GitRepoDir
 	switch cc.Type {
 	case "docker":
@@ -64,7 +70,7 @@ func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.
 			mountDir = gitRepoDir
 		}
 		var claudeCredentialsFile string
-		if cc.MountClaudeConfig {
+		if cc.MountClaudeConfig && forAgent {
 			if home, err := os.UserHomeDir(); err == nil {
 				f := filepath.Join(home, ".claude", ".credentials.json")
 				if _, err := os.Stat(f); err == nil {
@@ -81,10 +87,12 @@ func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.
 			ExtraArgs:             extraArgs,
 			MountDir:              mountDir,
 			SourceDir:             sourceDir,
-			ProjectDir:            projectDir,
-			HomeDir:               homeDir,
-			HostCLIPath:           findLinuxBinary(homeDir),
 			ClaudeCredentialsFile: claudeCredentialsFile,
+		}
+		if forAgent {
+			// The agent's state: its user directory, the project's .ateam
+			// writable over the source, and ateam itself.
+			dc.ProjectDir, dc.HomeDir, dc.HostCLIPath = projectDir, homeDir, findLinuxBinary(homeDir)
 		}
 		dc.UseSharedPrepareGuard()
 		return dc, nil
@@ -100,7 +108,7 @@ func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.
 			}
 		}
 		var hostCLIPath string
-		if cc.CopyAteam {
+		if cc.CopyAteam && forAgent {
 			hostCLIPath = findLinuxBinary(homeDir)
 		}
 		de := &container.DockerExecContainer{
@@ -114,6 +122,9 @@ func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.
 		de.UseSharedPrepareGuard()
 		return de, nil
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
+		if !forAgent {
+			return nil, fmt.Errorf("container %q: a %s sandbox for a command that is no agent is not built here", cc.Name, cc.Type)
+		}
 		return buildSandboxContainer(env, rtCfg, prof, ac, cc)
 	default:
 		return nil, nil
