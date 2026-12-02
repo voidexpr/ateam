@@ -164,14 +164,14 @@ Decided limits:
   Nothing is added to the filter syntax.
 
 Open:
-- The walk must not descend into a folder that is already excluded.
+- The walk descends into an excluded folder only where an include can
+  match below it: a wildcard include may reopen a file there.
 - The walk does not follow links: a match reached only through a link is
   not found.
 - How many rules (Seatbelt) or mounts (bwrap) a backend tolerates. Each
   match is one. Not checked.
-- nono on Linux lists the home entry by entry around each exclude: many
-  expanded excludes multiply that list. ateam refuses nono on Linux for
-  some cases already; to verify what applies.
+- nono on Linux: ateam refuses it outright (`nono.go`), so expansion
+  does not apply there.
 - A file created during the session is not covered: a `.env` in a
   repository cloned after launch stays readable. This is the documented
   limit, not a bug.
@@ -254,6 +254,8 @@ error. ateam's own layers still replace an ateam filter of the same name.
 
 ## Order
 
+Revised after the review: see "After the review" at the end.
+
 1. autoversion ships `version 2` (parser, anchors, the setting). ateam
    pins it.
 2. Filters: anchors, no `root`, the embedded filters rewritten, path
@@ -276,3 +278,188 @@ with targy.
 - Two filters of one profile that disagree on a path; which exact reopenings become a longer path.
 - The review of the special cases of `use`, in progress with the owner
   on the autoversion side: its result may change the points above.
+
+## After the review (2026-12-02)
+
+A read-only review against the code. Nothing was run. What it found and
+how this plan answers. The syntax side is in autoversion's plan, same
+heading.
+
+### Order of the stages, revised
+
+1. autoversion ships version 2 and the API ateam needs. ateam pins it.
+2. Filters: anchors, no `root`, version 1 refused, the embedded filters
+   and the test fixtures rewritten.
+3. The override and contradiction rule at the policy level, and
+   `Policy.Readable`.
+4. Base profiles.
+5. Warnings (`max-file-size`, `types`).
+6. Wildcard expansion.
+7. The git option.
+
+Stage 3 comes before base profiles: today a grant of exactly an excluded
+path drops the exclude, in no order (`policy.go:285-305`). With the home
+as a `read` entry of a base profile, `--exclude ~` would be dropped
+silently. The `closed-home` suite does exactly that
+(`test/sandbox/run-probes.sh`): it moves to `base/closed`.
+
+### Choosing a base
+
+Profile lists only add up (`profile_compose.go`). If `sandbox/nono` uses
+`base/open`, adding `base/closed` changes nothing.
+
+Proposed: a scalar profile attribute, `base`, where the nearest profile
+wins like other scalars. `sandbox/nono` and `sandbox/fence` set
+`base = "open"`; a user profile sets `base = "closed"`. A sandbox launch
+with no base is refused. To confirm with the owner.
+
+### One rule for same-path conflicts, at the policy level
+
+ateam compiles each filter alone, and the library's check sees one
+filter and what it uses. The Keychains case is across two filters and
+two lists: the library cannot see it. So ateam applies the rule itself,
+on absolute paths, over everything a profile names, with the override
+flag the library gives per rule.
+
+As the code is today (`policy.go:196-229`):
+- `read`: a filter's includes are read grants, its excludes go to one
+  pool of excludes;
+- `write`: includes are write grants, excludes go to the same pool;
+- `exclude`: everything the filter names goes to the pool, includes too;
+- order is never used. The comment "the nearer profile decides" matches
+  no code.
+
+The rule: a grant (read or write) and an exclude on exactly one path are
+a `contradiction`, unless one side is an override. Overrides: an
+`override` line of a filter, a path written in a profile list, a
+command-line flag.
+
+To decide with the owner:
+- Two overrides on one path, one a grant and one an exclude (a path in
+  `read` of one profile, the same in `exclude` of another). Proposed: a
+  command-line flag wins over a profile; between two profiles, an error.
+- A filter with includes named in `exclude`, where its includes become
+  excludes. An `override include` has no meaning there. Proposed: a
+  filter named in `exclude` may hold excludes only.
+- Only an explicit `override` line warns when it replaces nothing. A
+  path entry and a rule ateam adds itself do not.
+
+Kept as ateam's own, outside this rule: an exclude covers a link and its
+target, and a grant of either reopens both; a grant of a folder of
+ateam's opens ateam's own excludes below it (`opensAteam`). These concern
+rules ateam adds, not rules a user writes.
+
+Exact reopenings that exist today: `~/Library/Keychains` is the only one
+in the built-in filters and profiles. In tests: `policy_test.go`,
+`multiplexers_test.go`, `fence_test.go`, `cmd/outside_shim_test.go`.
+
+### "Not excluded" is not "readable"
+
+Several places take a path that is not excluded as readable. With a
+closed home they give wrong answers: `checkShimTarget`
+(`cmd/outside_shim.go`), nono's lifting of blocked home paths
+(`nono.go:93-97`), `closeMultiplexers`, `Policy.Excluded`, the probe's
+`coverPath`, `sandboxprobe/defaults.go`.
+
+Fix: a `Policy.Readable(path)` used in those places.
+
+### Base profiles, corrections
+
+- The code that assumes the working folder is writable goes through
+  `Writable()` (`WritableRoot`, `PinnedDirs`, `Sealed`, `ReadOnly`,
+  `FenceGaps`, `RenderFence`, `checkFenceConfig`, the probe's policy).
+  It degrades to nothing when no folder is writable.
+- nono: the writable working folder is also in the profile
+  (`workdir.access`), beside `--allow-cwd`. `AllowParentOfProtected`
+  exists for the home grant only.
+- The home as an ordinary read grant would land in nono's
+  `bypass_protection`: effect unknown.
+- The nono closed-home failure: the working folder is not among the
+  paths ateam reopens. With the working folder as an ordinary write
+  entry it likely works (inference), and so would a project under a
+  folder `agent/secrets` excludes.
+- fence, both systems: a closed home is one entry less in `AllowRead`;
+  `DefaultDenyRead` is already set.
+- `base/closed` with `agent/claude` probably cannot start Claude: no
+  filter grants its binary. Also needed, to find with probes: toolchains
+  and PATH folders under the home, `~/.gitconfig`, the ateam binary for
+  shims, shell startup files for `ateam shell`.
+- `write = ["~"]` is accepted today; only the working folder is checked
+  against the home and `/`.
+
+### What `.` is
+
+The granted folder of a launch is the project root when inside a
+project, not the current folder (`sandbox_launch.go`). A place of an
+outside command has its own. So `./x` in a filter is under the project
+root. To decide: `--write ./out` typed in a subfolder. Proposed: a
+relative path on the command line is under the current folder, as in a
+shell; `./` in a filter or a profile is under the granted folder.
+
+### Wildcards, corrections
+
+- The library's walking API fits one root (`Rules.Bind`, `Tree`, `Dir`).
+  Missing pieces are listed in autoversion's plan.
+- A path is emitted only for an entry a rule matched at its own level:
+  the default decision is "kept", which says nothing.
+- An expanded exclude and a literal grant on one path: the literal wins
+  in the filter rules, the deny wins in the backends. ateam decides
+  before the backend, and keeps where each path came from.
+- The limits count results, not the cost of the walk: `./**` walks
+  `node_modules`, `~/Library/**` passes the `**` check. Added: a limit
+  on the entries visited, an error when reached. Value to choose.
+- The count is over the whole policy, not per filter: that is what the
+  backend receives.
+- `Build` runs for the launch, each outside place, `probe` and
+  `profile show`: the walk runs once per launch and is shared. An
+  exported `fence.json` holds the expansion of that moment; the export
+  says so.
+- `FilterSet.Check` runs when the config loads, with placeholder
+  folders: it does not expand.
+- A rename can move an expanded exclude out from under its rule
+  (`mv sub sub2` for `./**/.env`): only read-only paths get pinned
+  folders today. To probe on nono macOS; fence on macOS refuses the
+  rename.
+
+### Types and markers in a sandbox filter
+
+- `f:` or `d:` on a wildcard rule: works. The entry exists at launch and
+  its type is known.
+- `f:` or `d:` on a literal rule: proposed, refused. `exclude f:./.env`
+  gives nothing when the file is absent at launch, which breaks "a
+  literal path always holds".
+- `marker:` and `xattr:` rules: proposed, refused.
+  - They have no path, so each needs a walk of the whole tree.
+  - A command can delete a marker in a writable folder: the folder is
+    open at the next launch.
+  - The filter rules keep the marker file itself: one more carve-out per
+    folder.
+  - The attribute that matters means "not backed up", not "secret".
+
+### Smaller points
+
+- No warning channel exists: `Paths` and `Check` return errors only. The
+  `max-file-size` and `types` warnings need one, to the launch summary
+  and `filter show`.
+- Callers of `Paths` that need the granted folder: `cmd/filter.go`
+  (`filter show --paths`), `cmd/probe.go`.
+- Version 1 text to convert: 12 embedded filters, 14 test fixtures
+  (`sandboxpolicy/filters_test.go`, `runtime/profile_compose_test.go`),
+  one example in `CONFIG.md`. `~/.ateam/filters` does not exist on the
+  owner's machine; `~/.ateam/ateam.hcl` was not read.
+- Other invariants that stay in code: the profile files of a launch are
+  excluded; a reopened read stays read-only; every writable path is
+  readable under fence; no sandbox inside a sandbox.
+- Docs and tests the plan did not name: `COMMANDS.md`,
+  `OUTSIDE_COMMANDS.md`, `DEV.md`, the comment above the sandbox
+  profiles in `defaults/ateam.hcl`, the help of `filter show`,
+  `test/sandbox/sandbox-probe.sh` and `run-probes.sh`,
+  `sandboxprobe/defaults.go`.
+
+### Probes to run
+
+- Does nono refuse the rename of a folder above a denied path?
+- What nono's `default` profile grants in the home, and what a bypass on
+  the home does (`nono why`, a `base/closed` suite).
+- Rule and mount limits: 500 and 5000 paths under Seatbelt and bwrap.
+- Does the fence fork grant its working folder on its own?
