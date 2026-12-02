@@ -71,6 +71,66 @@ Consequences for ateam:
 - Linux, nono: needs the home listed entry by entry around every exclude and around nono's state. The list is taken at launch: an entry created later is not readable. No read-only path inside the working folder.
 - Linux, fence fork: the project's `.ateam` is sealed (read-only, its open entries writable), so nothing can be planted in it. A protected path that does not exist yet elsewhere in a writable folder can still be created, and is said at every launch. With upstream fence the `.ateam` case is open too.
 
+## Path syntax of a file rule
+
+What can be written in an entry that allows or denies a path. Checked 2026-12-01. Codex is listed here only: it is not in the other tables.
+
+Sources and how sure:
+
+- fence, both: read in the source (`GlobToRegex`, `ContainsGlobChars`, `ExpandGlobPatterns`, `NormalizePath`). The two have the same syntax; the fork differs on what reopens a deny (last rows).
+- nono 0.82.0: its documentation, and one **run** of `nono why` on macOS with a glob as a grant.
+- Claude sandbox and Codex: a summarised read of their documentation (Claude: the sandboxing and permissions pages and the README of `sandbox-runtime`; Codex: its permissions page and configuration reference). Not run, quotes not checked against the pages.
+
+| | Claude sandbox | Codex | nono | fence upstream | fence fork | An ateam profile |
+|---|---|---|---|---|---|---|
+| A literal path | Yes | Yes | Yes | Yes | Yes | Yes |
+| What a literal folder covers | The folder and what is under it | The same | The folder and what is under it for `allow`, `read`, `write`; one file for `allow_file`, `read_file`, `write_file` | The folder and what is under it | same | The folder and what is under it |
+| `~` | Yes | ? | Yes; also `$HOME`, `$WORKDIR`, `$TMPDIR`, `$XDG_*` in a profile | Yes | same | Yes (`~`, `~/...`) |
+| A relative path | The working folder (`./src`) | Under a token: `:workspace_roots`, `:tmpdir`, `:minimal`, `:root`. A key is otherwise an absolute path | Made absolute at launch | The working folder | same | No: absolute or `~` |
+| `*` (inside one name) and `**` (any depth) | macOS: yes. Linux: reads only, and not with a wildcard in the first part of the path (`/**/*.pem` is skipped); in `allowWrite` and `denyWrite` a trailing `/**` is dropped and any other glob is skipped | In `deny` entries (`**/*.env`). Advised against for `read` and `write` | **No, run**: the entry is taken as one path, which does not exist, and is ignored with a warning | Yes, every list | same | No: a load error |
+| `?` | macOS: yes | ? | No | Yes | same | No |
+| A set, `[abc]` | macOS: yes | ? | No | Linux only. On macOS the brackets are matched as written, so the entry matches nothing useful | same | No |
+| Alternatives, `{a,b}` | Not documented | ? | No | Linux only, and only in an entry that also has `*`, `?` or `[` | same | No |
+| gitignore syntax (a bare name at any depth, `!` to negate) | Not in the sandbox lists. The `Read()` and `Edit()` permission rules use it and feed the sandbox; `!` is not documented | Not found | No | No. `**/name` does the "any depth" part; no negation | same | No. The filter files of ateam are gitignore-like, and a filter used by a sandbox must hold literal paths only |
+| When a glob is resolved on macOS | When a file is accessed (a Seatbelt regex) | Not documented | not applicable | When a file is accessed (a Seatbelt regex): a file created later is covered | same | not applicable |
+| When a glob is resolved on Linux | At launch | At launch, to a depth of `glob_scan_max_depth`: a file created later is not denied | not applicable | At launch, against the files that exist: a file created later is not covered. `dir/**` is the folder itself and has no such limit | same | not applicable |
+| A glob with no folder in front (`**/*.pem`) | Linux: skipped | Under `:workspace_roots` | not applicable | macOS: any place. Linux: the working folder only | same | not applicable |
+| A path that does not exist yet | Linux: no effect, except an entry marked `literal` in a deny | ? | Ignored with a warning, **run** | macOS: yes. Linux: a mount needs the path | same; a missing carve-out in an existing denied folder refuses the start (read) or warns (write) | See "A protected path that does not exist yet" above |
+| An allow inside a deny | Reads: the narrower path wins. Writes: the deny wins | The more specific entry wins; at the same path `deny`, then `write`, then `read` | A grant plus `bypass_protection` on the same path | No: the deny wins | A literal path only. A glob in an allow list never reopens | Yes: ateam writes what the backend needs |
+| A glob deny reopened | ? | ? | not applicable | No | By a literal allow that the glob matches. A glob that does not match it still applies under it | not applicable |
+
+### When a path is resolved
+
+Two moments:
+
+- **At launch**: the tool reads the entry once, when the sandbox starts, and turns it into something fixed. What happens to the files afterwards does not change the rule.
+- **At each access**: the kernel compares the path of every file operation with the rule. A file created after the launch is covered.
+
+The mechanism decides, not the tool. Seatbelt (macOS) keeps the rule as text, a path or a regex, and compares at each access. Mounts and Landlock (Linux) are attached at launch to files that exist.
+
+What "launch" means differs: the Claude sandbox and Codex start a sandbox for each command the agent runs, so their launch-time steps are redone at every command and see the files made by earlier ones. nono and fence, as ateam uses them, wrap the whole session: launch is once, before the agent starts.
+
+| | `~`, variables, a relative path | A link in the entry | Does the path have to exist at launch | A literal rule is applied | A glob is applied | A path created after the launch |
+|---|---|---|---|---|---|---|
+| Claude sandbox, macOS | At launch | ? | Not documented | At each access | At each access | Covered, by the mechanism; not documented |
+| Claude sandbox, Linux | At launch | ? | Yes, doc: an entry for a missing path has no effect, except a deny marked `literal` | At launch (mounts) | At launch | Not covered within that command; the next command sees it |
+| Codex, macOS | At launch | ? | ? | At each access | At each access, doc: no scan is needed there | Covered, by the mechanism; not documented |
+| Codex, Linux | At launch | ? | ? | At launch (`bwrap`) | At launch, doc: when each sandboxed process starts, to a depth of `glob_scan_max_depth` | Not denied for that process, doc |
+| nono, macOS | At launch, doc: made absolute, `..` removed | Followed at launch, doc. A denied link: link and target closed, **run** | A grant: yes, **run**: a missing one is ignored with a warning. A deny: no, **run**: a missing protected path cannot be created | At each access | no globs | A deny covers it. A grant was dropped at launch |
+| nono, Linux | At launch | Followed at launch, doc | Yes: Landlock attaches a rule to an existing file or folder | At launch | no globs | Under a granted folder: covered. The home listed entry by entry: a new entry is not readable |
+| fence, macOS (both) | At launch, src | Followed at launch when the path exists, src (`NormalizePath`); not for a glob. `/tmp` and `/var` are written in both spellings | No, src: the rule is text | At each access | At each access (a regex) | Covered. If it is a link made later, the rule holds the name and not the target |
+| fence, Linux (both) | At launch, src | Followed at launch, src. A mount cannot sit on a link: the target is hidden, the link stays readable | Yes for a mount. A missing deny is skipped; the fork refuses to start for a missing read carve-out and warns for a missing write carve-out | At launch (mounts, then Landlock) | At launch, src: expanded to the files that exist | Under a mounted folder: follows that folder. Matching a glob only: not covered |
+| ateam, before the backend | At launch: `~`, filter names, the places named by the variables of a terminal multiplexer | The working folder is resolved (`filepath.EvalSymlinks`); the entries of a profile are handed over as written | Checked at launch for the protected paths, which is how a missing one is reported | not applicable | no globs | The policy is planned once per launch and not revised |
+
+Consequences for ateam:
+
+- A profile and a filter used by a sandbox take literal paths only (`FilterSet.Paths`: "a sandbox rule names a path, without wildcard or type"). nono has nothing else, and that keeps one profile meaning the same thing under both backends.
+- Globs could be offered under fence only. The limits to say with them: a set and alternatives do not work on macOS; on Linux a file created after the launch is not covered, which matters for a deny (`**/*.env`); a glob never reopens a denied folder.
+- A deny by name at any depth ("every `.env`") has no nono form: on macOS nono writes Seatbelt rules, which could express it, but its profile has no key for a pattern.
+- A `fence.json` or a Claude settings file written by hand may hold globs; ateam does not write any.
+- On Linux a rule is fixed at launch, and ateam's launch is the whole session. A path a profile names must exist before the session starts; a secret file created during the session is closed only if it sits under a folder that was already closed.
+- On macOS a rule is text compared at each access, so a deny holds for a path created later. Links are followed once, at launch: a link created or redirected during the session is not followed by the rule.
+
 ## Network rules
 
 All three filter hosts with a proxy outside the sandbox and refuse direct connections. A program that ignores the proxy variables reaches nothing.
