@@ -392,9 +392,14 @@ Fix: a `Policy.Readable(path)` used in those places.
 The granted folder of a launch is the project root when inside a
 project, not the current folder (`sandbox_launch.go`). A place of an
 outside command has its own. So `./x` in a filter is under the project
-root. To decide: `--write ./out` typed in a subfolder. Proposed: a
-relative path on the command line is under the current folder, as in a
-shell; `./` in a filter or a profile is under the granted folder.
+root. Decided:
+- on the command line (`--read`, `--write`), a relative path is under
+  the current folder, as in a shell;
+- in a profile's `read_filter` or `write_filter`, `./x` is under the
+  granted folder: a profile is written once and used from anywhere in
+  the project;
+- the docs state both, and the launch summary prints the absolute path
+  each flag resolved to.
 
 ### Wildcards, corrections
 
@@ -551,7 +556,6 @@ profile of the same name as a whole, and does not merge with it.
 
 ### Still to settle
 
-- What `.` is on the command line.
 - Types and markers.
 
 ## Sandbox profiles: native and open (decided 2026-12-03)
@@ -589,8 +593,9 @@ The same pair for fence.
   or the sandbox's.
 - In every case ateam keeps its fixed protections: its own files, and
   the refusal of the home or `/` as working directory.
-- `sandbox/nono` and `sandbox/fence`, today's names: to decide whether
-  they stay as other names of `open`.
+- `sandbox/nono` and `sandbox/fence`, today's names, go. No backward
+  compatibility is needed anywhere in this work (owner): only test
+  cases use the sandbox profiles and filters so far.
 
 To do before the docs can say what `native` gives:
 - Today the code shapes both backends before any profile applies. nono:
