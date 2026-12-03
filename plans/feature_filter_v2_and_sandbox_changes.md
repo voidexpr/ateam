@@ -463,3 +463,95 @@ shell; `./` in a filter or a profile is under the granted folder.
   the home does (`nono why`, a `base/closed` suite).
 - Rule and mount limits: 500 and 5000 paths under Seatbelt and bwrap.
 - Does the fence fork grant its working folder on its own?
+
+## Filters inside profiles (decided 2026-12-03)
+
+This replaces parts of the sections above: the embedded filter files,
+the `read`, `write` and `exclude` lists, the same-path rule applied by
+ateam itself, and the two open cases of that rule (two profiles that
+disagree, a filter named in `exclude`).
+
+### Why
+
+- `use` exists twice: in a profile it names profiles, in a filter it
+  names filters. Both use names of the same shape (`a/b`), and
+  `agent/secrets` is a profile and a filter.
+- Most ateam filters are one or two lines, and the filter hierarchy
+  repeats the profile hierarchy.
+
+### The change
+
+```hcl
+profile "dev/go" {
+  read_filter  = "~/Library/Application Support/go"
+  write_filter = <<-EOF
+    ~/go/pkg
+    ~/{Library/Caches,.cache}/go-build
+  EOF
+}
+```
+
+- A profile has at most two filters, as text: `read_filter` and
+  `write_filter`. No `read`, `write` or `exclude` list.
+- A block has no version line and is version 2.
+- `read_filter`: an include is readable, an exclude is not.
+- `write_filter`: an include is writable, an exclude is not writable.
+  It has no effect on reads. (Today an exclude of a filter named in
+  `write` closes reads too.) A writable folder with a part that must
+  not be written can then be written in a profile; today that is a list
+  in the code, for the git files.
+- `use` in a profile names profiles. A `use NAME` line inside a filter
+  block names a filter, for the rare shared one. The place says which.
+  No filter has the name of a profile: refused.
+- Profile A uses profile B: A's read filter is treated as using B's
+  read filter, and the same for the write filters. The library then
+  applies its own rules: closest match, `contradiction`, overrides that
+  only reach down. ateam has no copy of the same-path rule.
+- `--read PATH` and `--write PATH` are `override include` lines of the
+  launch's own filters, which use the profile's.
+- One check stays in ateam: a path excluded by the read filter and
+  included by the write filter (the Keychains case). The library sees
+  the two filters apart.
+
+### Secrets and private files
+
+`agent/` is for an agent's own files (`agent/claude`, `agent/codex`,
+`agent/ateam`). What a sandbox closes moves to `sandbox/`:
+
+- `sandbox/secrets`: keys and credentials, which nearly everyone closes.
+  It keeps the external volumes, control sockets and multiplexer folders
+  that the `agent/secrets` profile holds today, unless they get a
+  profile of their own.
+- `sandbox/private-files`: personal folders (`~/Documents`, `~/Desktop`,
+  `~/Downloads`, `~/Dropbox`, shell histories), a personal choice. The
+  content of the default list is to choose.
+- `sandbox/nono` and `sandbox/fence` use both.
+
+The one place to set one's own list: a profile `sandbox/private-files`
+in `~/.ateam/ateam.hcl`, which replaces the built-in one as a whole.
+Every launch through the sandbox profiles picks it up. An `override`
+line is for an exception (one project that needs `~/Documents/specs`),
+not for defaults: an override only reaches down, so no single place
+could reach every launch with one.
+
+To verify: a profile defined in a later layer replaces a built-in
+profile of the same name as a whole, and does not merge with it.
+`CONFIG.md` says so for filters; not checked for profiles.
+
+### What it costs
+
+- The twelve embedded filter files fold into `defaults/ateam.hcl`.
+- `ateam filter list` and `filter show` shrink or go; `profile show`
+  prints the combined read and write filters.
+- A filter file of the same name in `~/.ateam/filters/` no longer
+  replaces a built-in list: a profile of the same name does, or an
+  override.
+- targy keeps a copy of the agent read rules: it compares with the
+  output of `profile show`, not with a filter file.
+
+### Still to settle
+
+- How a base is chosen, now that a profile can close the home with a
+  line of its read filter.
+- What `.` is on the command line.
+- Types and markers.
