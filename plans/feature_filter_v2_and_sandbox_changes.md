@@ -551,7 +551,53 @@ profile of the same name as a whole, and does not merge with it.
 
 ### Still to settle
 
-- How a base is chosen, now that a profile can close the home with a
-  line of its read filter.
 - What `.` is on the command line.
 - Types and markers.
+
+## Sandbox profiles: native and open (decided 2026-12-03)
+
+This replaces "Base profiles" and "Choosing a base" above: no
+`base/open`, no `base/closed`, no `base` attribute.
+
+```hcl
+profile "sandbox/nono/native" {
+  container = "nono"
+}
+
+profile "sandbox/nono/open" {
+  use          = ["sandbox/nono/native", "sandbox/secrets", "sandbox/private-files"]
+  read_filter  = "~"
+  write_filter = "."
+}
+```
+
+The same pair for fence.
+
+- `native`: the sandbox as it comes. ateam adds no file rule of its own.
+  Not the same under nono and under fence: that is its purpose. The
+  docs say what each one gives.
+- `open`: today's behaviour, forced. The home readable except secrets
+  and private files, the working directory writable. The same under
+  both backends, so one can switch.
+- A profile tuned for one workplace starts from `native` and adds what
+  it needs.
+- Why this shape: profile lists and filters only add, so the smallest
+  profile is the starting point and the others build on it. No override
+  and no attribute is needed to choose between a closed and an open
+  home.
+- Why "native" and not "default": "default" does not say whose, ateam's
+  or the sandbox's.
+- In every case ateam keeps its fixed protections: its own files, and
+  the refusal of the home or `/` as working directory.
+- `sandbox/nono` and `sandbox/fence`, today's names: to decide whether
+  they stay as other names of `open`.
+
+To do before the docs can say what `native` gives:
+- Today the code shapes both backends before any profile applies. nono:
+  the home is granted, nono's own blocks that the profile does not
+  exclude are lifted, a flag grants the working directory. fence: reads
+  are denied by default by a setting ateam turns on, then the home is
+  granted. All of that moves into `open`, or goes.
+- Measure what each backend grants with nothing added (the probes
+  listed above). What fence does without the deny-reads setting was not
+  checked.
