@@ -9,6 +9,21 @@ The syntax change itself is specified in
 the spec, `~/projects/targy/plans/spec_filter_syntax.md`). This file is
 about what it means for ateam.
 
+## How to read this file
+
+It was written in three passes, and a later section replaces an earlier
+one where they differ:
+1. the first plan (down to "Open points");
+2. "After the review (2026-12-02)": corrections from a review against
+   the code;
+3. "Filters inside profiles" and "Sandbox profiles: native and open"
+   (2026-12-03): decisions that replace the `read`, `write` and
+   `exclude` lists, the embedded filter files, the base profiles and
+   the same-path rule applied by ateam.
+
+No backward compatibility is needed: only test cases use the sandbox
+profiles and filters so far.
+
 ## Summary of the syntax change
 
 - Three anchors: `./x` under the root the caller gives, `~/x` under the
@@ -272,12 +287,7 @@ with targy.
 
 ## Open points
 
-- Wildcards: what each backend tolerates.
-- Types and markers in a sandbox filter, now that the matcher expands.
-- The git option: last stage.
-- Two filters of one profile that disagree on a path; which exact reopenings become a longer path.
-- The review of the special cases of `use`, in progress with the owner
-  on the autoversion side: its result may change the points above.
+See "Still to settle" at the end: the list there is the current one.
 
 ## After the review (2026-12-02)
 
@@ -428,18 +438,31 @@ root. Decided:
 
 ### Types and markers in a sandbox filter
 
-- `f:` or `d:` on a wildcard rule: works. The entry exists at launch and
-  its type is known.
-- `f:` or `d:` on a literal rule: proposed, refused. `exclude f:./.env`
-  gives nothing when the file is absent at launch, which breaks "a
-  literal path always holds".
-- `marker:` and `xattr:` rules: proposed, refused.
-  - They have no path, so each needs a walk of the whole tree.
-  - A command can delete a marker in a writable folder: the folder is
-    open at the next launch.
-  - The filter rules keep the marker file itself: one more carve-out per
+Decided 2026-12-03:
+
+| In a sandbox filter | What ateam does |
+|---|---|
+| `f:` or `d:` on a wildcard rule | accepted |
+| `f:` or `d:` on a literal path | refused, an error when the profile loads |
+| `marker:` rule | ignored, with a warning that says why |
+| `xattr:` rule | ignored, with a warning that says why |
+
+- A type on a wildcard rule works: the entry exists at launch and its
+  type is known.
+- A type on a literal path is refused: `exclude f:./.env` gives nothing
+  when the file is absent at launch, which breaks "a literal path always
+  holds".
+- Markers, the reasons the warning gives:
+  - a marker rule has no path, so it needs a walk of the whole tree;
+  - a command can delete a marker in a folder it can write, and the
+    folder is open at the next launch;
+  - the filter rules keep the marker file itself, one more carve-out per
     folder.
-  - The attribute that matters means "not backed up", not "secret".
+- Attributes, the reasons the warning gives: the same walk, and the
+  attribute in use means "not backed up", which says nothing about what
+  a sandbox should hide.
+- A warning and not an error, so a filter shared with a backup still
+  loads.
 
 ### Smaller points
 
@@ -556,7 +579,16 @@ profile of the same name as a whole, and does not merge with it.
 
 ### Still to settle
 
-- Types and markers.
+- The git option: the last stage. Two needs: reach the `.git` of a
+  parent folder or of a worktree's repository; keep hooks from running
+  or being written.
+- The default content of `sandbox/private-files`.
+- To verify in the code: a profile of a later layer replaces a built-in
+  profile of the same name as a whole.
+- What `native` gives under each backend, and the other probes listed
+  above (renames, rule and mount limits).
+- The limit on entries visited by a wildcard walk: its value.
+- targy: how it compares its copy of the agent read rules with ateam's.
 
 ## Sandbox profiles: native and open (decided 2026-12-03)
 
