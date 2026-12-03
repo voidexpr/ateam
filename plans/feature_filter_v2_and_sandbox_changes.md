@@ -546,13 +546,25 @@ profile "dev/go" {
 `agent/` is for an agent's own files (`agent/claude`, `agent/codex`,
 `agent/ateam`). What a sandbox closes moves to `sandbox/`:
 
-- `sandbox/secrets`: keys and credentials, which nearly everyone closes.
-  It keeps the external volumes, control sockets and multiplexer folders
-  that the `agent/secrets` profile holds today, unless they get a
-  profile of their own.
-- `sandbox/private-files`: personal folders (`~/Documents`, `~/Desktop`,
-  `~/Downloads`, `~/Dropbox`, shell histories), a personal choice. The
-  content of the default list is to choose.
+- `sandbox/secrets`, what nearly everyone closes:
+  - keys and credentials, as in `agent/secrets` today;
+  - shell histories: they often hold tokens typed on a command line;
+  - app data that holds logins: browsers, password managers, and on
+    macOS `~/Library/{Application Support,Containers,Group Containers,
+    Preferences,Cookies,Safari,Accounts,Keychains}`; the Linux
+    equivalents of today's list;
+  - the external volumes, control sockets and multiplexer folders that
+    the `agent/secrets` profile holds today, unless they get a profile
+    of their own.
+- `sandbox/private-files`, personal content, a personal choice. The
+  default list (decided 2026-12-03):
+  - `~/Documents`, `~/Desktop`, `~/Downloads`;
+  - `~/Pictures`, `~/Movies`, `~/Music` (new: not closed today);
+  - cloud folders: `~/Dropbox`, `~/.dropbox`, `~/Library/CloudStorage`,
+    `~/Library/Mobile Documents`;
+  - `~/Library/{Mail,Messages,Calendars}`, and Thunderbird's folders.
+- A project that lives under one of these folders still works: the
+  granted folder is a longer path than the exclude.
 - `sandbox/nono` and `sandbox/fence` use both.
 
 The one place to set one's own list: a profile `sandbox/private-files`
@@ -582,7 +594,6 @@ profile of the same name as a whole, and does not merge with it.
 - The git option: the last stage. Two needs: reach the `.git` of a
   parent folder or of a worktree's repository; keep hooks from running
   or being written.
-- The default content of `sandbox/private-files`.
 - To verify in the code: a profile of a later layer replaces a built-in
   profile of the same name as a whole.
 - What `native` gives under each backend, and the other probes listed
