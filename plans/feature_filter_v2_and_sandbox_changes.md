@@ -421,8 +421,13 @@ root. Decided:
   in the filter rules, the deny wins in the backends. ateam decides
   before the backend, and keeps where each path came from.
 - The limits count results, not the cost of the walk: `./**` walks
-  `node_modules`, `~/Library/**` passes the `**` check. Added: a limit
-  on the entries visited, an error when reached. Value to choose.
+  `node_modules`, `~/Library/**` passes the `**` check. Decided
+  2026-12-03, a second limit, on the entries a walk visits:
+  - a warning above 10,000 entries visited, an error above 100,000;
+  - a count and not a time: the same on every run for the same tree;
+  - one profile attribute raises it, like the one for results;
+  - the launch summary prints the entries visited and the time the walk
+    took.
 - The count is over the whole policy, not per filter: that is what the
   backend receives.
 - `Build` runs for the launch, each outside place, `probe` and
@@ -574,9 +579,11 @@ line is for an exception (one project that needs `~/Documents/specs`),
 not for defaults: an override only reaches down, so no single place
 could reach every launch with one.
 
-To verify: a profile defined in a later layer replaces a built-in
-profile of the same name as a whole, and does not merge with it.
-`CONFIG.md` says so for filters; not checked for profiles.
+Checked in `CONFIG.md` ("the nearer layer wins per attribute"): a
+profile redeclared in a later layer overrides only the attributes it
+writes. A `sandbox/private-files` in `~/.ateam/ateam.hcl` that sets
+`read_filter` replaces the built-in list as a whole and changes nothing
+else of the profile. That is the behaviour wanted.
 
 ### What it costs
 
@@ -594,11 +601,8 @@ profile of the same name as a whole, and does not merge with it.
 - The git option: the last stage. Two needs: reach the `.git` of a
   parent folder or of a worktree's repository; keep hooks from running
   or being written.
-- To verify in the code: a profile of a later layer replaces a built-in
-  profile of the same name as a whole.
 - What `native` gives under each backend, and the other probes listed
   above (renames, rule and mount limits).
-- The limit on entries visited by a wildcard walk: its value.
 - targy: how it compares its copy of the agent read rules with ateam's.
 
 ## Sandbox profiles: native and open (decided 2026-12-03)
