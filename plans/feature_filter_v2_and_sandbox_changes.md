@@ -367,19 +367,57 @@ at launch. So ateam finds them and generates the rules.
 3. Kept from today: the refusal to rename a folder above a protected
    path, and the comparison after the command.
 
+Defaults (decided 2026-12-03):
+- `sandbox/BACKEND/native`: `git_restriction = "none"`. ateam adds
+  nothing there.
+- `sandbox/BACKEND/open`: `hook-planting-protection`, today's behaviour.
+- `git_restriction_allow_worktree`: false in both. Opening a folder
+  outside the granted one is a wider grant: a profile asks for it.
+- With false, a launch from a worktree or from a subfolder of a
+  repository reads and writes the working files and cannot commit. The
+  launch summary says so.
+
 Later, as one more layer and not in place of the rules: git as an
 outside command with a sandbox of its own (`@ PROFILE`), so only git
 writes the git folder. The agent chooses git's arguments, so that
 sandbox needs the same protected paths.
 
+### An alternative design, to discuss later
+
+The owner's idea: model git at a higher level, as capabilities a profile
+lists, in place of the two attributes above.
+
+```hcl
+capabilities = ["git-write"]
+```
+
+| Capability | Reach |
+|---|---|
+| `git-read`, `git-write` | The repository or the worktree, whichever the granted folder is in |
+| `git-repo-read`, `git-repo-write` | A repository only (a `.git` folder) |
+| `git-worktree-read`, `git-worktree-write` | A worktree only (a `.git` file and the repository it points to) |
+
+- The default form covers a repository or a worktree; the other two are
+  narrower.
+- `read` is the git folder readable; `write` lets a command commit.
+- Not designed yet: how hooks are handled under each capability (the
+  planting protection, hooks not running), what a launch with no git
+  capability gets, and whether capabilities add up through `use` like
+  filters.
+- What it would change: a profile says what a command may do with git,
+  and ateam derives the paths, where `git_restriction` says what is
+  closed. The detection and the generated rules above serve both
+  designs.
+- `capabilities` could later hold other things a filter cannot express
+  (a terminal multiplexer, a container engine's socket).
+
 ### Open
 
+- Which of the two designs: the attributes or the capabilities.
 - A fourth value, `hook-disallowed`: hooks do not run inside the
   sandbox, as one more layer. File rules cannot enforce it; ateam can
   set git's environment so hooks are skipped, which a command can undo.
   An idea of the owner, kept open.
-- Which value each built-in profile sets, and the default of the second
-  attribute.
 - A submodule or a nested repository created during the session: its
   `config` and `hooks` are not among the generated rules. The comparison
   after the command could cover them.
