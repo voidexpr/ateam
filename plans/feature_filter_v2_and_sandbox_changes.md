@@ -408,8 +408,12 @@ capabilities = ["git-write"]
   and ateam derives the paths, where `git_restriction` says what is
   closed. The detection and the generated rules above serve both
   designs.
-- `capabilities` could later hold other things a filter cannot express
-  (a terminal multiplexer, a container engine's socket).
+- The owner's view (2026-12-03): the design is likely to end up around
+  named capabilities. A capability is a higher level name for something
+  that needs discovery at launch: git, a terminal multiplexer, Docker.
+  Naming one sets up, together, the outside commands, the read and write
+  filter rules and whatever special code the case needs. A profile then
+  lists capabilities for those, and filters for plain paths.
 
 ### Open
 
