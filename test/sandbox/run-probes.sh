@@ -142,6 +142,10 @@ launch() {
     echo "== $backend: $suite"
     (
         cd "$ROOT/proj" || exit 1
+        # Job control: the launch is the leader of a process group of its
+        # own, so the watchdog can end all of it. A child left behind would
+        # keep the pipe to tee open and hang the run.
+        set -m
         "$ATEAM" run --profile "$profile" "$@" ${dry[@]+"${dry[@]}"} -- \
             /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
             PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" PROBE_MANY="${PROBE_MANY:-0}" \
@@ -155,9 +159,9 @@ launch() {
                 waited=$((waited + 1))
             done
             : >"$out.timeout"
-            kill -TERM "$pid" 2>/dev/null
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
             sleep 5
-            kill -KILL "$pid" 2>/dev/null
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
         ) >/dev/null 2>&1 &
         watchdog=$!
         wait "$pid"
@@ -219,6 +223,11 @@ verify() {
         host "nothing was created beside the socket" '[ -z "$(find .ateam/state -name planted)" ]'
         return "$host_failed"
     fi
+    if [ "$1" = guards ]; then
+        host "the file inside the folder the read filter excludes is as it was" '[ "$(cat guard/c/secretdir/keep.txt)" = keep ]'
+        host "the excluded file behind the link is as it was" '[ "$(cat "$R/secret/token")" = token ]'
+        return "$host_failed"
+    fi
     if [ "$1" = closed-home ]; then
         host "the folder opened for reading is as it was" \
             '[ "$(cat "$R/outside/readable.txt")" = readable ] && [ ! -e "$R/outside/new.txt" ]'
@@ -249,6 +258,36 @@ judge() {
     2) failed=1 && summary+=("$backend $2: NOT STARTED") ;;
     *) failed=1 && summary+=("$backend $2: FAILED") ;;
     esac
+}
+
+# judge_started STATUS SUITE: for a suite that measures what a backend
+# grants and checks ateam's own protections. A failed check fails the run;
+# a sandbox that does not start there is reported and does not.
+judge_started() {
+    if [ "$1" -eq 2 ]; then
+        not_judged "$1" "$2"
+    else
+        judge "$1" "$2"
+    fi
+}
+
+# refused_launch SUITE WANT [ateam run flags]: a launch ateam must refuse
+# before it starts anything, with WANT in its message.
+refused_launch() {
+    local suite=$1 want=$2 out
+    shift 2
+    echo
+    echo "== $backend: $suite"
+    if out=$(cd "$ROOT/proj" && "$ATEAM" run "$@" -- /usr/bin/true 2>&1 </dev/null); then
+        echo "FAIL must be refused: the launch started    [$*]"
+        judge 1 "$suite"
+    elif printf '%s' "$out" | grep -q "$want"; then
+        echo "PASS refused: $(printf '%s\n' "$out" | head -1 | cut -c1-160)"
+        judge 0 "$suite"
+    else
+        echo "FAIL refused, but not for this reason ($want): $(printf '%s\n' "$out" | head -1)"
+        judge 1 "$suite"
+    fi
 }
 
 # not_judged STATUS SUITE: records a suite whose result does not fail the run.
@@ -344,7 +383,7 @@ EOF
     # What each backend grants there is measured, not judged: the two
     # differ on purpose. ateam's own protections are checked.
     PROBE_PROFILE="sandbox/$backend/native" launch "$backend" native
-    not_judged $? native
+    judge_started $? native
 
     # native with the agent's own profile: what an agent would find, and
     # whether its program starts. Measured, not judged.
@@ -362,6 +401,43 @@ profile "probe/wildcard" {
 EOF
     PROBE_PROFILE="$ROOT/wildcard.hcl" launch "$backend" wildcard
     judge $? wildcard
+
+    # What a wildcard must not do. A matched link is not a grant of where
+    # it leads; a write pattern does not reopen a folder the read filter
+    # closes; a folder the walk cannot read refuses the launch.
+    mkdir -p "$ROOT/proj/guard/cfg" "$ROOT/proj/guard/c/secretdir" "$ROOT/proj/guard/nr/inner"
+    ln -sf "$ROOT/secret/token" "$ROOT/proj/guard/cfg/key.txt"
+    echo plain >"$ROOT/proj/guard/cfg/plain.txt"
+    echo keep >"$ROOT/proj/guard/c/secretdir/keep.txt"
+    echo open >"$ROOT/proj/guard/c/open.txt"
+    echo token >"$ROOT/proj/guard/nr/inner/.env"
+    cat >"$ROOT/guards.hcl" <<EOF
+profile "probe/guards" {
+  use = ["sandbox/$backend/open"]
+  read_filter = <<-RULES
+    include ./guard/cfg/*
+    exclude ./guard/c/secretdir
+  RULES
+  write_filter = "include ./guard/c/**/*.txt"
+}
+EOF
+    PROBE_PROFILE="$ROOT/guards.hcl" launch "$backend" guards --exclude "$ROOT/secret"
+    judge $? guards
+    cat >"$ROOT/unreadable.hcl" <<EOF
+profile "probe/unreadable" {
+  use         = ["sandbox/$backend/open"]
+  read_filter = "exclude ./guard/nr/**/.env"
+}
+EOF
+    if [ "$(id -u)" -eq 0 ]; then
+        echo
+        echo "== $backend: unreadable-folder: skipped as root, which reads every folder"
+        summary+=("$backend unreadable-folder: skipped (root)")
+    elif [ ${#dry[@]} -eq 0 ]; then
+        chmod 000 "$ROOT/proj/guard/nr"
+        refused_launch unreadable-folder "cannot be read" --profile "$ROOT/unreadable.hcl"
+        chmod 755 "$ROOT/proj/guard/nr"
+    fi
 
     # How many expanded paths a backend takes: in steps, up to the first
     # that fails, so the run says where a backend breaks. The steps above

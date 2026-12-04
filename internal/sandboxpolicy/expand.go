@@ -1,6 +1,7 @@
 package sandboxpolicy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -33,32 +34,44 @@ const (
 type Walks struct {
 	mu    sync.Mutex
 	lists map[string][]walkEntry
+	errs  map[string]error
 }
 
 type walkEntry struct {
 	name string
 	dir  bool // a folder; a link to a folder is not one: links are not followed
+	link bool // a symbolic link
 }
 
 // NewWalks returns an empty set of listings.
 func NewWalks() *Walks { return &Walks{lists: map[string][]walkEntry{}} }
 
 // list returns the entries of dir, sorted by name; none for a folder that
-// cannot be read.
-func (w *Walks) list(dir string) []walkEntry {
+// does not exist. A folder that is there and cannot be read is an error:
+// a rule could match inside it, and a walk that skipped it would leave
+// those paths uncovered without saying so.
+func (w *Walks) list(dir string) ([]walkEntry, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if entries, ok := w.lists[dir]; ok {
-		return entries
+		return entries, w.errs[dir]
 	}
 	var entries []walkEntry
-	if read, err := os.ReadDir(dir); err == nil {
-		for _, e := range read {
-			entries = append(entries, walkEntry{name: e.Name(), dir: e.IsDir()})
-		}
+	read, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	for _, e := range read {
+		entries = append(entries, walkEntry{name: e.Name(), dir: e.IsDir(), link: e.Type()&os.ModeSymlink != 0})
 	}
 	w.lists[dir] = entries
-	return entries
+	if err != nil {
+		if w.errs == nil {
+			w.errs = map[string]error{}
+		}
+		w.errs[dir] = err
+	}
+	return entries, err
 }
 
 // Expansion is what one wildcard rule became at a launch.
@@ -69,6 +82,11 @@ type Expansion struct {
 	InRead  bool
 	Include bool
 	Paths   []string // what it matched, none when it matches nothing now
+	// Links are the symbolic links an include matched: skipped. Closed
+	// are its matches at or under a path the read filter excludes: skipped
+	// too (a write include).
+	Links  []string
+	Closed []string
 }
 
 // WalkStats says what the expansion of a launch cost.
@@ -122,7 +140,15 @@ func depth(rel string) int {
 //     ("kept") says nothing here.
 //   - A folder that is left out is entered only where an include can
 //     match below it.
-//   - Links are not followed: a link is an entry, matched by its name.
+//   - Links are not followed: a link is an entry, matched by its name. An
+//     exclude closes a matched link and where it leads. An include never
+//     grants through a link: a matched link is skipped and said, or a
+//     command that can write the folder would plant a link to ~/.ssh for
+//     the next launch.
+//   - A folder the walk cannot read refuses the launch: what is in it
+//     would be left uncovered, and the command could open it again.
+//   - A matched name with a control character (a newline) is refused: it
+//     would break the lines that list it.
 func (s *side) expand(rules *filterrules.Rules, wild []*filterrules.Rule, walks *Walks, maxEntries int) error {
 	started := time.Now()
 	tree := rules.BindWith(filterrules.NoLookups)
@@ -149,7 +175,20 @@ func (s *side) expand(rules *filterrules.Rules, wild []*filterrules.Rule, walks 
 	}
 	var visit func(rel string, dir *filterrules.Dir) error
 	visit = func(rel string, dir *filterrules.Dir) error {
-		for _, entry := range walks.list("/" + rel) {
+		entries, err := walks.list("/" + rel)
+		if err != nil {
+			rule := wild[0]
+			if at := slices.IndexFunc(wild, func(w *filterrules.Rule) bool { return w.CanMatchBelow(rel) }); at >= 0 {
+				rule = wild[at]
+			}
+			src := rule.Source()
+			cause := err
+			if inner := errors.Unwrap(err); inner != nil {
+				cause = inner
+			}
+			return fmt.Errorf("%s (%s): the folder /%s cannot be read (%v): what the rule matches inside it would not be covered. Make it readable, or write a rule that does not look into it", src.Rule, s.where(src), rel, cause)
+		}
+		for _, entry := range entries {
 			if s.walk.Entries++; s.walk.Entries > maxEntries {
 				return fmt.Errorf("the wildcard rules visit more than %d entries (under /%s): write a narrower folder in front of the wildcard, or raise wildcard_max_entries in the profile", maxEntries, rel)
 			}
@@ -168,9 +207,35 @@ func (s *side) expand(rules *filterrules.Rules, wild []*filterrules.Rule, walks 
 			if rule := decision.Rule; rule != nil && !rule.Literal() && decision.Level == depth(child) {
 				if e, ok := found[rule]; ok {
 					src := rule.Source()
+					if strings.ContainsFunc(entry.name, func(c rune) bool { return c < 32 || c == 0x7f }) {
+						return fmt.Errorf("%s (%s): it matches %q, a name with a control character: rename the entry, or write a narrower rule", src.Rule, e.Where, "/"+child)
+					}
+					if entry.link && e.Include {
+						e.Links = append(e.Links, "/"+child)
+						continue
+					}
 					e.Paths = append(e.Paths, "/"+child)
 					s.rules = append(s.rules, FilterRule{Include: e.Include, Path: "/" + child, Written: src.Rule, Source: e.Source,
 						Line: src.Line, Where: e.Where, Expanded: true})
+				}
+			}
+			// An override include of the write filter (a --write) counts in
+			// the read filter: on the path of a match it wins, as a rule
+			// written for the path does, and that is listed.
+			if rule := decision.Rule; rule != nil && rule.Literal() && rule.Kind == filterrules.Include && decision.Level == depth(child) && s.injected(rule.Source()) {
+				by := rule.Source()
+				launch, isLaunch := s.launch[by.Rule]
+				text := s.where(by)
+				if by.Group != "" {
+					text = by.Rule + " (" + text + ")"
+				}
+				for _, w := range wild {
+					if _, ok := found[w]; ok && w.Kind == filterrules.Exclude && w.Matches(child, entry.dir) {
+						src := w.Source()
+						s.replaced = append(s.replaced, Replacement{By: text, Launch: by.Group == "", Flag: by.Group == "" && isLaunch && launch.Flag != "",
+							Rule: src.Rule + " on /" + child, Where: s.label() + ", " + atLine(sourceOf(src.Group, "the launch"), src.Line),
+							Path: "/" + child, Exclude: true, InRead: true})
+					}
 				}
 			}
 			if !entry.dir {

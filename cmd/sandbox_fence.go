@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -134,11 +135,17 @@ func checkFenceCommandSize(wrapped string, env []string, expanded int) error {
 	if size <= limit-argMargin {
 		return nil
 	}
+	return fenceTooLarge(size, limit, expanded, "")
+}
+
+// fenceTooLarge is the refusal of a launch whose command line does not
+// fit. about says the size is computed, not measured.
+func fenceTooLarge(size, limit, expanded int, about string) error {
 	paths := "its rules"
 	if expanded > 0 {
 		paths = fmt.Sprintf("the %d paths its wildcard rules match", expanded)
 	}
-	return fmt.Errorf("fence on macOS: the sandbox profile of this launch does not fit on a command line: %d bytes with the environment, and this system accepts %d (kern.argmax, with %d kept free).\n"+
+	return fmt.Errorf("fence on macOS: the sandbox profile of this launch does not fit on a command line: "+about+"%d bytes with the environment, and this system accepts %d (kern.argmax, with %d kept free).\n"+
 		"fence passes the profile as an argument of sandbox-exec, and each path of the policy is several rules of it: %s are too many.\n"+
 		"This limit is the backend's on this system, below wildcard_max_paths: write narrower wildcard rules (a literal folder first, a name instead of a pattern), or use the nono backend",
 		size, limit, argMargin, paths)
@@ -156,11 +163,12 @@ const fenceTagged = 100
 // is what follows the first "--". unknownCommand: the command is added
 // later (an unattended run's agent), and the longest tag is assumed.
 //
-// It starts nothing but fence's own proxies, for the time of the check.
-// Where they cannot start (inside another sandbox), the check is left to
-// fence-exec, which makes it again on the real command line.
+// Nothing is started for it: the size is computed from the configuration
+// (estimateFenceCommand), since only a running fence renders its profile.
+// fence-exec checks again, on the command line it is about to run.
 func checkFenceLaunchSize(policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, configFile string, full []string, unknownCommand bool) error {
-	if cc.Type != runtime.ContainerTypeFence || policy.Walk.Paths == 0 || argMax() == 0 {
+	limit := argMax()
+	if cc.Type != runtime.ContainerTypeFence || policy.Walk.Paths == 0 || limit == 0 {
 		return nil
 	}
 	cfg, err := loadFenceConfig(configFile)
@@ -174,16 +182,79 @@ func checkFenceLaunchSize(policy *sandboxpolicy.Policy, cc *runtime.ContainerCon
 	if unknownCommand {
 		command += strings.Repeat("x", fenceTagged)
 	}
-	manager := fence.NewManager(cfg, false, false)
-	defer manager.Cleanup()
-	if err := manager.Initialize(); err != nil {
+	size := estimateFenceCommand(cfg, command, fenceEnv(os.Environ()))
+	if size <= limit-argMargin {
 		return nil
 	}
-	wrapped, err := manager.WrapCommandInDir(command, policy.WorkDir)
-	if err != nil {
-		return nil
+	return fenceTooLarge(size, limit, policy.Walk.Paths, "about ")
+}
+
+// macOSAliases are the folders macOS knows by two names: fence writes a
+// rule for each.
+var macOSAliases = [][2]string{{"/tmp", "/private/tmp"}, {"/var", "/private/var"}, {"/etc", "/private/etc"}}
+
+// estimateFenceCommand computes the size of the command line fence builds
+// on macOS for cfg and command, with env: the Seatbelt profile, which is
+// one argument of sandbox-exec. It follows how the fork writes the
+// profile (GenerateSandboxProfile): one rule per path and operation, each
+// carrying the path and a tag made of the first characters of the
+// command; for a denied path also a rule against its removal, and one per
+// folder above it. It is an estimate: a test compares it with what fence
+// renders.
+func estimateFenceCommand(cfg *fence.Config, command string, env []string) int {
+	tag := len("CMD64__END") + base64.StdEncoding.EncodedLen(min(len(command), fenceTagged)) + 16
+	rule := func(path string) int { return len(strconv.Quote(path)) + tag + 56 }
+	spellings := func(path string) []string {
+		for _, alias := range macOSAliases {
+			short, long := alias[0], alias[1]
+			switch {
+			case path == long || strings.HasPrefix(path, long+"/"):
+				return []string{path, short + path[len(long):]}
+			case path == short || strings.HasPrefix(path, short+"/"):
+				return []string{path, long + path[len(short):]}
+			}
+		}
+		return []string{path}
 	}
-	return checkFenceCommandSize(wrapped, fenceEnv(os.Environ()), policy.Walk.Paths)
+	fs := cfg.Filesystem
+	const fixed = 12 << 10 // the rules that do not depend on the configuration
+	size := fixed + 2*len(command)
+	for _, entry := range env {
+		size += len(entry) + 1 + 8
+	}
+	denied := func(paths []string, ops int) {
+		above := map[string]bool{}
+		for _, path := range paths {
+			for _, spelling := range spellings(path) {
+				size += (ops + 1) * rule(spelling)
+				for dir := filepath.Dir(spelling); dir != "/" && dir != "." && !above[dir]; dir = filepath.Dir(dir) {
+					above[dir] = true
+					size += rule(dir)
+				}
+			}
+		}
+	}
+	ops := 1
+	if fs.DefaultDenyRead {
+		ops = 3
+	}
+	denied(fs.DenyRead, ops)
+	denied(fs.DenyWrite, 1)
+	// An allow inside a deny is a carve-out: its rules, and the denies of
+	// what stays closed inside it, come once more.
+	allowed := func(paths, denies []string, ops int) {
+		for _, path := range paths {
+			for _, spelling := range spellings(path) {
+				size += rule(spelling)
+				if slices.ContainsFunc(denies, func(deny string) bool { return sandboxpolicy.Within(path, deny) }) {
+					size += 2 * ops * rule(spelling)
+				}
+			}
+		}
+	}
+	allowed(fs.AllowRead, fs.DenyRead, ops)
+	allowed(fs.AllowWrite, fs.DenyWrite, 2)
+	return size
 }
 
 // fenceTempDir is the temporary folder fence lets a command write, the

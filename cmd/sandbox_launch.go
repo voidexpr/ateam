@@ -515,6 +515,9 @@ func (p *launchPlan) describe(w io.Writer) {
 			fmt.Fprintf(w, "outside in %s: a %s sandbox of its own; writable %s; network %s\n", where, place.container.Type,
 				strings.Join(pathsOfRules(place.policy.Write), ", "),
 				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))
+			for _, warning := range place.policy.Warnings {
+				fmt.Fprintf(w, "WARNING    outside in %s: %s\n", where, warning)
+			}
 		}
 	}
 	if p.broker != nil && len(p.broker.names) > 0 {
@@ -602,6 +605,21 @@ func warnFilters(w io.Writer, policy *sandboxpolicy.Policy, all bool) {
 	}
 	for _, warning := range policy.Warnings {
 		fmt.Fprintf(w, "ateam: warning: %s\n", warning)
+	}
+}
+
+// warnPlaces says the warnings of the filters of each place an outside
+// command runs in: a place has a profile and a policy of its own.
+func warnPlaces(w io.Writer, outside *outsideBroker) {
+	if outside == nil {
+		return
+	}
+	for _, where := range slices.Sorted(maps.Keys(outside.places)) {
+		if place := outside.places[where]; place.policy != nil {
+			for _, warning := range place.policy.Warnings {
+				fmt.Fprintf(w, "ateam: warning: outside in %s: %s\n", where, warning)
+			}
+		}
 	}
 }
 
@@ -710,6 +728,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 		return syscall.Exec(argv[0], argv, os.Environ())
 	}
 	warnFilters(os.Stderr, plan.policy, false)
+	warnPlaces(os.Stderr, plan.broker)
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}

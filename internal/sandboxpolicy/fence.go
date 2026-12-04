@@ -129,6 +129,9 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	if goos != "darwin" && goos != "linux" {
 		return nil, fmt.Errorf("the fence backend supports macOS and Linux (this is %s)", goos)
 	}
+	if err := p.checkRenderable(); err != nil {
+		return nil, err
+	}
 	writable := slices.Clone(p.Writable())
 	var sealed []Rule
 	if goos == "linux" {

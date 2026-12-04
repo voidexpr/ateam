@@ -853,7 +853,13 @@ profile "myproject" {
 - The walk starts at the literal folder in front of the first wildcard: `./secrets/*.pem` lists `./secrets` only.
 - The rules decide each entry as they do for a backup: the closest rule wins, and on one path a rule written for that path wins over what a wildcard matched, in the same filter or in the other one. Of two wildcard matches on one path, across the two filters, the exclude wins.
 - An excluded folder is entered only where an include can match below it.
-- Links are not followed. A link is an entry, matched by its own name.
+- Links are not followed. A link is an entry, matched by its own name. An exclude that matches a link closes the link and where it leads. An include never grants through a link: a matched link is skipped, with a WARNING that names it. (A command that can write the folder would otherwise plant a link to `~/.ssh` for the next launch.)
+- A literal include follows a link, with three refusals: one that leads to the home or `/` in a `write_filter`, and one, in either filter, that leads into a path a filter excludes. The message shows the path written and the path it leads to. Write the real path if it is meant.
+- A folder the walk cannot read refuses the launch, naming the folder and the rule: what the rule matches inside would not be covered, and the command could open the folder again.
+- What a wildcard include of the `write_filter` matches at or under a path the `read_filter` excludes is skipped, with a WARNING: a pattern does not reopen a closed folder. A literal write include there still opens it.
+- What a wildcard include matches never opens one of ateam's own files; a rule written for the path does.
+- Matching is case-sensitive, as the filter rules define it, also on a volume that is not: `exclude ./**/.env` does not match `.ENV`. Write both when both can exist.
+- A matched name with a control character (a newline) is refused, and so is a path that is not valid UTF-8: the backend's file could not name it.
 - A wildcard that matches nothing is not an error. The launch summary lists it (`matches nothing now`).
 - An include wildcard in a `read_filter` counts as a read include even when it matches nothing: ateam then decides what is readable.
 - The launch summary prints each wildcard rule with the number of paths it matched, the entries visited and the time the walk took. `ateam profile show` lists the paths.
@@ -869,8 +875,9 @@ Limits, per launch and over both filters:
 
 - The attribute sets the error limit; the warning stays at a fifth of it for paths, a tenth for entries. The nearest profile wins, as for `model`.
 - The entries are counted, not timed: the result is the same on every run.
+- `**` directly under `~` or `/` is refused, and nothing else is: `~/*/**/x` is accepted and walks every folder of the home, bounded only by the entry limit.
 - Each matched path is a rule for the backend, and costs time at launch: under fence, planning took 1 s for 100 paths and 8 s for 300 on a Mac.
-- A backend may take fewer paths than these limits. fence on macOS carries its rules on a command line, which holds about 400 matched paths (at about 65 characters each; fewer with longer paths, half under `/tmp`): ateam measures it when the launch is planned and refuses a launch that would not fit, saying how many paths the wildcards produced. That limit is the backend's on that system, and `wildcard_max_paths` does not raise it: write narrower rules. fence on Linux refuses above about 800. nono: not measured. Measurements: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md#path-syntax-of-a-file-rule).
+- A backend may take fewer paths than these limits. fence on macOS carries its rules on a command line, which holds about 400 matched paths (at about 65 characters each; fewer with longer paths, half under `/tmp`): ateam computes its size when the launch is planned (nothing is started for it, `--dry-run` included; the launch itself measures again) and refuses a launch that would not fit, saying how many paths the wildcards produced. That limit is the backend's on that system, and `wildcard_max_paths` does not raise it: write narrower rules. fence on Linux refuses above about 800. nono: not measured. Measurements: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md#path-syntax-of-a-file-rule).
 
 The command line adds to the filters of a launch:
 
@@ -954,11 +961,16 @@ profile "sandbox/nono/open" {
 |---|---|
 | The folder granted to the launch is writable | The write filter includes `.`. Under nono that is `workdir.access = readwrite` and `--allow-cwd`; a read include of `.` alone gives `read` |
 | The home is readable | The read filter includes `~` |
-| fence denies reads by default | The read filter of the launch includes at least one path: ateam then decides what is readable. With no read include, reading is left to fence, which reads everything, and only the excludes are denied |
+| fence denies reads by default | The read filter of the launch holds at least one include as written: ateam then decides what is readable. With no read include, reading is left to fence, which reads everything, and only the excludes are denied |
 | nono's own blocks are lifted (shell startup files, `~/.npmrc`...) | A read or write rule covers the path and no nearer exclude does. Inside a grant that holds nono's own state (the home, `~/.local`) they are lifted path by path |
 | nono's `allow_parent_of_protected` | A rule grants a folder that holds nono's own state (`~/.nono`, `~/.local/state/nono`) |
 
 - One read include anywhere in the launch counts: a `--read PATH` on top of `sandbox/fence/native` closes every read that no rule grants.
+- The includes are counted as written, before the overrides are resolved. `--exclude ~` on `sandbox/fence/open` replaces the profile's only read include and ateam still decides: the home is closed and nothing else opens. `sandbox/fence/native --exclude X` stays native, less X. The same holds for the folder of the launch under nono: `--exclude .` closes it with a deny.
+- `--write PATH` and a `write_filter` are not read includes: `sandbox/fence/native --write .` leaves reading to fence.
+- A launch that leaves reading to fence says so: `WARNING no read rule: fence leaves every file readable, except what the profile and ateam close`, in the launch summary, in `ateam profile show` and on stderr at the launch. That is `sandbox/fence/native`, a profile with `container = "fence"` that does not use `open`, and a place of an outside command with such a profile.
+- On Linux fence filters no Unix socket. Under `native` the Docker socket and the session bus stay connectable, which undoes "writes nothing": a second WARNING says which control sockets are not closed. `sandbox/secrets` closes them.
+- For a configuration written before `native` and `open`: a profile that names a sandbox container (`container = "nono"` or `"fence"`) without using `sandbox/BACKEND/open` no longer gets the home and the working folder from the code. Add `use = ["sandbox/BACKEND/open"]`, or write what it reads and writes.
 - ateam's own protections hold in every case, `native` included: its own files, the profile files of the launch, the places of terminal multiplexers, links and their targets, the refusal of the home or `/` as the folder of the launch, no sandbox inside a sandbox.
 - Git: `.git/config` and `.git/hooks` are read-only wherever the folder is writable, and compared after the command in every case. Under `native` the folder is not writable, so there is nothing to close. A setting for git comes later.
 

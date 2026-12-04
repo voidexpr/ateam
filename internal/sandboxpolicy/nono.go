@@ -103,6 +103,9 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 	if goos != "darwin" {
 		return nil, fmt.Errorf("the nono backend supports macOS only for now (this is %s): on Linux nono refuses a deny inside a grant", goos)
 	}
+	if err := p.checkRenderable(); err != nil {
+		return nil, err
+	}
 	excluded := func(path string) bool {
 		return slices.ContainsFunc(p.Exclude, func(ex Rule) bool { return Within(path, ex.Path) })
 	}

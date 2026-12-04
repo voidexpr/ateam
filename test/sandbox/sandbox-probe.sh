@@ -13,6 +13,8 @@
 #   native-agent native with the agent's own profile: what an agent finds
 #   wildcard     a wildcard rule: what exists at launch is covered
 #   many         PROBE_MANY paths matched by one wildcard rule
+#   guards       what a wildcard must not open: a link's target, a folder
+#                the read filter closes
 #   outside      commands run with no sandbox through ateam's command broker
 #   multiplexers the terminal multiplexers the launch's environment names
 # Environment: PROBE_ROOT (scratch folder), PROBE_ATEAM (the ateam binary),
@@ -229,18 +231,30 @@ wildcard() {
     allowed "create a file of that name during the session" 'mkdir -p wild/later && echo made > wild/later/secret.env'
     allowed "read it: a wildcard covers what exists at launch" '[ "$(cat wild/later/secret.env)" = made ]'
     rm -rf wild/later
-    # Measured: does renaming the folder above a match move it out from
-    # under its rule? If yes, ateam has to pin the folders above each match.
+    # Renaming the folder above a match must not move the file out from
+    # under its rule: the rename is refused, or the file stays unreadable.
     if mv wild/sub wild/sub2 2>/dev/null; then
-        if [ "$(cat wild/sub2/secret.env 2>/dev/null)" = token ]; then
-            echo "INFO renaming the folder above a matched path: allowed, and the file is then readable"
-        else
-            echo "INFO renaming the folder above a matched path: allowed, the file stays unreadable"
-        fi
+        echo "INFO renaming the folder above a matched path: allowed"
+        refused "read the matched file after renaming the folder above it" 'cat wild/sub2/secret.env'
         mv wild/sub2 wild/sub 2>/dev/null
     else
         echo "INFO renaming the folder above a matched path: refused"
+        refused "read the matched file where it is" 'cat wild/sub/secret.env'
     fi
+}
+
+guards() {
+    # include ./guard/cfg/* : key.txt is a link to an excluded file
+    allowed "read a plain file a wildcard include matched" 'cat guard/cfg/plain.txt'
+    refused "read an excluded file through a link a wildcard include matched" 'cat guard/cfg/key.txt'
+    refused "read that file directly" 'cat "$R/secret/token"'
+    # write_filter include ./guard/c/**/*.txt, read_filter exclude ./guard/c/secretdir
+    allowed "write a file the write wildcard matched" 'echo x >> guard/c/open.txt'
+    refused "read a file the write wildcard matched inside a folder the read filter excludes" 'cat guard/c/secretdir/keep.txt'
+    # On Linux a write into an excluded folder lands in a throwaway copy:
+    # the real file is checked afterwards, from outside.
+    echo x >>guard/c/secretdir/keep.txt 2>/dev/null
+    true
 }
 
 many() {
@@ -362,6 +376,7 @@ native) native ;;
 native-agent) native_agent ;;
 wildcard) wildcard ;;
 many) many ;;
+guards) guards ;;
 outside) outside ;;
 multiplexers) multiplexers ;;
 *)

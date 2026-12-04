@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -228,5 +229,72 @@ func TestFenceCommandSizeIsCheckedBeforeTheLaunch(t *testing.T) {
 	}
 	if got := sandboxpolicy.FencePrefix("ateam", "f.json", "/w", nil, 7); !slices.Contains(got, "--expanded") || !slices.Contains(got, "7") || got[len(got)-1] != "--" {
 		t.Errorf("FencePrefix = %v", got)
+	}
+}
+
+// The size computed when a launch is planned, with nothing started, stays
+// close to the command line fence renders: never much below it.
+func TestFenceCommandSizeEstimate(t *testing.T) {
+	if argMax() == 0 {
+		t.Skip("no command-line limit is checked on this system")
+	}
+	work := launchFixture(t)
+	for i := 0; i < 120; i++ {
+		dir := filepath.Join(work, "many", strconv.Itoa(i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "item.secret"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := writeProfileFile(t, `
+profile "many" {
+  use         = ["sandbox/fence/open", "dev/go"]
+  read_filter = "exclude ./many/**/item.secret"
+}
+`)
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(t.TempDir(), "fence.json")
+	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadFenceConfig(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := fence.NewManager(cfg, false, false)
+	defer manager.Cleanup()
+	if err := manager.Initialize(); err != nil {
+		t.Skipf("fence cannot start its proxies here: %v", err)
+	}
+	for _, command := range []string{"true", "/usr/bin/env PROBE_ROOT=/somewhere/long/enough PROBE_NET=0 /bin/sh ./sandbox-probe.sh many and more arguments still"} {
+		wrapped, err := manager.WrapCommandInDir(command, work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		estimate := estimateFenceCommand(cfg, command, nil)
+		t.Logf("command of %d characters: estimated %d, rendered %d", len(command), estimate, len(wrapped))
+		if ratio := float64(estimate) / float64(len(wrapped)); ratio < 0.97 || ratio > 1.2 {
+			t.Errorf("command of %d characters: estimated %d bytes, fence renders %d (ratio %.2f, want 0.97 to 1.2)", len(command), estimate, len(wrapped), ratio)
+		}
+	}
+	// Planning starts nothing and refuses a launch that would not fit.
+	if err := checkFenceLaunchSize(plan.policy, plan.container, configFile, []string{"ateam", "fence-exec", "--", "true"}, false); err != nil {
+		t.Errorf("120 paths fit: %v", err)
+	}
+	big := *cfg
+	for i := 0; i < 3000; i++ {
+		big.Filesystem.DenyRead = append(big.Filesystem.DenyRead, filepath.Join(work, "x", strconv.Itoa(i), "item.secret"))
+	}
+	if size := estimateFenceCommand(&big, "true", nil); size < argMax() {
+		t.Errorf("3,000 more denied paths: %d bytes, under the limit", size)
 	}
 }

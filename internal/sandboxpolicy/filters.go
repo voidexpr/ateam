@@ -114,6 +114,12 @@ type FilterRule struct {
 	// Expanded: the path is what a wildcard rule (Written) matched at
 	// launch.
 	Expanded bool
+	// By names the rule as the one that replaced another: a flag as typed,
+	// a path of ateam's configuration, or the rule with its filter and
+	// line. Launch and Flag: it is a rule of the launch, a flag.
+	By     string
+	Launch bool
+	Flag   bool
 }
 
 // Replacement is a rule an override replaced.
@@ -160,9 +166,18 @@ type ResolvedFilters struct {
 	Replaced []Replacement
 	Flags    []AppliedFlag
 	Warnings []string
-	// ReadIncludes: the read filter holds an include, literal or wildcard,
-	// whatever a wildcard matches now.
+	// ReadIncludes: the read filter holds an include as written, literal
+	// or wildcard: counted before the overrides are resolved, and whatever
+	// a wildcard matches now. So an override that replaces the only
+	// include (--exclude ~ on an open profile) does not change who decides
+	// what is readable. An override include of a write filter (--write) is
+	// not a read include.
 	ReadIncludes bool
+	// RootRead and RootWritten: an include as written names the folder
+	// granted to the launch, in the read filter or in the write filter.
+	// Counted before the overrides too.
+	RootRead    bool
+	RootWritten bool
 	// Expansions lists the wildcard rules with what each became; Walk
 	// what expanding them cost.
 	Expansions []Expansion
@@ -514,8 +529,15 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 		if !rule.Literal() {
 			continue
 		}
+		launch, isLaunch := s.launch[src.Rule]
+		isLaunch = isLaunch && src.Group == ""
+		by := s.where(src)
+		if src.Group != "" {
+			by = src.Rule + " (" + by + ")"
+		}
 		s.rules = append(s.rules, FilterRule{Include: rule.Kind == filterrules.Include, Path: filepath.Clean(src.Path), Written: src.Rule,
-			Source: sourceOf(src.Group, s.launch[src.Rule].Source), Line: src.Line, Where: s.where(src)})
+			Source: sourceOf(src.Group, launch.Source), Line: src.Line, Where: s.where(src),
+			By: by, Launch: src.Group == "", Flag: isLaunch && launch.Flag != ""})
 	}
 	s.findReplaced(rules.Replacements())
 	if len(wild) > 0 && !l.NoExpand {
@@ -609,6 +631,26 @@ func (s *side) overridesNothing() map[ruleKey]filterrules.Problem {
 	return out
 }
 
+// countOf writes a number of things: "1 link", "3 links", "2 matches".
+func countOf(n int, what string) string {
+	switch {
+	case n == 1:
+		return "1 " + what
+	case strings.HasSuffix(what, "ch"):
+		return fmt.Sprintf("%d %ses", n, what)
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// firstOf lists the first paths of a list.
+func firstOf(paths []string) string {
+	const shown = 5
+	if len(paths) <= shown {
+		return strings.Join(paths, ", ")
+	}
+	return strings.Join(paths[:shown], ", ") + fmt.Sprintf(", and %d more", len(paths)-shown)
+}
+
 func profileGroups(profiles []string) []string {
 	groups := make([]string, len(profiles))
 	for i, name := range profiles {
@@ -665,29 +707,60 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 		sides[name] = s
 	}
 	read, write := sides[readSide], sides[writeSide]
-	out.ReadIncludes = read.includes
-	out.Expansions = slices.Concat(read.expansions, write.expansions)
-	if err := out.checkWalk(l); err != nil {
-		return nil, err
+	// Who decides, and what the launch's folder gets, is read from the
+	// rules as written: an include an override replaced still counts.
+	replacedInclude := func(s *side, path string) bool {
+		return slices.ContainsFunc(s.replaced, func(r Replacement) bool { return !r.Exclude && (path == "" || r.Path == path) })
 	}
-	// Between the two filters, on one path: a rule written for that path
-	// wins over what a wildcard matched, as inside one filter; of two
-	// matches, the exclude wins.
+	names := func(s *side, path string) bool {
+		return slices.ContainsFunc(s.rules, func(r FilterRule) bool { return r.Include && !r.Expanded && r.Path == path }) || replacedInclude(s, path)
+	}
+	out.ReadIncludes = read.includes || replacedInclude(read, "")
+	out.RootRead, out.RootWritten = names(read, filepath.Clean(root)), names(write, filepath.Clean(root))
+
+	// Between the two filters. A rule written for a path wins over what a
+	// wildcard matched there, as inside one filter: the match is dropped
+	// and listed like a rule that was replaced.
 	dropped := map[*FilterRule]bool{}
 	for i := range read.rules {
 		rule := &read.rules[i]
-		if rule.Include {
+		if rule.Include || !rule.Expanded {
 			continue
 		}
 		for j := range write.rules {
-			w := &write.rules[j]
-			switch {
-			case !w.Include || w.Path != rule.Path:
-			case rule.Expanded && !w.Expanded:
+			if w := &write.rules[j]; w.Include && !w.Expanded && w.Path == rule.Path {
 				dropped[rule] = true
-			case w.Expanded:
-				dropped[w] = true
+				out.Replaced = append(out.Replaced, Replacement{By: w.By, Launch: w.Launch, Flag: w.Flag,
+					Rule: rule.Written + " on " + rule.Path, Where: "read filter, " + atLine(rule.Source, rule.Line),
+					Path: rule.Path, Exclude: true, InRead: true})
 			}
+		}
+	}
+	// What a wildcard include of the write filter matched at or under a
+	// path the read filter excludes is skipped: a pattern must not reopen
+	// a folder that is closed. (A literal write include there is a path
+	// opened on purpose, or an error on exactly the excluded path.)
+	closedBy := func(path string) *FilterRule {
+		var nearest *FilterRule
+		for i := range read.rules {
+			r := &read.rules[i]
+			if dropped[r] || !Within(path, r.Path) {
+				continue
+			}
+			if nearest == nil || len(r.Path) > len(nearest.Path) || len(r.Path) == len(nearest.Path) && !r.Include {
+				nearest = r
+			}
+		}
+		if nearest == nil || nearest.Include {
+			return nil
+		}
+		return nearest
+	}
+	closed := map[string][]string{} // per wildcard rule, the matches skipped
+	for j := range write.rules {
+		if w := &write.rules[j]; w.Include && w.Expanded && closedBy(w.Path) != nil {
+			dropped[w] = true
+			closed[w.Written+"\x00"+w.Where] = append(closed[w.Written+"\x00"+w.Where], w.Path)
 		}
 	}
 	keep := func(rules []FilterRule) []FilterRule {
@@ -700,6 +773,35 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 		return out
 	}
 	read.rules, write.rules = keep(read.rules), keep(write.rules)
+	// What each wildcard rule became, after that: the counts are of the
+	// paths the backend gets.
+	out.Walk.Paths = 0
+	for _, s := range []*side{read, write} {
+		for _, e := range s.expansions {
+			e.Paths = nil
+			for _, r := range s.rules {
+				if r.Expanded && r.Written == e.Rule && r.Where == e.Where {
+					e.Paths = append(e.Paths, r.Path)
+				}
+			}
+			if s == write {
+				e.Closed = closed[e.Rule+"\x00"+e.Where]
+			}
+			out.Walk.Paths += len(e.Paths)
+			out.Expansions = append(out.Expansions, e)
+			if len(e.Links) > 0 {
+				out.Warnings = append(out.Warnings, fmt.Sprintf("%s (%s): %s skipped: a wildcard include does not grant through a symbolic link; write the path it leads to if it is meant: %s",
+					e.Rule, e.Where, countOf(len(e.Links), "link"), firstOf(e.Links)))
+			}
+			if len(e.Closed) > 0 {
+				out.Warnings = append(out.Warnings, fmt.Sprintf("%s (%s): %s skipped, at or under a path the read filter excludes: a wildcard does not reopen it: %s",
+					e.Rule, e.Where, countOf(len(e.Closed), "match"), firstOf(e.Closed)))
+			}
+		}
+	}
+	if err := out.checkWalk(l); err != nil {
+		return nil, err
+	}
 	out.Read, out.Write = read.rules, write.rules
 	for _, rule := range read.rules {
 		if rule.Include {
@@ -711,7 +813,7 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 				rule.Written, rule.Where, w.Written, w.Where)
 		}
 	}
-	out.Replaced = slices.Concat(read.replaced, write.replaced)
+	out.Replaced = slices.Concat(read.replaced, write.replaced, out.Replaced)
 
 	// An override line that replaced nothing is a warning. One of a write
 	// filter counts in both filters: it warns when it replaced nothing in

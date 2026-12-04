@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -598,5 +599,64 @@ profile "raised" {
 	}
 	if raised := cfg.Profiles["raised"]; raised.WildcardMaxEntries != 1000 || raised.Origin("wildcard_max_entries") != "raised" || cfg.Profiles["wild"].WildcardMaxEntries != 3 {
 		t.Errorf("limits: %+v", raised)
+	}
+}
+
+// --exclude ~ on an open profile replaces its only read include and does
+// not hand reading back to the backend: fence keeps its default deny,
+// with the home closed.
+func TestExcludeHomeOnOpenKeepsTheDefaultDeny(t *testing.T) {
+	launchFixture(t)
+	home := os.Getenv("HOME")
+	for _, backend := range []string{"nono", "fence"} {
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open"}, ruleFlags: ruleFlags{exclude: []string{"~"}}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := plan.policy
+		if !p.DecidesRead || slices.Contains(rulePaths(p.Read), home) || !slices.Contains(rulePaths(p.Exclude), home) || len(p.Warnings) != 0 {
+			t.Errorf("%s: decides %v, read %v, warnings %v", backend, p.DecidesRead, rulePaths(p.Read), p.Warnings)
+		}
+		// The working folder is a longer path: it stays open inside.
+		if p.Readable(filepath.Join(home, "notes")) || !p.Readable(filepath.Join(home, "work", "x")) {
+			t.Errorf("%s: the home is closed around the working folder", backend)
+		}
+		cfg, err := sandboxpolicy.RenderFence(p, goruntime.GOOS)
+		if err != nil || !cfg.Filesystem.DefaultDenyRead {
+			t.Errorf("%s: fence's default deny: %+v, %v", backend, cfg, err)
+		}
+	}
+}
+
+// A launch that leaves reading to fence says so in its summary and on
+// stderr; an open profile has nothing to say.
+func TestNativeUnderFenceIsNotQuiet(t *testing.T) {
+	launchFixture(t)
+	native, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	native.describe(&out)
+	warnFilters(&stderr, native.policy, false)
+	const want = "no read rule: fence leaves every file readable, except what the profile and ateam close"
+	if !strings.Contains(out.String(), "WARNING    "+want) || !strings.Contains(stderr.String(), "ateam: warning: "+want) {
+		t.Errorf("summary:\n%s\nstderr:\n%s", out.String(), stderr.String())
+	}
+	for _, profile := range []string{"sandbox/fence/open", "sandbox/nono/native", "sandbox/nono/open"} {
+		plan, err := planLaunch(&launchFlags{profiles: []string{profile}}, modeRun, []string{"true"})
+		if err != nil || len(plan.policy.Warnings) != 0 {
+			t.Errorf("%s: warnings %v, %v", profile, plan.policy.Warnings, err)
+		}
+	}
+	// One read include and ateam decides: nothing left open, nothing said.
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}, ruleFlags: ruleFlags{read: []string{"."}}}, modeRun, []string{"true"})
+	if err != nil || !plan.policy.DecidesRead || len(plan.policy.Warnings) != 0 {
+		t.Errorf("native with --read: %+v, %v", plan.policy.Warnings, err)
+	}
+	// A write is not a read include.
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}, ruleFlags: ruleFlags{write: []string{"."}}}, modeRun, []string{"true"})
+	if err != nil || plan.policy.DecidesRead || len(plan.policy.Warnings) == 0 {
+		t.Errorf("native with --write: decides %v, %v", plan.policy.DecidesRead, err)
 	}
 }

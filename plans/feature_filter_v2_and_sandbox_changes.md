@@ -1,6 +1,8 @@
 # Plan: filter syntax version 2 and the sandbox changes that come with it
 
-Status: plan, decided with the owner between 2026-12-01 and 2026-12-03.
+Status: stages 1 to 5 built on 2026-12-03 and 2026-12-04 (see "As built"
+at the end); stage 6, git, is not started. Decided with the owner between
+2026-12-01 and 2026-12-03.
 Written from the autoversion side, then checked by a read-only review
 against ateam's code. Nothing is built, and no sandbox was run for it.
 
@@ -527,3 +529,91 @@ Filters section).
   rule matches (first probes).
 - Which keychain path Claude needs.
 - Git: the points listed in its section.
+
+## As built (2026-12-04)
+
+Stages 2 to 5 are committed. What differs from the plan above, or was
+decided while building because the plan was silent.
+
+### Decided while building
+
+- Order of use for a launch: command-line flags, then the profile of the
+  agent it runs (`agent/<type>`), then the selected profiles. So the
+  agent's own override (`agent/claude` opens `~/Library/Keychains`)
+  reaches `sandbox/secrets` by the ordinary rule. An agent profile that
+  is also listed explicitly counts once, at the agent's level.
+- A write filter's `override include P` counts as the same line in that
+  profile's read filter. It follows reach like any override.
+- An override replaces an override of a profile it uses (a change of the
+  filter rules, in autoversion's plan). So `--exclude X` closes a path a
+  profile opened with an override.
+- Configuration paths (`rw_paths`, `ro_paths`, `config_dir`,
+  `sandbox_extra`, the run folder) are override lines, like flags. Every
+  replaced rule is listed in the launch summary and in `profile show`.
+- Who decides what is readable. No attribute chooses between `native`
+  and the rest: ateam decides reads when the combined read filter holds
+  at least one include as written, counted before overrides. Then fence
+  denies reads by default and nono's own blocks are lifted where a grant
+  covers them. With no read include, reading is left to the backend.
+  - `native` plus `--read X`: ateam decides, only X is readable.
+  - `native` plus `--exclude X`: the backend's reading, minus X.
+  - This is implicit. If it proves too subtle in use, the alternative is
+    an explicit profile setting. To revisit with the owner.
+- Under fence, a launch with no read include prints a warning: every
+  file is readable except what the profile and ateam close. On Linux a
+  second one when the control sockets are not closed.
+- A wildcard include never grants through a symbolic link: the entry is
+  skipped with a warning. A literal include that leads through a link
+  into the home, `/` or an excluded path is refused.
+- A folder the walk cannot read refuses the launch.
+- A write wildcard match at or under a read-excluded path is skipped,
+  with a warning. A literal wins over a wildcard match and is listed as
+  a replacement.
+- A wildcard that matches nothing is not an error; the summary says so.
+- Matching is case-sensitive, also on a case-insensitive volume: a
+  stated limit.
+- Attributes: `wildcard_max_paths` and `wildcard_max_entries` set the
+  error limits (500 and 100,000); the warnings are at a fifth and a
+  tenth of them.
+
+### Measured
+
+- macOS, from the owner's terminal, at the stage 2 commit: every file
+  rule check passes under nono and fence. The host check fails because
+  `example.com` does not resolve on that machine.
+- macOS, fence, wildcards: a file matched at launch is closed, one
+  created later is readable, renaming the folder above a match is
+  refused.
+- macOS, fence: the fork passes the sandbox profile as one command-line
+  argument. About 370 to 430 expanded paths fit with an ordinary
+  command. ateam refuses a launch that would not fit, when it is
+  planned. 500 paths took 28 seconds, nearly all in ateam asking fence
+  about each rule: fence re-reads every rule at each call.
+- Linux, fence, in Docker: `native` reads everything, the home and
+  `~/.ssh` included, and writes only a private `/tmp`. 500 expanded
+  paths pass, 1,000 fail. Renaming a folder above a match is allowed and
+  the file stays unreadable.
+- For the `open` profiles the rendered backend profile and command line
+  are identical to the commit before stage 3: 36 of 36 cases on macOS,
+  18 of 18 for fence on Linux.
+
+### Not run
+
+- Everything under nono for stages 3 and 5: `native`, the closed-home
+  suite, wildcards, many paths, the rename above an expanded exclude.
+- fence on macOS: `native`, `native-agent`, closed-home, the guards.
+- Whether Claude starts under `native` plus `agent/claude`. On Linux it
+  cannot create `~/.claude`: the home is not writable.
+
+### Left
+
+- `go.mod` points at `../autoversion` with a `replace`: to pin once
+  autoversion is pushed.
+- The fence fork: `sandbox-exec -f FILE` in place of `-p`, and a path
+  check that builds its policy once. Both lift the limits above.
+- Pinning the folders above an expanded exclude under nono, if the probe
+  shows a rename frees the file.
+- Which keychain path Claude needs, in place of the folder.
+- `plans/feature_sandboxing_and_attended_agents.md` is not brought in
+  line.
+- Stage 6, git, and the choice between the two designs.

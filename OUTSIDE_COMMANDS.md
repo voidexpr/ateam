@@ -99,6 +99,8 @@ profile "tools/gh" {
 ateam chat --profile sandbox/fence/open,dev/go --outside-command "gh issue * @ tools/gh"
 ```
 
+A place's profile says what it reads and writes itself: nothing comes from the code. One that names a sandbox container without `sandbox/BACKEND/open` gets no home and no working folder under nono, and under fence leaves every file readable (ateam says so with a WARNING when the launch is planned).
+
 - The command runs under the profile after `@`, in a sandbox ateam starts for it, apart from the session's. The session's own rules do not apply to it, and its rules do not apply to the session: here `gh` reaches GitHub with your token, and the session reaches neither.
 - The profile must give a sandbox or a container: `nono`, `fence`, `docker` or `docker-exec`. A profile that gives none is an error that names the entry.
 - Its working folder is the launch's, writable, as for any launch. The command starts in the folder it was asked from.

@@ -682,6 +682,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 		return nil, err
 	}
 	warnFilters(os.Stderr, policy, true)
+	warnPlaces(os.Stderr, outside)
 	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}

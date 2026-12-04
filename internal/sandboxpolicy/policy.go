@@ -10,9 +10,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Rule is one path of a policy with where it came from, for auditing.
@@ -22,6 +24,10 @@ type Rule struct {
 	Reason string // why ateam added it; "" for a rule the user wrote
 	// Own marks a rule ateam adds itself, whatever a profile is named.
 	Own bool
+	// Given is the path as the rule names it, before links are followed;
+	// "" when it is Path. Expanded: a wildcard rule matched the path.
+	Given    string
+	Expanded bool
 	// Reopens is set on a read that opens a path an exclude closed.
 	Reopens bool
 }
@@ -66,6 +72,9 @@ type Policy struct {
 	// "fence"), "" when none is chosen: it says what a path no rule covers
 	// gets, see Readable.
 	Backend string
+	// workDirAccess is what the rules as written give on the working
+	// folder, see WorkDirAccess; "" for a policy not made by Build.
+	workDirAccess string
 	// ReadOnly lists paths inside a writable folder that stay readable
 	// but must not be written, renamed or removed: an exclude of the write
 	// filter, a read that reopens an excluded path there, and the files of
@@ -131,6 +140,7 @@ type Input struct {
 	Home    string // the user's home directory
 	WorkDir string // the command's working folder
 	Backend string // the sandbox backend: "nono", "fence", or "" for none chosen
+	GOOS    string // the system the policy is for; "" for this one
 	// Filters holds the filters of the configuration; Profiles names the
 	// profiles whose read and write filters the launch uses, Agent the
 	// profile of its agent, used above them, and Extra the paths the launch
@@ -235,10 +245,19 @@ func Build(in Input) (*Policy, error) {
 		}
 		return RealPath(path)
 	}
+	// grant is the rule of an include: where it really is, and how it was
+	// written when that differs.
+	grant := func(rule FilterRule) Rule {
+		out := Rule{Path: grantPath(rule.Path), Source: from(rule), Expanded: rule.Expanded}
+		if out.Path != rule.Path {
+			out.Given = rule.Path
+		}
+		return out
+	}
 	var excluded, notWritable []Rule
 	for _, rule := range filters.Read {
 		if rule.Include {
-			p.Read = append(p.Read, Rule{Path: grantPath(rule.Path), Source: from(rule)})
+			p.Read = append(p.Read, grant(rule))
 		} else {
 			excluded = append(excluded, Rule{Path: rule.Path, Source: from(rule)})
 		}
@@ -247,10 +266,22 @@ func Build(in Input) (*Policy, error) {
 		switch {
 		case !rule.Include:
 			notWritable = append(notWritable, Rule{Path: rule.Path, Source: from(rule)})
-		case rule.Path == home || rule.Path == "/":
-			return nil, fmt.Errorf("write filter: %s (%s): refusing to make %s writable: everything below it would be", rule.Written, rule.Source, rule.Path)
 		default:
-			p.Write = append(p.Write, Rule{Path: RealPath(rule.Path), Source: from(rule)})
+			// Compared where the path really is: a link to the home is the
+			// home.
+			real := RealPath(rule.Path)
+			if real == home || real == RealPath(home) || real == "/" {
+				through := ""
+				if real != rule.Path {
+					through = fmt.Sprintf(" (%s leads there through a link)", rule.Path)
+				}
+				return nil, fmt.Errorf("write filter: %s (%s): refusing to make %s writable%s: everything below it would be", rule.Written, rule.Source, real, through)
+			}
+			w := Rule{Path: real, Source: from(rule), Expanded: rule.Expanded}
+			if real != rule.Path {
+				w.Given = rule.Path
+			}
+			p.Write = append(p.Write, w)
 		}
 	}
 	// What an override line reopened: a place of a terminal multiplexer
@@ -314,6 +345,28 @@ func Build(in Input) (*Policy, error) {
 		excluded = append(excluded, multiplexerExcludes(in.Environ, slices.Concat(excluded, lifted))...)
 	}
 
+	// What a wildcard include matched never opens one of ateam's own
+	// excludes: a path of ateam's is opened by a rule written for it.
+	var ownSkipped []string
+	notOwn := func(g Rule) bool {
+		if !g.Expanded {
+			return true
+		}
+		for _, ex := range excluded {
+			if ex.Own && slices.ContainsFunc(withRealPath(ex.Path), func(path string) bool { return Within(g.Path, path) || Within(path, g.Path) }) {
+				ownSkipped = append(ownSkipped, g.Path)
+				return false
+			}
+		}
+		return true
+	}
+	p.Read = slices.DeleteFunc(p.Read, func(g Rule) bool { return !notOwn(g) })
+	p.Write = slices.DeleteFunc(p.Write, func(g Rule) bool { return !notOwn(g) })
+	if len(ownSkipped) > 0 {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("%s of wildcard includes skipped: at, under or around a path ateam closes itself (its own files, a terminal multiplexer); a rule written for the path opens it: %s",
+			countOf(len(ownSkipped), "match"), firstOf(sortedStrings(ownSkipped))))
+	}
+
 	// Between the rules of the filters the library has decided. What is
 	// left is ateam's: a read or write of exactly a path ateam excludes
 	// itself reopens it, and a grant ateam adds itself opens exactly the
@@ -346,6 +399,9 @@ func Build(in Input) (*Policy, error) {
 			// Two rules of the filters on one place, which the library
 			// could not see: one of them is written through a link.
 			if !own && !grant.Own {
+				if grant.Given != "" {
+					return nil, fmt.Errorf("%s (%s) leads through a link to %s, which %s excludes: refusing to open an excluded path through a link; write the real path with an `override` line if it is meant", grant.Given, grant.Source, path, ex.Source)
+				}
 				return nil, fmt.Errorf("%s is excluded (%s) and granted (%s): the two rules name one place through a link; write both with the same path and an `override` line, or delete one", path, ex.Source, grant.Source)
 			}
 			reopened = true
@@ -360,6 +416,26 @@ func Build(in Input) (*Policy, error) {
 			if !containsPath(p.Exclude, path) {
 				p.Exclude = append(p.Exclude, Rule{Path: path, Source: ex.Source, Reason: ex.Reason, Own: ex.Own})
 			}
+		}
+	}
+	// A literal include that leads, through a link, to a path a filter
+	// excludes would open it without saying so: a command that can write
+	// the folder of the link plants one for the next launch. Refused; a
+	// path written inside the excluded folder is a path opened on purpose.
+	for _, g := range slices.Concat(p.Read, p.Write) {
+		if g.Own || g.Given == "" {
+			continue
+		}
+		inside := func(path string) *Rule {
+			for i := range p.Exclude {
+				if ex := &p.Exclude[i]; !ex.Own && Within(path, ex.Path) {
+					return ex
+				}
+			}
+			return nil
+		}
+		if ex := inside(g.Path); ex != nil && inside(g.Given) == nil {
+			return nil, fmt.Errorf("%s (%s) leads through a link to %s, which %s excludes (%s): refusing to open an excluded path through a link; write the real path if it is meant", g.Given, g.Source, g.Path, ex.Source, ex.Path)
 		}
 	}
 	if in.Environ != nil {
@@ -396,7 +472,57 @@ func Build(in Input) (*Policy, error) {
 			}
 		}
 	}
+	switch {
+	case filters.RootWritten:
+		p.workDirAccess = "readwrite"
+	case filters.RootRead:
+		p.workDirAccess = "read"
+	default:
+		p.workDirAccess = "none"
+	}
+	p.warnOpenReading(in.GOOS)
 	return p, nil
+}
+
+// checkRenderable refuses a path a backend's file cannot hold as it is:
+// both are JSON, which rewrites a name that is not valid UTF-8, so a rule
+// would name another path.
+func (p *Policy) checkRenderable() error {
+	for _, r := range slices.Concat(p.Read, p.Write, p.Exclude, p.ReadOnly, p.Sealed, p.Sockets) {
+		if !utf8.ValidString(r.Path) {
+			return fmt.Errorf("%q (%s): the path is not valid UTF-8, and the backend's configuration cannot name it: rename the entry, or write a rule on the folder above it", r.Path, r.Source)
+		}
+	}
+	return nil
+}
+
+// controlSockets are the sockets that control this machine or other
+// workloads on Linux, which sandbox/secrets closes.
+var controlSockets = []string{"/run/user", "/run/docker.sock", "/var/run/docker.sock"}
+
+// warnOpenReading says it when reading is left to a backend that reads
+// everything: the meaning of a profile without a read include under fence
+// (sandbox/fence/native), which must not be quiet.
+func (p *Policy) warnOpenReading(goos string) {
+	if p.Backend != backendFence || p.DecidesRead {
+		return
+	}
+	if goos == "" {
+		goos = goruntime.GOOS
+	}
+	p.Warnings = append(p.Warnings, "no read rule: fence leaves every file readable, except what the profile and ateam close (add a read include, or use sandbox/fence/open, for ateam to decide what is readable)")
+	if goos != "linux" {
+		return
+	}
+	var open []string
+	for _, socket := range controlSockets {
+		if !p.covered(socket) {
+			open = append(open, socket)
+		}
+	}
+	if len(open) > 0 {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("the control sockets are not closed (%s): fence on Linux filters no Unix socket, so a command can reach the Docker socket or the session bus and act outside the sandbox; the profile sandbox/secrets closes them", strings.Join(open, ", ")))
+	}
 }
 
 // addNetwork sorts network entries into hosts, the host's localhost and
@@ -617,8 +743,13 @@ func (p *Policy) Writable() []Rule {
 
 // WorkDirAccess says what the rules give on the working folder itself:
 // "readwrite" when a write rule names it, "read" when a read rule does,
-// "none" otherwise (a wider rule may still cover it).
+// "none" otherwise (a wider rule may still cover it). The rules count as
+// written, before the overrides: an --exclude of the folder closes it with
+// a deny, and does not change what the profile asked of the backend.
 func (p *Policy) WorkDirAccess() string {
+	if p.workDirAccess != "" {
+		return p.workDirAccess
+	}
 	switch {
 	case containsPath(p.Write, p.WorkDir):
 		return "readwrite"
