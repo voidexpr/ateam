@@ -11,7 +11,7 @@ require (
 	github.com/mattn/go-isatty v0.0.20
 	github.com/spf13/cobra v1.10.2
 	github.com/vbauerster/mpb/v8 v8.12.0
-	github.com/voidexpr/autoversion v0.0.0-20261123041524-9174f09450ed
+	github.com/voidexpr/autoversion v0.0.0-20261204162744-3f035f962ac1
 	github.com/yuin/goldmark v1.8.2
 	github.com/zalando/go-keyring v0.2.8
 	github.com/zclconf/go-cty v1.16.3
@@ -51,8 +51,3 @@ require (
 )
 
 replace github.com/fencesandbox/fence => github.com/voidexpr/fence v0.0.0-20261125015527-302a52b40c5b
-
-// Version 2 of the filter syntax is committed in the autoversion checkout
-// and not published yet: the module is the sibling folder. Once it is
-// pushed, drop this line and run `make update-autoversion`.
-replace github.com/voidexpr/autoversion => ../autoversion
