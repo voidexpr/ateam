@@ -240,7 +240,7 @@ Rules ateam adds itself, outside the filters:
 (`nono.go:93-97`), `closeMultiplexers`, `Policy.Excluded`, the probe's
 `coverPath`, `sandboxprobe/defaults.go`.
 
-Git: see "Git" below, still under discussion.
+Git: see "Git" below.
 
 ## Wildcards
 
@@ -293,19 +293,98 @@ there.
 
 ## Git
 
-Under discussion with the owner. Today (`gitguard.go`, `ISOLATION.md`):
-when `.git` is a folder in the working directory, `.git/config` and
-`.git/hooks` are read-only, and both are compared after the command; a
-change is listed, the versions from before are kept, and the launch
-exits with code 3.
+The last stage. Until then today's behaviour stays.
 
-Two needs (owner): a command working in a folder reaches the `.git` of a
-parent folder, or a worktree reaches the repository it belongs to; and
-hooks are kept from running or being written.
+### Today
 
-It needs detection (a `.git` folder or file, a worktree's real git
-folder), which a filter cannot express: a named profile option, at the
-last stage. Until then today's behaviour stays.
+When `.git` is a folder in the working directory (`gitguard.go`,
+`ISOLATION.md`):
+- `.git/config` and `.git/hooks` are read-only, and still readable;
+- renaming `.git` is refused;
+- both are compared after the command: a change is listed, the versions
+  from before are kept, and the launch exits with code 3.
+
+Gaps:
+- Nothing applies when `.git` is a file (a worktree, a submodule) or
+  lies in a parent folder.
+- Hooks can live outside `.git`: `core.hooksPath` may point into the
+  working tree (husky and similar), where the files are writable.
+- Other files of the git folder carry config: `config.worktree`, the
+  `config` and `hooks` of each submodule under `modules`, a file the
+  config includes.
+
+Reference: nono issue 2157 (open, claims of its commenters, not
+verified here). A plain deny blocks reads too and git fails without
+`.git/config`; `.git/config` matters as much as the hooks
+(`core.fsmonitor`, filter drivers, run by a shell prompt that shows git
+status, with no commit); renaming `.git` and rewriting a `.git` file
+are ways around a protection of the hooks; git run outside the sandbox
+for the agent runs what the agent asks (`rebase --exec`, `bisect run`,
+`submodule foreach`).
+
+### The aim
+
+Hooks must not be planted: a sandboxed command writes nothing that git
+runs later outside the sandbox. Hooks that exist may run inside the
+sandbox: it limits what they can do.
+
+Two needs beside it: a command working in a folder reaches the `.git`
+of a parent folder to commit, and a worktree reaches the repository it
+belongs to.
+
+### Two profile attributes (owner's proposal)
+
+`git_restriction`:
+
+| Value | Meaning |
+|---|---|
+| `none` | ateam adds no git rule: the git folder follows the profile's filters |
+| `read-only` | The git folder is readable and not writable: history is visible, a commit inside the sandbox fails |
+| `hook-planting-protection` | Commits work. What can make git run a program stays read-only |
+
+`git_restriction_allow_worktree`, true or false: whether a git folder
+outside the granted folder is opened. It covers a worktree's repository
+and a `.git` in a parent folder; a name that says both is to choose.
+
+### How
+
+It cannot be written as a profile's filter: the paths are only known
+at launch. So ateam finds them and generates the rules.
+
+1. Detection at launch: the git folder and the shared git folder of the
+   granted folder, asked from git (already done for the Docker mounts,
+   `cmd/runner_setup.go`). One step for a `.git` folder, a worktree and
+   a `.git` in a parent folder.
+2. Generated rules, added to the launch's filters as ateam's own. For
+   `hook-planting-protection`, not writable and still readable:
+   - the `.git` entry itself, folder or file, so it is neither renamed
+     nor repointed;
+   - `config` and `config.worktree`;
+   - `hooks`;
+   - the `config` and `hooks` of each submodule under `modules`;
+   - the folder `core.hooksPath` names, when it is in a writable place;
+   - a file the config includes.
+3. Kept from today: the refusal to rename a folder above a protected
+   path, and the comparison after the command.
+
+Later, as one more layer and not in place of the rules: git as an
+outside command with a sandbox of its own (`@ PROFILE`), so only git
+writes the git folder. The agent chooses git's arguments, so that
+sandbox needs the same protected paths.
+
+### Open
+
+- A fourth value, `hook-disallowed`: hooks do not run inside the
+  sandbox, as one more layer. File rules cannot enforce it; ateam can
+  set git's environment so hooks are skipped, which a command can undo.
+  An idea of the owner, kept open.
+- Which value each built-in profile sets, and the default of the second
+  attribute.
+- A submodule or a nested repository created during the session: its
+  `config` and `hooks` are not among the generated rules. The comparison
+  after the command could cover them.
+- `git` listed as an outside command with no sandbox: to refuse or to
+  warn.
 
 ## targy
 
@@ -405,4 +484,4 @@ Filters section).
 - How `open` gives the same result under both backends for a path no
   rule matches (first probes).
 - Which keychain path Claude needs.
-- Git.
+- Git: the points listed in its section.
