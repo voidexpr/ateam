@@ -601,7 +601,6 @@ else of the profile. That is the behaviour wanted.
 - The git option: the last stage. Two needs: reach the `.git` of a
   parent folder or of a worktree's repository; keep hooks from running
   or being written.
-- targy: how it compares its copy of the agent read rules with ateam's.
 
 ## Sandbox profiles: native and open (decided 2026-12-03)
 
@@ -673,3 +672,13 @@ At the start of the wildcard stage:
 - whether renaming a folder above a closed path moves it out from under
   its rule, on nono macOS. If it does, ateam pins the folders above each
   expanded exclude, as it does for read-only paths.
+
+## targy (decided 2026-12-03)
+
+- targy gets out of configuring sandboxes: its `nono_profile` step and
+  the sandbox filter blocks of `~/dotfiles/agents/agents.targy` go.
+  Sandboxes are configured through ateam.
+- Where targy needs the rules, it reads them from ateam
+  (`ateam profile show`). The rules have one copy, here.
+- How Claude Code and Codex are configured, with ateam or without it,
+  is a next step after this work. Not part of this plan.
