@@ -975,18 +975,20 @@ profile "sandbox/nono/open" {
 - ateam's own protections hold in every case, `native` included: its own files, the profile files of the launch, the places of terminal multiplexers, links and their targets, the refusal of the home or `/` as the folder of the launch, no sandbox inside a sandbox.
 - Git: `.git/config` and `.git/hooks` are read-only wherever the folder is writable, and compared after the command in every case. Under `native` the folder is not writable, so there is nothing to close. A setting for git comes later.
 
-What `native` gives (**run**: seen in a run, macOS on 2026-12-04 with nono 0.82.0 and the fence fork, Linux in a container; ?: not checked):
+What `native` gives, measured (**run**: seen in a run; macOS on 2026-12-04 with nono 0.82.0 and the fence fork, Linux in a container). In short: nono closes everything but its system paths and `/tmp`; fence leaves reading open, the home and `~/.ssh` included, and closes every write outside what it allows.
 
 | Under `native` | nono (macOS) | fence (macOS) | fence (Linux) |
 |---|---|---|---|
-| Reading the home | No, **run**: nono lists 38 system paths and nothing else | Yes, **run** | Yes, **run** |
-| Reading `~/.ssh` | No, **run** | Yes, **run** | Yes, **run** |
-| Reading the working folder | No, **run**: a script of the working folder could not be read (`workdir.access` is `none`, and ateam does not pass `--allow-cwd`) | Yes, **run** | Yes, **run** |
-| Writing the working folder | No, **run** (it is not in nono's list) | No, **run** | No, **run** |
-| Writing elsewhere in the home | No, **run** (the same) | No, **run** | No, **run** |
-| Reading and running the system | Yes, **run**: `/bin/sh` started | Yes, **run** | Yes, **run** |
-| Writing `/tmp` | ? | No, **run** | A private, empty `/tmp`, **run** |
-| ateam's own files closed, `.git/config` not writable | ? (the checks could not start: their script was in the working folder; they now travel as an argument) | Yes, **run** | Yes, **run** |
+| Reading the home | No, **run**: not readable, not listable. nono lists 38 system paths and nothing else | Yes, **run** | Yes, **run** |
+| Reading `~/.ssh`, `~/.gitconfig` | No, **run** | Yes, **run** | Yes, **run** (`~/.gitconfig` did not exist) |
+| Reading the working folder | No, **run** (`workdir.access` is `none`, and ateam does not pass `--allow-cwd`) | Yes, **run** | Yes, **run** |
+| Writing the working folder | No, **run** | No, **run** | No, **run** |
+| Writing elsewhere in the home | No, **run** | No, **run** | No, **run** |
+| Reading and running the system | Yes, **run**: `/etc/hosts` is readable, system programs run | Yes, **run** | Yes, **run** |
+| Writing `/tmp` | Yes, **run** | No, **run** | A private, empty `/tmp`, **run** |
+| Writing `/usr/local` | No, **run** | No, **run** | No, **run** |
+| `git status` in the working folder | No, **run** | Yes, **run** | Yes, **run** |
+| ateam's own files closed, `.git/config` not writable | Yes, **run** | Yes, **run** | Yes, **run** |
 
 A tuned profile starts from `native` and adds what it needs:
 
@@ -1004,7 +1006,8 @@ profile "tight" {
 ```
 
 - With these read includes, nothing else of the home is readable, under fence and under nono.
-- With `agent/claude` on top of `sandbox/fence/native`, `claude --version` starts and `~/.claude` is writable (**run**, macOS). Under `sandbox/nono/native` the agent's own folders are granted and nothing else of the home: whether Claude starts there, and what else it needs readable (its binary under `~/.local`, `~/.gitconfig`, shell startup files, the ateam binary for outside commands), is measured by the suite `native-agent`, not run yet under nono.
+- `agent/claude` on top of `sandbox/nono/native` is not enough for Claude (**run**): `~/.claude` was not writable (there it is a link in the home, and the home is not readable), the ateam binary and the shell startup files were not readable, and `claude` was not found in `PATH`; only `~/.local/bin` was readable. A profile built on `sandbox/nono/native` for Claude has to add at least: the working folder (`read_filter` and `write_filter` of `.`), `~/.claude` writable where it really is, the Claude binary and what it needs readable (`~/.local/bin` and `~/.local/share/claude` on that machine), and `~/.gitconfig` for git. Whether that is enough was not measured.
+- `agent/claude` on top of `sandbox/fence/native` (**run**, macOS): `~/.claude` is writable and everything is readable (the binary, `~/.local/share/claude`, `~/.gitconfig`, the shell startup files). `claude --version` started in the first run of 2026-12-04 and did not in the second, with nothing printed: the reason is not known.
 - `ateam probe --start-sandbox` runs ateam inside the sandbox: under a profile that does not make the ateam binary readable (`sandbox/nono/native`) it says so and stops. `make test-sandbox` measures such a profile: its checks travel as an argument of `/bin/sh`.
 
 To set your own list of private files, declare the profile in `~/.ateam/ateam.hcl`. Its `read_filter` replaces the built-in list as a whole, for every launch through the sandbox profiles:

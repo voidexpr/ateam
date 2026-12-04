@@ -243,7 +243,10 @@ native_agent() {
     elif out=$(claude --version 2>&1); then
         echo "INFO claude starts ($claude): $out"
     else
-        echo "INFO claude does not start ($claude): $(printf '%s\n' "$out" | tail -1)"
+        # The exit code and what it printed: a start that fails without a
+        # word (a refused read, a killed process) must still say something.
+        code=$?
+        echo "INFO claude does not start ($claude): exit $code: $(printf '%s\n' "$out" | head -5 | tr '\n' ' ')"
     fi
 }
 

@@ -77,7 +77,7 @@ Related research: `research/ResearchSandboxing.md`, sections F.1.2 (review-time 
 | 14 | Read-only inside a writable folder (2026-11-23) | A `read` that reopens an excluded path inside a writable folder stays read-only; `write` opens it fully. The folders above a read-only path are pinned against rename. |
 | 15 | ateam inside the sandbox (2026-11-23) | `ateam_files = "open"` (profile `agent/ateam`) opens ateam's own files. Every sandboxed command gets `ATEAM_IN_SANDBOX=1`; an ateam that sees it starts no second sandbox, and its runs share the outer one with the outer rules. |
 | 16 | Supervised coding (2026-11-22/23) | Two supported setups: supervisor without nono and sub-runs with a nono profile; or supervisor under nono with `agent/ateam`, all in one sandbox. |
-| 17 | Names (2026-11-21) | Built-in composable profiles carry a folder prefix (`sandbox/nono`, `agent/claude`, `dev/go`): a profile named `claude` would shadow the agent shorthand of unattended runs. No `--go` shorthand: `--profile a,b`. |
+| 17 | Names (2026-11-21) | Built-in composable profiles carry a folder prefix (`sandbox/nono/open`, `agent/claude`, `dev/go`; `sandbox/nono` when this was decided): a profile named `claude` would shadow the agent shorthand of unattended runs. No `--go` shorthand: `--profile a,b`. |
 | 18 | `domains` (2026-11-21) | A plain profile list for now, so a sandboxed build can reach its registries. The `network` entity (decision 8) replaces it. |
 | 20 | Embedded sandbox (2026-11-23) | fence is added as a second backend, used as a Go library so ateam carries its own sandbox. It also tests that the policy model is not shaped by nono. Built 2026-11-22 on macOS, not yet run for real. Result of the test: one nono shape in the model, a grant inside an excluded folder, which fence refuses (the steps file lists where it is used). |
 | 19 | Default container (2026-11-21) | A profile without agent or container takes the `default` profile's. No new top-level setting. No wrapper phase. |
@@ -90,8 +90,8 @@ A profile is a set of saved properties. Every field is optional.
 
 ```hcl
 profile "go" {
-  write = ["go-write"]            # a filter name
-  read  = ["go-read"]
+  write = ["go-write"]            # as designed; built as write_filter and
+  read  = ["go-read"]             # read_filter texts, see "Filters" below
   network = ["go-registry"]
 }
 
@@ -128,13 +128,13 @@ Fields:
 | `agent`, `container` | scalar | As today; now optional |
 | `model`, `effort`, `max_budget_usd` | scalar | Pins, as today |
 | `command` | scalar | Saved command for `run` |
-| `read` | list | Filter names or paths readable, including ones an inherited `exclude` closes |
-| `write` | list | Filter names or paths writable, besides the working folder |
-| `exclude` | list | Filter names or paths unreadable |
+| `read` | list | As designed: filter names or paths readable. Built as `read_filter`, a filter text (see "Filters") |
+| `write` | list | As designed: filter names or paths writable. Built as `write_filter` |
+| `exclude` | list | As designed: filter names or paths unreadable. Built as `exclude` lines of `read_filter` |
 | `network` | list | `network` entity names |
 | `exposes`, `resources` | list | Later: what the profile exposes (ports) and uses (Playwright, containers, remote computers). Working names. |
 
-In `read`, `write` and `exclude`, an entry starting with `~` or `/` is a path; anything else is a filter name. An unknown name is an error.
+As designed: in `read`, `write` and `exclude`, an entry starting with `~` or `/` is a path; anything else is a filter name. As built these three lists do not exist: see "Filters".
 
 Composition:
 
@@ -164,36 +164,28 @@ Existing pieces to reconcile:
 
 ### Filters
 
-```hcl
-filter "agent-read" {
-  file = "filters/agent-read.filter"
-}
+As built, 2026-12-04: this section is replaced by
+`feature_filter_v2_and_sandbox_changes.md` (its "As built" section says
+what differs). In short:
 
-filter "go-write" {
-  rules = <<-EOF
-    version 1
-    root ~
-    /go/pkg
-    /{Library/Caches,.cache}/go-build
-  EOF
-}
-```
-
-- The unified filter syntax, parsed with `github.com/voidexpr/autoversion/filterrules`.
-- A `use NAME` line inside a filter resolves against the other `filter` blocks, through `filterrules`' caller-supplied resolver (implemented in autoversion, 2026-11-21):
-  - `Resolver` interface (`Lookup`, `Names`); `ParseFileWith`, `File.UseWith`, `NewWith`.
-  - Caller names shadow built-in groups; nested `use`; a cycle is `use-cycle` naming the chain; prefixed names (`dev/go`) work.
-  - A used filter with `root`, `types` or `max-file-size` is refused, never dropped.
-  - Resolution is lazy: ateam calls `NewWith` when it loads its config, so errors surface at load, named by filter.
-  - `Rules.List()` returns the flattened rules with kind, text and the filter each came from: what the nono renderer and `profile show` need.
-  - autoversion is public at `github.com/voidexpr/autoversion` (moved 2026-11-23, so CI, Docker builds and other users can fetch it). No tags: ateam pins a commit hash. `filterrules` imports `golang.org/x/sys`, which ateam already has as an indirect dependency.
-- While this is being developed, the shared filters live in ateam: filter files embedded in `defaults/`, under folder prefixes (`dev/go`, `dev/node`, `agent/secrets`, `system/read-macos`; labels are examples). A filter change is then an ateam change only, with no autoversion release.
-- Machine-specific rules (`/SyncDatabox/nicmac/.ssh`) stay in the user's own config, as `filter` blocks or files under `~/.ateam/`.
-- Resolution order for a name: the profile's HCL `filter` blocks, then the user layer, then ateam's embedded defaults, then autoversion's built-ins.
-- Cost of keeping them in ateam: targy keeps its own copy of the rules it needs for Claude's settings (`agent-read`, in `agents.targy`), so that one filter exists twice and can drift. The `dev/*` and `system/*` filters are only used for sandboxing, so they have one copy.
-- To limit the drift: `ateam filter show NAME` prints a resolved filter in the shared syntax, which targy can read or a test can compare.
-- Later, once the set is stable: move the shared filters to autoversion's built-ins. targy already copies those (`make groups-sync`). That needs prefixed built-in names and built-in groups that include.
-- To check: sugar and list parity between targy's Python filters and `filterrules` (autoversion has conformance tests).
+- A profile holds its rules itself, in two text attributes:
+  `read_filter` and `write_filter`, in version 2 of the filter syntax
+  (anchors `./`, `~/`, `/`; `override`). The lists `read`, `write` and
+  `exclude` are gone.
+- A profile that uses another uses its filters; the filter library
+  (`github.com/voidexpr/autoversion/filterrules`) combines them.
+- The filter files embedded in `defaults/` are gone: their rules are in
+  the built-in profiles of `defaults/ateam.hcl`.
+- A `filter` block, or a file under `filters/` of a layer, remains for a
+  `use NAME` line inside a filter. No built-in profile uses one.
+- Built-in profiles: `sandbox/nono/native` and `sandbox/fence/native`
+  (the sandbox as it comes), `sandbox/nono/open` and
+  `sandbox/fence/open` (the home readable, the working folder writable),
+  `sandbox/secrets` and `sandbox/private-files` (what is closed).
+  `sandbox/nono`, `sandbox/fence` and `agent/secrets` are gone.
+- Wildcard rules are expanded by ateam at launch.
+- targy no longer needs a copy of the rules: it reads them with
+  `ateam profile show`.
 
 ### Network
 
@@ -297,7 +289,7 @@ ateam run --profile build --command "make lint"  # replace the saved command for
 ateam shell --profile myproject
 
 # profiles
-ateam profile save myproject --profile sandbox/nono,dev/go --write ~/SyncDatabox/dotfiles
+ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
 ateam profile show myproject
 ateam profile list
 ateam profile export myproject --out DIR

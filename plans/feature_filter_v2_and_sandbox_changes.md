@@ -578,27 +578,41 @@ decided while building because the plan was silent.
 
 ### Measured
 
-- macOS, from the owner's terminal, 2026-12-04, at `d4abf23`, nono
-  0.82.0 and the fence fork. Every judged suite passes under both
-  backends but one: base, carve, carve-write, outside, multiplexers,
-  closed-home (it starts under nono now), guards, unreadable-folder.
-- nono, wildcards: a file matched at launch is closed. Renaming the
-  folder above it is allowed and the file is then readable: the one
-  failure. nono closes a path by its name. Closed after the run, see
-  "Decided after the macOS run".
-- fence, wildcards: a file matched at launch is closed, one created later
-  is readable, renaming the folder above a match is refused.
-- nono `native`: 38 system paths and nothing else, no working folder, no
-  home. The suite could not start: its script was in the working folder.
+On macOS from the owner's terminal, 2026-12-04, nono 0.82.0 and the
+fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
+
+- Every judged suite passes under both backends at `4dceced`: base 27,
+  carve 8, carve-write 3, outside 34, multiplexers 6, closed-home 9
+  (it starts under nono now), native 5, wildcard 8, guards 5,
+  unreadable-folder.
+- Wildcards: a file matched at launch is closed, one created later is
+  readable, under both backends.
+- Renames. First run, nono: renaming the folder above a match was
+  allowed and the file was then readable. nono closes a path by its
+  name. Second run, with the pins: every rename is refused under nono
+  and under fence: above a literal exclude, two levels above it, the
+  project's `.ateam`, above a wildcard match, two levels above it.
+- nono `native`: 38 system paths and `/tmp` writable, nothing else. The
+  working folder and the home are not readable, listable or writable;
+  `~/.ssh` and `~/.gitconfig` are not readable; `git status` fails.
+  ateam's own protections hold.
+- nono `native` plus `agent/claude`: not enough for Claude. `~/.claude`
+  is not writable (a link in a home that is not readable), the ateam
+  binary and the shell startup files are not readable, `claude` is not
+  found in `PATH`.
 - fence `native`: every file is readable, the home and `~/.ssh`
   included; nothing is writable, `/tmp` neither. With `agent/claude`,
-  `claude --version` starts.
+  `~/.claude` is writable. `claude --version` started in the first run
+  and not in the second, with nothing printed.
 - Many expanded paths. nono: 1,000 start, 5,000 fail ("data object
   length 95042 exceeds maximum (65535)"). fence on macOS: 300 start, 500
-  are refused by ateam's planning check: the fork passes the profile as
-  one command-line argument. fence on Linux: 500 start, 1,000 fail.
+  are refused by ateam's planning check, in under a second: the fork
+  passes the profile as one command-line argument. fence on Linux: 500
+  start, 1,000 fail.
 - Planning time under fence grows with the square of the paths: ateam
   asks fence about each rule, and fence re-reads every rule at each call.
+- `ateam probe --start-sandbox --profile sandbox/nono/native` exits with
+  ateam's message: the ateam binary is not readable there.
 - Linux, fence, in Docker: `native` reads everything and writes only a
   private `/tmp`. Renaming a folder above a match is allowed and the
   file stays unreadable.
@@ -626,18 +640,18 @@ decided while building because the plan was silent.
 
 ### Not run
 
-- nono, after the pins: the rename above a wildcard match, above a
-  literal exclude and of the project's `.ateam` (suites `wildcard` and
-  `base`).
-- nono `native` and `native-agent`, with the checks as an argument.
-- Whether Claude starts under `sandbox/nono/native` plus `agent/claude`.
+- Whether a profile built on `sandbox/nono/native` with the working
+  folder, `~/.claude` and the Claude binary lets Claude start.
+- The `native-agent` suite with the exit code and output of a failed
+  start (added after the second run).
 
 ### Left
 
 - The fence fork: `sandbox-exec -f FILE` in place of `-p`, and a path
   check that builds its policy once. Both lift the limits above.
 - nono: what counts toward its 65,535 bytes, to refuse before the launch.
+- Why Claude did not start under `sandbox/fence/native` plus
+  `agent/claude` in the second run: no reason was printed. The suite now
+  prints the exit code and the first lines of output.
 - Which keychain path Claude needs, in place of the folder.
-- `plans/feature_sandboxing_and_attended_agents.md` is not brought in
-  line.
 - Stage 6, git, and the choice between the two designs.
