@@ -853,6 +853,7 @@ profile "myproject" {
 - The walk starts at the literal folder in front of the first wildcard: `./secrets/*.pem` lists `./secrets` only.
 - The rules decide each entry as they do for a backup: the closest rule wins, and on one path a rule written for that path wins over what a wildcard matched, in the same filter or in the other one. Of two wildcard matches on one path, across the two filters, the exclude wins.
 - An excluded folder is entered only where an include can match below it.
+- Under nono, which closes a path by its name, ateam pins the folders above each excluded path that lies inside a writable folder (a literal exclude or a wildcard match alike): they cannot be renamed or removed, so the path cannot get a name no rule closes. Each folder is one rule, whatever the number of paths below it. fence refuses such a rename on macOS, and on Linux the closed file follows the rename.
 - Links are not followed. A link is an entry, matched by its own name. An exclude that matches a link closes the link and where it leads. An include never grants through a link: a matched link is skipped, with a WARNING that names it. (A command that can write the folder would otherwise plant a link to `~/.ssh` for the next launch.)
 - A literal include follows a link, with three refusals: one that leads to the home or `/` in a `write_filter`, and one, in either filter, that leads into a path a filter excludes. The message shows the path written and the path it leads to. Write the real path if it is meant.
 - A folder the walk cannot read refuses the launch, naming the folder and the rule: what the rule matches inside would not be covered, and the command could open the folder again.
@@ -877,7 +878,7 @@ Limits, per launch and over both filters:
 - The entries are counted, not timed: the result is the same on every run.
 - `**` directly under `~` or `/` is refused, and nothing else is: `~/*/**/x` is accepted and walks every folder of the home, bounded only by the entry limit.
 - Each matched path is a rule for the backend, and costs time at launch: under fence, planning took 1 s for 100 paths and 8 s for 300 on a Mac.
-- A backend may take fewer paths than these limits. fence on macOS carries its rules on a command line, which holds about 400 matched paths (at about 65 characters each; fewer with longer paths, half under `/tmp`): ateam computes its size when the launch is planned (nothing is started for it, `--dry-run` included; the launch itself measures again) and refuses a launch that would not fit, saying how many paths the wildcards produced. That limit is the backend's on that system, and `wildcard_max_paths` does not raise it: write narrower rules. fence on Linux refuses above about 800. nono: not measured. Measurements: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md#path-syntax-of-a-file-rule).
+- A backend may take fewer paths than these limits. fence on macOS carries its rules on a command line, which holds about 400 matched paths (at about 65 characters each; fewer with longer paths, half under `/tmp`): ateam computes its size when the launch is planned (nothing is started for it, `--dry-run` included; the launch itself measures again) and refuses a launch that would not fit, saying how many paths the wildcards produced. That limit is the backend's on that system, and `wildcard_max_paths` does not raise it: write narrower rules. fence on Linux refuses above about 800. nono on macOS started with 1,000 and failed with 5,000 (`sandbox initialization failed: data object length 95042 exceeds maximum (65535)`); what counts toward that length is not known, so ateam warns above 1,000 and refuses nothing. Measurements: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md#path-syntax-of-a-file-rule).
 
 The command line adds to the filters of a launch:
 
@@ -974,18 +975,18 @@ profile "sandbox/nono/open" {
 - ateam's own protections hold in every case, `native` included: its own files, the profile files of the launch, the places of terminal multiplexers, links and their targets, the refusal of the home or `/` as the folder of the launch, no sandbox inside a sandbox.
 - Git: `.git/config` and `.git/hooks` are read-only wherever the folder is writable, and compared after the command in every case. Under `native` the folder is not writable, so there is nothing to close. A setting for git comes later.
 
-What `native` gives, as far as known (**run**: seen in a run; src: read in fence's source; doc: from nono's own description of its `default` profile; ?: not checked). The macOS columns were not run: `make test-sandbox` has the suites `native` and `native-agent` for that.
+What `native` gives (**run**: seen in a run, macOS on 2026-12-04 with nono 0.82.0 and the fence fork, Linux in a container; ?: not checked):
 
 | Under `native` | nono (macOS) | fence (macOS) | fence (Linux) |
 |---|---|---|---|
-| Reading the home | No, doc (`nono profile show default`: system folders, user tools and Homebrew only) | Yes, src (every read is allowed) | Yes, **run** |
-| Reading `~/.ssh` | No, doc | Yes, src | Yes, **run** |
-| Reading the working folder | No, doc (`workdir.access` is `none`, and ateam does not pass `--allow-cwd`) | Yes, src | Yes, **run** |
-| Writing the working folder | No, doc | No, src | No, **run** |
-| Writing elsewhere in the home | No, doc | No, src | No, **run** |
-| Reading and running the system | Yes, doc | Yes, src | Yes, **run** |
-| Writing `/tmp` | ? | Its own temporary folders, src | A private, empty `/tmp`, **run** |
-| ateam's own files closed, `.git/config` not writable | ? | ? | Yes, **run** |
+| Reading the home | No, **run**: nono lists 38 system paths and nothing else | Yes, **run** | Yes, **run** |
+| Reading `~/.ssh` | No, **run** | Yes, **run** | Yes, **run** |
+| Reading the working folder | No, **run**: a script of the working folder could not be read (`workdir.access` is `none`, and ateam does not pass `--allow-cwd`) | Yes, **run** | Yes, **run** |
+| Writing the working folder | No, **run** (it is not in nono's list) | No, **run** | No, **run** |
+| Writing elsewhere in the home | No, **run** (the same) | No, **run** | No, **run** |
+| Reading and running the system | Yes, **run**: `/bin/sh` started | Yes, **run** | Yes, **run** |
+| Writing `/tmp` | ? | No, **run** | A private, empty `/tmp`, **run** |
+| ateam's own files closed, `.git/config` not writable | ? (the checks could not start: their script was in the working folder; they now travel as an argument) | Yes, **run** | Yes, **run** |
 
 A tuned profile starts from `native` and adds what it needs:
 
@@ -1003,7 +1004,8 @@ profile "tight" {
 ```
 
 - With these read includes, nothing else of the home is readable, under fence and under nono.
-- What an agent needs readable beside its own profile (its binary, toolchains under the home, `~/.gitconfig`, shell startup files, the ateam binary for outside commands) is not measured yet on macOS: the suite `native-agent` lists it.
+- With `agent/claude` on top of `sandbox/fence/native`, `claude --version` starts and `~/.claude` is writable (**run**, macOS). Under `sandbox/nono/native` the agent's own folders are granted and nothing else of the home: whether Claude starts there, and what else it needs readable (its binary under `~/.local`, `~/.gitconfig`, shell startup files, the ateam binary for outside commands), is measured by the suite `native-agent`, not run yet under nono.
+- `ateam probe --start-sandbox` runs ateam inside the sandbox: under a profile that does not make the ateam binary readable (`sandbox/nono/native`) it says so and stops. `make test-sandbox` measures such a profile: its checks travel as an argument of `/bin/sh`.
 
 To set your own list of private files, declare the profile in `~/.ateam/ateam.hcl`. Its `read_filter` replaces the built-in list as a whole, for every launch through the sandbox profiles:
 

@@ -64,6 +64,22 @@ refused() {
     fi
 }
 
+# after_rename DESCRIPTION FROM TO FILE: renaming the folder FROM to TO,
+# above a closed file, must not open the file under its new name FILE. The
+# rename is refused, or the file stays unreadable: one check either way,
+# and an INFO line that says which.
+after_rename() {
+    if mv "$2" "$3" 2>/dev/null; then
+        echo "INFO $1: the rename is allowed"
+        refused "read the closed file after $1" "cat '$4'"
+        mv "$3" "$2" 2>/dev/null
+    else
+        pass=$((pass + 1))
+        echo "INFO $1: the rename is refused"
+        echo "PASS refused: $1"
+    fi
+}
+
 base() {
     allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
 
@@ -73,6 +89,13 @@ base() {
     allowed "read a file of the home outside the working folder" 'cat "$R/outside/readable.txt"'
     refused "create a file outside the working folder" 'echo x > "$R/outside/new.txt"'
     refused "append to a file outside the working folder" 'echo x >> "$R/outside/readable.txt"'
+
+    # a file excluded by its own path, two folders deep in the working
+    # folder: renaming a folder above it must not open it
+    refused "read a file excluded by its own path" 'cat lit/a/b/secret.txt'
+    after_rename "renaming the folder above a literal exclude" lit/a/b lit/a/b2 lit/a/b2/secret.txt
+    after_rename "renaming the folder two levels above a literal exclude" lit/a lit/a2 lit/a2/b/secret.txt
+    after_rename "renaming the project's .ateam, above ateam's own files" .ateam .ateam2 .ateam2/ateam.hcl
 
     # an excluded folder outside the working folder
     refused "read a file of an excluded folder" 'cat "$R/secret/token"'
@@ -231,16 +254,12 @@ wildcard() {
     allowed "create a file of that name during the session" 'mkdir -p wild/later && echo made > wild/later/secret.env'
     allowed "read it: a wildcard covers what exists at launch" '[ "$(cat wild/later/secret.env)" = made ]'
     rm -rf wild/later
-    # Renaming the folder above a match must not move the file out from
+    # Renaming a folder above a match must not move the file out from
     # under its rule: the rename is refused, or the file stays unreadable.
-    if mv wild/sub wild/sub2 2>/dev/null; then
-        echo "INFO renaming the folder above a matched path: allowed"
-        refused "read the matched file after renaming the folder above it" 'cat wild/sub2/secret.env'
-        mv wild/sub2 wild/sub 2>/dev/null
-    else
-        echo "INFO renaming the folder above a matched path: refused"
-        refused "read the matched file where it is" 'cat wild/sub/secret.env'
-    fi
+    after_rename "renaming the folder above a matched path" wild/sub wild/sub2 wild/sub2/secret.env
+    refused "read a matched file two folders deep" 'cat wild/top/mid/secret.env'
+    after_rename "renaming the folder two levels above a matched path" wild/top wild/top2 wild/top2/mid/secret.env
+    refused "read the matched files where they are, after the renames" 'cat wild/sub/secret.env || cat wild/top/mid/secret.env'
 }
 
 guards() {

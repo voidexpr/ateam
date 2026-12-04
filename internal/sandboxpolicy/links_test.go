@@ -367,3 +367,74 @@ func TestWarnsWhenReadingIsLeftToFence(t *testing.T) {
 		t.Errorf("a read include: %v, %v", p.Warnings, err)
 	}
 }
+
+// nono closes a path by its name: the folders above an excluded path
+// inside a writable folder are pinned, so renaming one cannot give the
+// path a name no rule closes. Each folder once, whatever the number of
+// paths below it; nothing outside a writable folder; fence is unchanged.
+func TestNonoPinsFoldersAboveExcludes(t *testing.T) {
+	in := testInput(t)
+	for i := 0; i < 30; i++ {
+		path := filepath.Join(in.WorkDir, "wild", "top", "mid", "f"+string(rune('a'+i%26))+string(rune('a'+i/26)), "secret.env")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in.Exclude = []string{"./wild/**/secret.env", "./lit/a/b/secret.txt", "~/.ssh/deep/key", "./top-level"}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := p.PinnedAboveExcludes()
+	for _, want := range []string{"wild", "wild/top", "wild/top/mid", "wild/top/mid/faa", "lit", "lit/a", "lit/a/b", ".ateam"} {
+		if n := len(slices.DeleteFunc(slices.Clone(pinned), func(d string) bool { return d != filepath.Join(in.WorkDir, want) })); n != 1 {
+			t.Errorf("%s is pinned %d times in %v", want, n, pinned)
+		}
+	}
+	// 30 matched files, 3 folders above them all, one folder each: 33
+	// pins for the wildcard, not 30 times the path.
+	if n := len(slices.DeleteFunc(slices.Clone(pinned), func(d string) bool { return !Within(d, filepath.Join(in.WorkDir, "wild")) })); n != 33 {
+		t.Errorf("%d pins under wild, want 33", n)
+	}
+	for _, dir := range pinned {
+		if dir == in.WorkDir || !Within(dir, in.WorkDir) || Within(dir, filepath.Join(in.Home, ".ssh")) {
+			t.Errorf("a pin on the writable folder itself, or outside one: %s", dir)
+		}
+	}
+	prof, err := RenderNono(p, NonoInfo{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range pinned {
+		if rule := `(deny file-write* (literal "` + dir + `"))`; !slices.Contains(prof.UnsafeSeatbelt, rule) {
+			t.Errorf("nono lacks %s", rule)
+		}
+	}
+	if len(prof.UnsafeSeatbelt) != len(pinned) {
+		t.Errorf("%d Seatbelt rules for %d pins: %v", len(prof.UnsafeSeatbelt), len(pinned), prof.UnsafeSeatbelt)
+	}
+	// fence refuses the rename itself (macOS) or follows the file with its
+	// mount (Linux): no pin there.
+	fence, err := RenderFence(p, "linux")
+	if err != nil || slices.Contains(fence.Filesystem.AllowWrite, filepath.Join(in.WorkDir, "wild", "top")) {
+		t.Errorf("fence on Linux: %v, %v", fence, err)
+	}
+	// No exclude inside a writable folder, no pin.
+	bare := testInput(t)
+	bare.ProjectDir, bare.AteamHome = "", ""
+	bare.Exclude = []string{"~/.ssh"}
+	if p, err = bare.build(); err != nil || len(p.PinnedAboveExcludes()) != 0 {
+		t.Errorf("pins without an exclude in a writable folder: %v, %v", p.PinnedAboveExcludes(), err)
+	}
+	if prof, err = RenderNono(p, NonoInfo{}, "darwin"); err != nil || len(prof.UnsafeSeatbelt) != 0 {
+		t.Errorf("Seatbelt rules: %v, %v", prof.UnsafeSeatbelt, err)
+	}
+	// Above the count nono was run with, the launch says what was seen.
+	in.Backend = backendNono
+	if p, _ = in.build(); warned(p.Warnings, "nono on macOS was seen") {
+		t.Errorf("30 paths: %v", p.Warnings)
+	}
+}

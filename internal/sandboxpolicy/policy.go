@@ -481,6 +481,13 @@ func Build(in Input) (*Policy, error) {
 		p.workDirAccess = "none"
 	}
 	p.warnOpenReading(in.GOOS)
+	// Measured on macOS, nono 0.82.0 (2026-12-04): a launch started with
+	// 1,000 matched paths and failed with 5,000 ("sandbox initialization
+	// failed: data object length 95042 exceeds maximum (65535)"). What
+	// counts toward that length is not known, so nothing is refused here.
+	if p.Backend == backendNono && p.Walk.Paths > nonoPathsRun {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("the wildcard rules match %d paths: nono on macOS was seen to start with %d and to fail with %d (\"sandbox initialization failed: data object length ... exceeds maximum (65535)\"); if this launch fails that way, write narrower rules", p.Walk.Paths, nonoPathsRun, nonoPathsFailed))
+	}
 	return p, nil
 }
 
@@ -495,6 +502,13 @@ func (p *Policy) checkRenderable() error {
 	}
 	return nil
 }
+
+// The numbers of matched paths nono on macOS was run with: it started with
+// the first and failed with the second.
+const (
+	nonoPathsRun    = 1000
+	nonoPathsFailed = 5000
+)
 
 // controlSockets are the sockets that control this machine or other
 // workloads on Linux, which sandbox/secrets closes.
@@ -763,10 +777,27 @@ func (p *Policy) WorkDirAccess() string {
 // including the writable folder that holds it. Renaming or removing one
 // would move the path out from under its rule: a backend must pin them.
 func (p *Policy) PinnedDirs() []string {
+	return p.pinnedAbove(p.ReadOnly)
+}
+
+// PinnedAboveExcludes is PinnedDirs for the excluded paths that lie inside
+// a writable folder, literal ones and those a wildcard matched alike. A
+// backend that closes a path by its name (nono on macOS) must pin them:
+// renaming a folder above an excluded file gives the file a name no rule
+// closes. Each folder is listed once, however many paths lie below it.
+func (p *Policy) PinnedAboveExcludes() []string {
+	return p.pinnedAbove(p.Exclude)
+}
+
+// pinnedAbove returns, once each, the folders above the paths of rules up
+// to and not including the writable folder that holds each path.
+func (p *Policy) pinnedAbove(rules []Rule) []string {
+	seen := map[string]bool{}
 	var dirs []string
-	for _, r := range p.ReadOnly {
+	for _, r := range rules {
 		root := p.WritableRoot(r.Path)
-		for dir := filepath.Dir(r.Path); root != "" && dir != root && Within(dir, root); dir = filepath.Dir(dir) {
+		for dir := filepath.Dir(r.Path); root != "" && dir != root && Within(dir, root) && !seen[dir]; dir = filepath.Dir(dir) {
+			seen[dir] = true
 			dirs = append(dirs, dir)
 		}
 	}

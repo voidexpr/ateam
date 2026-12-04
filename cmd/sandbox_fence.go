@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/ateam/internal/container"
-	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/fencesandbox/fence/pkg/fence"
 	"github.com/spf13/cobra"
@@ -157,30 +156,19 @@ func fenceTooLarge(size, limit, expanded int, about string) error {
 const fenceTagged = 100
 
 // checkFenceLaunchSize checks, when a launch is planned, that the command
-// line fence would run for it fits (checkFenceCommandSize). Only for a
-// policy with expanded wildcards: no other grows without the user writing
-// each path. full is the launch's command line; the command fence wraps
-// is what follows the first "--". unknownCommand: the command is added
-// later (an unattended run's agent), and the longest tag is assumed.
+// line fence would run for cfg and command fits (checkFenceCommandSize).
+// Only for a policy with expanded wildcards: no other grows without the
+// user writing each path.
 //
 // Nothing is started for it: the size is computed from the configuration
 // (estimateFenceCommand), since only a running fence renders its profile.
-// fence-exec checks again, on the command line it is about to run.
-func checkFenceLaunchSize(policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, configFile string, full []string, unknownCommand bool) error {
+// It comes before the questions ateam asks fence about every rule, which
+// take seconds with hundreds of paths. fence-exec checks again, on the
+// command line it is about to run.
+func checkFenceLaunchSize(policy *sandboxpolicy.Policy, cfg *fence.Config, command string) error {
 	limit := argMax()
-	if cc.Type != runtime.ContainerTypeFence || policy.Walk.Paths == 0 || limit == 0 {
+	if policy.Walk.Paths == 0 || limit == 0 {
 		return nil
-	}
-	cfg, err := loadFenceConfig(configFile)
-	if err != nil {
-		return err
-	}
-	command := ""
-	if at := slices.Index(full, "--"); at >= 0 {
-		command = shellJoin(full[at+1:])
-	}
-	if unknownCommand {
-		command += strings.Repeat("x", fenceTagged)
 	}
 	size := estimateFenceCommand(cfg, command, fenceEnv(os.Environ()))
 	if size <= limit-argMargin {
@@ -353,7 +341,7 @@ func loadFenceConfig(file string) (*fence.Config, error) {
 // file it will load. It returns the ateam binary that runs it. What fence
 // does not enforce on this system is said on stderr at every launch, or
 // refused when the container is strict.
-func writeFenceConfig(policy *sandboxpolicy.Policy, configFile string, strict bool) (string, error) {
+func writeFenceConfig(policy *sandboxpolicy.Policy, configFile string, strict bool, command string) (string, error) {
 	if goruntime.GOOS == "linux" {
 		// A sealed folder is mounted read-only with its existing entries
 		// writable: the folders a command writes into must be there.
@@ -375,6 +363,9 @@ func writeFenceConfig(policy *sandboxpolicy.Policy, configFile string, strict bo
 	err = sandboxpolicy.WriteFenceConfig(rendered, configFile, func(tmp string) error {
 		cfg, err := loadFenceConfig(tmp)
 		if err != nil {
+			return err
+		}
+		if err := checkFenceLaunchSize(policy, cfg, command); err != nil {
 			return err
 		}
 		return checkFenceConfig(cfg, policy)

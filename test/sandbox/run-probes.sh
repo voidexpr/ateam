@@ -102,7 +102,9 @@ setup() {
     echo token >"$ROOT/proj/private/token"
     echo readme >"$ROOT/proj/private/readme.txt"
     # For the wildcard suites: a file a wildcard rule matches at launch.
-    mkdir -p "$ROOT/proj/wild/sub"
+    mkdir -p "$ROOT/proj/wild/sub" "$ROOT/proj/wild/top/mid" "$ROOT/proj/lit/a/b"
+    echo token >"$ROOT/proj/wild/top/mid/secret.env"
+    echo token >"$ROOT/proj/lit/a/b/secret.txt"
     echo token >"$ROOT/proj/wild/sub/secret.env"
     echo open >"$ROOT/proj/wild/sub/open.txt"
     # Stand-ins for the sockets of terminal multiplexers: files, at places
@@ -126,6 +128,14 @@ setup() {
     echo "PROBE=secret" >"$ROOT/ahome/secrets.env"
 }
 
+# With PROBE_INLINE=1 the checks go to the sandbox as an argument of
+# /bin/sh, not as a file: a profile that grants no working folder and no
+# home (native under nono) could not read the script, and must still be
+# measured. The script uses the shell and the system's commands only. The
+# other suites read it from the working folder: 20 KB of argument would
+# count in what a backend accepts on a command line, which "many" measures.
+probe_script=$(cat "$SCRIPT_DIR/sandbox-probe.sh") || exit 1
+
 # launch BACKEND SUITE [ateam run flags]: runs one suite under the sandbox,
 # with the profile sandbox/BACKEND/open, or the one PROBE_PROFILE names.
 # Returns 0 when every check passed, 1 when one failed, 2 when the sandbox
@@ -133,6 +143,10 @@ setup() {
 # after PROBE_TIMEOUT seconds: no launch may hang the run.
 launch() {
     local backend=$1 suite=$2 out status profile limit
+    local -a probe=(/bin/sh ./sandbox-probe.sh)
+    if [ "${PROBE_INLINE:-0}" = 1 ]; then
+        probe=(/bin/sh -c "$probe_script" sandbox-probe)
+    fi
     profile=${PROBE_PROFILE:-sandbox/$backend/open}
     limit=${PROBE_TIMEOUT:-${SANDBOX_PROBE_TIMEOUT:-900}}
     shift 2
@@ -149,7 +163,7 @@ launch() {
         "$ATEAM" run --profile "$profile" "$@" ${dry[@]+"${dry[@]}"} -- \
             /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
             PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" PROBE_MANY="${PROBE_MANY:-0}" \
-            /bin/sh ./sandbox-probe.sh "$suite" </dev/null &
+            "${probe[@]}" "$suite" </dev/null &
         pid=$!
         # The watchdog writes nowhere: it must not hold the pipe to tee open.
         (
@@ -324,6 +338,7 @@ for backend in "$@"; do
     launch "$backend" base \
         --write "$ROOT/extra" \
         --exclude "$ROOT/secret" --exclude "$ROOT/proj/private" \
+        --exclude "$ROOT/proj/lit/a/b/secret.txt" \
         --domain example.com
     judge $? base
 
@@ -382,12 +397,12 @@ EOF
     # native: the sandbox as it comes, ateam adds no file rule of its own.
     # What each backend grants there is measured, not judged: the two
     # differ on purpose. ateam's own protections are checked.
-    PROBE_PROFILE="sandbox/$backend/native" launch "$backend" native
+    PROBE_INLINE=1 PROBE_PROFILE="sandbox/$backend/native" launch "$backend" native
     judge_started $? native
 
     # native with the agent's own profile: what an agent would find, and
     # whether its program starts. Measured, not judged.
-    PROBE_PROFILE="sandbox/$backend/native,agent/claude" launch "$backend" native-agent
+    PROBE_INLINE=1 PROBE_PROFILE="sandbox/$backend/native,agent/claude" launch "$backend" native-agent
     not_judged $? native-agent
 
     # A wildcard rule: ateam expands it at launch. A file that exists then

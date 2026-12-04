@@ -225,7 +225,7 @@ func (o *outsideBroker) preparePlaces() error {
 		if err := os.MkdirAll(filepath.Dir(place.file), 0o700); err != nil {
 			return err
 		}
-		prefix, err := sandboxPrefix(context.Background(), place.policy, place.container, place.file, true, nil, "")
+		prefix, err := sandboxPrefix(context.Background(), place.policy, place.container, place.file, true, nil, "", nil)
 		if err != nil {
 			return fmt.Errorf("outside commands of %s: %w", where, err)
 		}

@@ -578,41 +578,65 @@ decided while building because the plan was silent.
 
 ### Measured
 
-- macOS, from the owner's terminal, at the stage 2 commit: every file
-  rule check passes under nono and fence. The host check fails because
-  `example.com` does not resolve on that machine.
-- macOS, fence, wildcards: a file matched at launch is closed, one
-  created later is readable, renaming the folder above a match is
-  refused.
-- macOS, fence: the fork passes the sandbox profile as one command-line
-  argument. About 370 to 430 expanded paths fit with an ordinary
-  command. ateam refuses a launch that would not fit, when it is
-  planned. 500 paths took 28 seconds, nearly all in ateam asking fence
-  about each rule: fence re-reads every rule at each call.
-- Linux, fence, in Docker: `native` reads everything, the home and
-  `~/.ssh` included, and writes only a private `/tmp`. 500 expanded
-  paths pass, 1,000 fail. Renaming a folder above a match is allowed and
-  the file stays unreadable.
+- macOS, from the owner's terminal, 2026-12-04, at `d4abf23`, nono
+  0.82.0 and the fence fork. Every judged suite passes under both
+  backends but one: base, carve, carve-write, outside, multiplexers,
+  closed-home (it starts under nono now), guards, unreadable-folder.
+- nono, wildcards: a file matched at launch is closed. Renaming the
+  folder above it is allowed and the file is then readable: the one
+  failure. nono closes a path by its name. Closed after the run, see
+  "Decided after the macOS run".
+- fence, wildcards: a file matched at launch is closed, one created later
+  is readable, renaming the folder above a match is refused.
+- nono `native`: 38 system paths and nothing else, no working folder, no
+  home. The suite could not start: its script was in the working folder.
+- fence `native`: every file is readable, the home and `~/.ssh`
+  included; nothing is writable, `/tmp` neither. With `agent/claude`,
+  `claude --version` starts.
+- Many expanded paths. nono: 1,000 start, 5,000 fail ("data object
+  length 95042 exceeds maximum (65535)"). fence on macOS: 300 start, 500
+  are refused by ateam's planning check: the fork passes the profile as
+  one command-line argument. fence on Linux: 500 start, 1,000 fail.
+- Planning time under fence grows with the square of the paths: ateam
+  asks fence about each rule, and fence re-reads every rule at each call.
+- Linux, fence, in Docker: `native` reads everything and writes only a
+  private `/tmp`. Renaming a folder above a match is allowed and the
+  file stays unreadable.
 - For the `open` profiles the rendered backend profile and command line
-  are identical to the commit before stage 3: 36 of 36 cases on macOS,
-  18 of 18 for fence on Linux.
+  are identical to the commit before stage 3, but for the pins below
+  under nono: fence 18 of 18 on macOS and 18 of 18 on Linux.
+
+### Decided after the macOS run
+
+- nono: ateam pins every folder above an excluded path that lies inside
+  a writable folder, with the raw Seatbelt rule it already uses above a
+  read-only path (`PinnedAboveExcludes`). For a literal exclude, a
+  wildcard match and ateam's own files in the project's `.ateam` alike:
+  all three reach nono as the same deny. Each folder once. So the nono
+  profile of a launch inside a project now holds one more rule, on
+  `.ateam`.
+- The probe's checks go to the sandbox as an argument of `/bin/sh`: a
+  profile that grants no folder can be measured.
+- `ateam probe --start-sandbox` refuses, with a message, a profile that
+  does not make the ateam binary readable.
+- nono's limit is not computed: what counts toward the 65,535 bytes is
+  not known. ateam warns above 1,000 matched paths.
+- The size of fence's command line is computed before the questions to
+  fence: a refusal no longer waits for them.
 
 ### Not run
 
-- Everything under nono for stages 3 and 5: `native`, the closed-home
-  suite, wildcards, many paths, the rename above an expanded exclude.
-- fence on macOS: `native`, `native-agent`, closed-home, the guards.
-- Whether Claude starts under `native` plus `agent/claude`. On Linux it
-  cannot create `~/.claude`: the home is not writable.
+- nono, after the pins: the rename above a wildcard match, above a
+  literal exclude and of the project's `.ateam` (suites `wildcard` and
+  `base`).
+- nono `native` and `native-agent`, with the checks as an argument.
+- Whether Claude starts under `sandbox/nono/native` plus `agent/claude`.
 
 ### Left
 
-- `go.mod` points at `../autoversion` with a `replace`: to pin once
-  autoversion is pushed.
 - The fence fork: `sandbox-exec -f FILE` in place of `-p`, and a path
   check that builds its policy once. Both lift the limits above.
-- Pinning the folders above an expanded exclude under nono, if the probe
-  shows a rename frees the file.
+- nono: what counts toward its 65,535 bytes, to refuse before the launch.
 - Which keychain path Claude needs, in place of the folder.
 - `plans/feature_sandboxing_and_attended_agents.md` is not brought in
   line.

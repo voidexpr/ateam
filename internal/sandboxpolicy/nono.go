@@ -192,7 +192,10 @@ func readOnlyRules(p *Policy) []string {
 	for _, r := range p.ReadOnly {
 		rules = append(rules, fmt.Sprintf("(deny file-write* (subpath %s))", seatbeltString(r.Path)))
 	}
-	for _, dir := range p.PinnedDirs() {
+	// The same pin for the folders above an excluded path: nono closes a
+	// path by its name, and a folder renamed above it would give it another
+	// (seen in a run: mv sub sub2, then sub2/secret.env was readable).
+	for _, dir := range slices.Concat(p.PinnedDirs(), p.PinnedAboveExcludes()) {
 		rules = append(rules, fmt.Sprintf("(deny file-write* (literal %s))", seatbeltString(dir)))
 	}
 	return sortedStrings(rules)

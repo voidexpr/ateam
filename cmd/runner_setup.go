@@ -689,12 +689,9 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	dir := sandboxStateDir(env.HomeDir)
 	pruneSandboxProfiles(dir)
 	profileFile := filepath.Join(dir, fmt.Sprintf("profile.%d.%d.json", os.Getpid(), sandboxProfileSeq.Add(1)))
-	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env(), outside.shimDir())
+	// The agent's command comes later (nil).
+	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env(), outside.shimDir(), nil)
 	if err != nil {
-		return nil, err
-	}
-	// The agent's command comes later: its longest effect is assumed.
-	if err := checkFenceLaunchSize(policy, cc, profileFile, prefix, true); err != nil {
 		return nil, err
 	}
 	if outside != nil {

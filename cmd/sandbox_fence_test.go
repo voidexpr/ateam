@@ -287,7 +287,7 @@ profile "many" {
 		}
 	}
 	// Planning starts nothing and refuses a launch that would not fit.
-	if err := checkFenceLaunchSize(plan.policy, plan.container, configFile, []string{"ateam", "fence-exec", "--", "true"}, false); err != nil {
+	if err := checkFenceLaunchSize(plan.policy, cfg, "true"); err != nil {
 		t.Errorf("120 paths fit: %v", err)
 	}
 	big := *cfg

@@ -415,15 +415,11 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
 		argv = append([]string{argv[0], "--settings", claudeSandboxOff}, argv[1:]...)
 	}
-	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env(), p.broker.shimDir())
+	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env(), p.broker.shimDir(), argv)
 	if err != nil {
 		return nil, err
 	}
-	full := append(prefix, argv...)
-	if err := checkFenceLaunchSize(p.policy, p.container, profileFile, full, false); err != nil {
-		return nil, err
-	}
-	return full, nil
+	return append(prefix, argv...), nil
 }
 
 // sandboxPrefix writes the backend's profile of a policy to profileFile
@@ -432,29 +428,37 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 // none. env, as NAME=VALUE, is added to the command's environment, the
 // policy's DropEnv removed from it, and pathFirst, when given, put first
 // in its PATH.
-func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, pathFirst string) ([]string, error) {
-	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env)
+func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, pathFirst string, argv []string) ([]string, error) {
+	var inner []string
+	if len(policy.DropEnv) > 0 {
+		inner = append(inner, "/usr/bin/env")
+		for _, name := range policy.DropEnv {
+			inner = append(inner, "-u", name)
+		}
+	}
+	if pathFirst != "" {
+		// PATH is whatever the command is started with (a runner adds to
+		// it): it is extended where the command starts, not replaced by a
+		// value known here.
+		inner = append(inner, "/bin/sh", "-c", `PATH="$0:$PATH" exec "$@"`, pathFirst)
+	}
+	// The command the backend wraps, as far as it is known: fence's
+	// profile grows with it (checkFenceLaunchSize). An unattended run adds
+	// its agent's command later: the longest effect is assumed.
+	command := shellJoin(slices.Concat(inner, argv))
+	if argv == nil {
+		command += strings.Repeat("x", fenceTagged)
+	}
+	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env, command)
 	if err != nil {
 		return nil, err
 	}
-	if len(policy.DropEnv) > 0 {
-		prefix = append(prefix, "/usr/bin/env")
-		for _, name := range policy.DropEnv {
-			prefix = append(prefix, "-u", name)
-		}
-	}
-	if pathFirst == "" {
-		return prefix, nil
-	}
-	// PATH is whatever the command is started with (a runner adds to it):
-	// it is extended where the command starts, not replaced by a value
-	// known here.
-	return append(prefix, "/bin/sh", "-c", `PATH="$0:$PATH" exec "$@"`, pathFirst), nil
+	return append(prefix, inner...), nil
 }
 
-func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string) ([]string, error) {
+func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, command string) ([]string, error) {
 	if cc.Type == runtime.ContainerTypeFence {
-		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict)
+		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict, command)
 		if err != nil {
 			return nil, err
 		}

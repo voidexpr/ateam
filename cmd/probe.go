@@ -302,6 +302,12 @@ func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The checks are run by ateam itself, inside the sandbox.
+	if real := sandboxpolicy.RealPath(exe); !plan.policy.Readable(real) {
+		return nil, fmt.Errorf("--start-sandbox: profile %s does not let a command read the ateam binary (%s), and the checks are run by ateam inside the sandbox: they could not start.\n"+
+			"Add --read %s (ateam then decides what is readable: only what the rules name), or measure this profile with test/sandbox/run-probes.sh, whose `native` suite needs no file of its own",
+			plan.prof.Name, real, real)
+	}
 	if plan.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux" && sandboxpolicy.Within(sandboxpolicy.RealPath(exe), "/tmp") {
 		return nil, fmt.Errorf("--start-sandbox: the ateam binary %s is under /tmp, which is private inside fence on Linux: the checks could not start there; run ateam from another folder", exe)
 	}
