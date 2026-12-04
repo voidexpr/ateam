@@ -44,6 +44,10 @@ type ProfileFilters struct {
 type Filters struct {
 	Named    FilterSet
 	Profiles map[string]ProfileFilters
+	// Walks holds the folder listings read to expand wildcard rules: one
+	// per launch, shared by everything that builds a policy for it. nil:
+	// each resolution reads the disk itself.
+	Walks *Walks
 }
 
 // The kinds of a LaunchRule.
@@ -89,6 +93,13 @@ type Launch struct {
 	Agent    string
 	AddAgent bool
 	Extra    []LaunchRule
+	// MaxPaths and MaxEntries limit the expansion of the wildcard rules:
+	// the paths produced and the entries visited, an error above. 0: the
+	// defaults. NoExpand leaves the wildcard rules unexpanded: for the
+	// check that runs when the configuration loads, which reads no disk.
+	MaxPaths   int
+	MaxEntries int
+	NoExpand   bool
 }
 
 // FilterRule is one rule of a combined filter, bound to the folders of a
@@ -100,6 +111,9 @@ type FilterRule struct {
 	Source  string // the profile or the filter it is written in, or a LaunchRule's source
 	Line    int    // its line in that filter, 0 for a rule of the launch
 	Where   string // its filter and line, for a message
+	// Expanded: the path is what a wildcard rule (Written) matched at
+	// launch.
+	Expanded bool
 }
 
 // Replacement is a rule an override replaced.
@@ -146,6 +160,13 @@ type ResolvedFilters struct {
 	Replaced []Replacement
 	Flags    []AppliedFlag
 	Warnings []string
+	// ReadIncludes: the read filter holds an include, literal or wildcard,
+	// whatever a wildcard matches now.
+	ReadIncludes bool
+	// Expansions lists the wildcard rules with what each became; Walk
+	// what expanding them cost.
+	Expansions []Expansion
+	Walk       WalkStats
 }
 
 // profileGroup starts the name a profile's filter has for the library. No
@@ -179,9 +200,6 @@ type filterResolver struct {
 	// agent is the profile used once, above the selected ones; "" for none.
 	agent    string
 	selected []string
-	// uses records, per filter as the library names it ("" for the
-	// launch), the filters it uses: who reaches whom.
-	uses map[string][]string
 	// injected holds the override includes of write filters that count in
 	// the read filter too, with their line in the write filter.
 	injected map[ruleKey]int
@@ -216,7 +234,6 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.uses[name] = slices.Clone(file.Uses)
 		return file, nil
 	}
 	profile, ok := strings.CutPrefix(name, profileGroup)
@@ -264,26 +281,7 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 			return nil, &filterError{fmt.Sprintf("profile %s uses profile %q: %v", profile, other, err)}
 		}
 	}
-	r.uses[name] = slices.Clone(file.Uses)
 	return file, nil
-}
-
-// reach returns the filters whose rules an override of group may replace:
-// its own and the ones it uses.
-func (r *filterResolver) reach(group string) map[string]bool {
-	seen := map[string]bool{}
-	var walk func(string)
-	walk = func(g string) {
-		if seen[g] {
-			return
-		}
-		seen[g] = true
-		for _, used := range r.uses[g] {
-			walk(used)
-		}
-	}
-	walk(group)
-	return seen
 }
 
 // namedOnly is the names a `use` line of a filter text may hold.
@@ -370,7 +368,12 @@ func (r *filterResolver) parse(text, where string) (*filterrules.File, error) {
 			r.warn(atLine(where, rule.Line()), rule.String()+": ignored: an attribute rule needs a walk of the whole tree, "+
 				"and the attribute in use means \"not backed up\", which says nothing about what a sandbox should hide")
 		case !rule.Literal():
-			return fail(rule.Line(), "%q has a wildcard: a sandbox rule names one path for now", rule.Written())
+			// ateam expands a wildcard itself, at launch (expand.go). One
+			// straight under the home or the filesystem would walk all of it.
+			if rule.Anchor != filterrules.AnchorRoot && (strings.HasPrefix(rule.Text, "~/**/") || strings.HasPrefix(rule.Text, "/**/")) {
+				return fail(rule.Line(), "%q: ** directly under ~ or / would walk the whole home or filesystem: write a literal folder first (~/projects/**/NAME)", rule.Written())
+			}
+			kept = append(kept, rule)
 		case rule.Type != filterrules.TypeAny:
 			return fail(rule.Line(), "%q: no f: or d: on a literal path: the rule would give nothing when the entry is absent at launch, and a literal path always holds", rule.Written())
 		default:
@@ -379,19 +382,6 @@ func (r *filterResolver) parse(text, where string) (*filterrules.File, error) {
 	}
 	file.Rules = kept
 	return file, nil
-}
-
-// boundPath returns the absolute path a literal rule names. The library
-// gives it for a rule it has bound (RuleSource.Path); this is for a rule
-// an override replaced, which is not among the bound ones.
-func boundPath(rule *filterrules.Rule, root, home string) string {
-	switch rule.Anchor {
-	case filterrules.AnchorRoot:
-		return filepath.Clean(root + rule.Text[1:])
-	case filterrules.AnchorHome:
-		return filepath.Clean(home + rule.Text[1:])
-	}
-	return filepath.Clean(rule.Text)
 }
 
 // side is one combined filter of a launch, bound.
@@ -404,6 +394,18 @@ type side struct {
 	replaced []Replacement
 	// launch holds the rules of the launch by their text as written.
 	launch map[string]LaunchRule
+	// includes: the side holds an include rule of its own, literal or
+	// wildcard. expansions and walk: see expand.
+	includes   bool
+	expansions []Expansion
+	walk       *WalkStats
+}
+
+// injected reports whether a rule is the copy, in the read filter, of an
+// override include of a write filter.
+func (s *side) injected(src filterrules.RuleSource) bool {
+	_, ok := s.resolver.injected[ruleKey{src.Group, src.Rule}]
+	return ok && src.Line == 0 && s.name == readSide
 }
 
 // label is the side as a message names it.
@@ -443,10 +445,10 @@ func (s *side) where(src filterrules.RuleSource) string {
 
 // bindSide combines the filters named in groups (as the library names
 // them) under a filter made of the launch rules, and binds the result.
-func (f Filters) bindSide(name string, groups []string, l Launch, agent string, root, home string, warns *[]string) (*side, error) {
+func (f Filters) bindSide(name string, groups []string, l Launch, agent string, root, home string, warns *[]string, walk *WalkStats) (*side, error) {
 	resolver := &filterResolver{src: f, side: name, warns: warns, agent: agent, selected: l.Profiles,
-		uses: map[string][]string{}, injected: map[ruleKey]int{}}
-	s := &side{name: name, resolver: resolver, launch: map[string]LaunchRule{}}
+		injected: map[ruleKey]int{}}
+	s := &side{name: name, resolver: resolver, launch: map[string]LaunchRule{}, walk: walk}
 	file := &filterrules.File{Version: 2, NoGroups: true}
 	for _, rule := range l.Extra {
 		kind := filterrules.Include
@@ -463,16 +465,15 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 		if !filepath.IsAbs(rule.Path) {
 			return nil, fmt.Errorf("%s: %q is not an absolute path", rule.by(), rule.Path)
 		}
-		before := len(file.Rules)
-		if err := file.AddOverride(kind, filepath.Clean(rule.Path)); err != nil {
-			return nil, fmt.Errorf("%s: the path cannot be written as a filter rule: %w", rule.by(), err)
+		// An exact path: every character is taken as written.
+		path := filepath.Clean(rule.Path)
+		if path == "/" {
+			path = ""
 		}
-		// The syntax may read a path as several ({a,b}) or as a pattern (*).
-		added := file.Rules[before:]
-		if len(added) != 1 || !added[0].Literal() {
-			return nil, fmt.Errorf("%s: %q cannot be written as a filter rule: the filter syntax reads { } and * as several paths, not as characters of one", rule.by(), rule.Path)
+		if err := file.AddOverridePath(kind, filterrules.AnchorFS, path); err != nil {
+			return nil, fmt.Errorf("%s: %w", rule.by(), err)
 		}
-		written := added[0].Written()
+		written := file.Rules[len(file.Rules)-1].Written()
 		key := ruleKey{"", written}
 		if rule.Kind == LaunchWrite && name == readSide {
 			if _, held := s.launch[written]; held {
@@ -489,7 +490,6 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 			return nil, fmt.Errorf("unknown %s: %w", group, err)
 		}
 	}
-	resolver.uses[""] = groups
 	var err error
 	if s.set, err = filterrules.Combine(file, resolver); err != nil {
 		return nil, s.describe(err)
@@ -499,54 +499,69 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 		return nil, s.describe(err)
 	}
 	s.problems = problems
+	var wild []*filterrules.Rule
 	for _, rule := range rules.List() {
 		src := rule.Source()
+		if !rule.Literal() {
+			wild = append(wild, rule)
+		}
 		// A write that counts in the read filter is a rule of the write
 		// filter: it is not listed as a read.
-		if _, injected := resolver.injected[ruleKey{src.Group, src.Rule}]; injected && src.Line == 0 && name == readSide {
+		if s.injected(src) {
+			continue
+		}
+		s.includes = s.includes || rule.Kind == filterrules.Include
+		if !rule.Literal() {
 			continue
 		}
 		s.rules = append(s.rules, FilterRule{Include: rule.Kind == filterrules.Include, Path: filepath.Clean(src.Path), Written: src.Rule,
 			Source: sourceOf(src.Group, s.launch[src.Rule].Source), Line: src.Line, Where: s.where(src)})
 	}
-	s.findReplaced(root, home)
+	s.findReplaced(rules.Replacements())
+	if len(wild) > 0 && !l.NoExpand {
+		walks := f.Walks
+		if walks == nil {
+			walks = NewWalks()
+		}
+		maxEntries := l.MaxEntries
+		if maxEntries <= 0 {
+			maxEntries = DefaultMaxEntries
+		}
+		if err := s.expand(rules, wild, walks, maxEntries); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
-// findReplaced lists what each override replaced, after a bind without
-// error: the library has decided, this says it. An override replaces the
-// opposite rules on its path written in a filter its own reaches; of
-// several overrides that reach a rule, the first is named, the one
-// written highest.
-func (s *side) findReplaced(root, home string) {
-	all := s.set.List()
-	paths := make([]string, len(all))
-	for i, rule := range all {
-		paths[i] = boundPath(rule, root, home)
-	}
-	for i, rule := range all {
-		src := rule.Source()
-		// A write that counts in the read filter is listed with the write
-		// filter when it is replaced.
-		if _, injected := s.resolver.injected[ruleKey{src.Group, src.Rule}]; injected && src.Line == 0 && s.name == readSide {
-			continue
+// findReplaced records what each override replaced, as the library
+// reports it. A rule that several overrides reach is listed once, with
+// the one written highest.
+func (s *side) findReplaced(replacements []filterrules.Replacement) {
+	injected := s.injected
+	seen := map[filterrules.RuleSource]bool{}
+	for _, r := range replacements {
+		by := r.Override
+		launch, isLaunch := s.launch[by.Rule]
+		isLaunch = isLaunch && by.Group == ""
+		text := s.where(by)
+		if by.Group != "" {
+			text = by.Rule + " (" + text + ")"
 		}
-		for j, o := range all {
-			if i == j || !o.Override || o.Kind == rule.Kind || paths[i] != paths[j] || rule.Override && rule.Group == o.Group || !s.resolver.reach(o.Group)[rule.Group] {
+		// An override include replaces excludes.
+		line := strings.TrimPrefix(strings.TrimPrefix(by.Rule, "literal "), "override ")
+		for _, src := range r.Replaced {
+			// A write that counts in the read filter is listed with the
+			// write filter when it is replaced.
+			if seen[src] || injected(src) {
 				continue
 			}
-			by := o.Source()
-			_, flag := s.launch[by.Rule]
-			text := s.where(by)
-			if by.Group != "" {
-				text = by.Rule + " (" + text + ")"
-			}
+			seen[src] = true
 			s.replaced = append(s.replaced, Replacement{
-				By: text, Launch: by.Group == "", Flag: by.Group == "" && flag && s.launch[by.Rule].Flag != "",
+				By: text, Launch: by.Group == "", Flag: isLaunch && launch.Flag != "",
 				Rule: src.Rule, Where: s.label() + ", " + atLine(sourceOf(src.Group, "the launch"), src.Line),
-				Path: paths[i], Exclude: rule.Kind == filterrules.Exclude, InRead: s.name == readSide,
+				Path: filepath.Clean(src.Path), Exclude: strings.HasPrefix(line, "include "), InRead: s.name == readSide,
 			})
-			break
 		}
 	}
 }
@@ -643,13 +658,48 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 	}
 	sides := map[string]*side{}
 	for _, name := range []string{readSide, writeSide} {
-		s, err := f.bindSide(name, groups, l, agent, root, home, &out.Warnings)
+		s, err := f.bindSide(name, groups, l, agent, root, home, &out.Warnings, &out.Walk)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", strings.ReplaceAll(name, "_", " "), err)
 		}
 		sides[name] = s
 	}
 	read, write := sides[readSide], sides[writeSide]
+	out.ReadIncludes = read.includes
+	out.Expansions = slices.Concat(read.expansions, write.expansions)
+	if err := out.checkWalk(l); err != nil {
+		return nil, err
+	}
+	// Between the two filters, on one path: a rule written for that path
+	// wins over what a wildcard matched, as inside one filter; of two
+	// matches, the exclude wins.
+	dropped := map[*FilterRule]bool{}
+	for i := range read.rules {
+		rule := &read.rules[i]
+		if rule.Include {
+			continue
+		}
+		for j := range write.rules {
+			w := &write.rules[j]
+			switch {
+			case !w.Include || w.Path != rule.Path:
+			case rule.Expanded && !w.Expanded:
+				dropped[rule] = true
+			case w.Expanded:
+				dropped[w] = true
+			}
+		}
+	}
+	keep := func(rules []FilterRule) []FilterRule {
+		var out []FilterRule
+		for i := range rules {
+			if !dropped[&rules[i]] {
+				out = append(out, rules[i])
+			}
+		}
+		return out
+	}
+	read.rules, write.rules = keep(read.rules), keep(write.rules)
 	out.Read, out.Write = read.rules, write.rules
 	for _, rule := range read.rules {
 		if rule.Include {
@@ -741,7 +791,7 @@ func (f Filters) Check() error {
 	}
 	sort.Strings(profiles)
 	for _, name := range profiles {
-		if _, err := f.Resolve(Launch{Profiles: []string{name}}, checkRoot, checkHome); err != nil {
+		if _, err := f.Resolve(Launch{Profiles: []string{name}, NoExpand: true}, checkRoot, checkHome); err != nil {
 			return fmt.Errorf("profile %q: %w", name, err)
 		}
 	}
@@ -755,7 +805,7 @@ func (f Filters) NamedRules(name, root, home string) ([]FilterRule, error) {
 		return nil, fmt.Errorf("unknown filter %q (known: %s)", name, strings.Join(f.Named.Names(), ", "))
 	}
 	var warns []string
-	s, err := f.bindSide(readSide, []string{name}, Launch{}, "", root, home, &warns)
+	s, err := f.bindSide(readSide, []string{name}, Launch{NoExpand: root == checkRoot}, "", root, home, &warns, &WalkStats{})
 	if err != nil {
 		return nil, fmt.Errorf("filter %q: %w", name, err)
 	}

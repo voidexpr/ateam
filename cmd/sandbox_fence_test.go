@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -189,5 +190,43 @@ func TestFenceExposures(t *testing.T) {
 		if _, err := fenceExposures([]string{bad}); err == nil {
 			t.Errorf("--expose %q must be refused", bad)
 		}
+	}
+}
+
+// fence on macOS passes the Seatbelt profile on a command line: a launch
+// whose profile would not fit is refused before anything starts, with the
+// number of paths the wildcard rules produced.
+func TestFenceCommandSizeIsCheckedBeforeTheLaunch(t *testing.T) {
+	limit := argMax()
+	if limit == 0 {
+		t.Skip("no command-line limit is checked on this system")
+	}
+	env := []string{"PATH=/usr/bin", "HOME=/Users/x"}
+	if err := checkFenceCommandSize(strings.Repeat("x", limit/2), env, 100); err != nil {
+		t.Errorf("half the limit fits: %v", err)
+	}
+	if err := checkFenceCommandSize(strings.Repeat("x", limit-argMargin-len(env[0])-len(env[1])-200), env, 0); err != nil {
+		t.Errorf("just under the limit less its margin fits: %v", err)
+	}
+	err := checkFenceCommandSize(strings.Repeat("x", limit-argMargin), env, 432)
+	if err == nil {
+		t.Fatal("a command line at the limit must be refused")
+	}
+	for _, want := range []string{"does not fit on a command line", "kern.argmax", "the 432 paths its wildcard rules match", "the backend's on this system", "narrower wildcard rules"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+	// The environment counts.
+	big := []string{"BIG=" + strings.Repeat("y", limit/2)}
+	if err := checkFenceCommandSize(strings.Repeat("x", limit/2), big, 0); err == nil || !strings.Contains(err.Error(), "its rules are too many") {
+		t.Errorf("the environment counts in the limit: %v", err)
+	}
+	// The count of expanded paths travels to fence-exec only when there is one.
+	if got := sandboxpolicy.FencePrefix("ateam", "f.json", "/w", nil, 0); slices.Contains(got, "--expanded") {
+		t.Errorf("no wildcard, no flag: %v", got)
+	}
+	if got := sandboxpolicy.FencePrefix("ateam", "f.json", "/w", nil, 7); !slices.Contains(got, "--expanded") || !slices.Contains(got, "7") || got[len(got)-1] != "--" {
+		t.Errorf("FencePrefix = %v", got)
 	}
 }

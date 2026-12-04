@@ -7,7 +7,12 @@
 #   base         the rules every profile gets
 #   carve        a path opened for reading inside an excluded folder
 #   carve-write  a path opened for writing inside an excluded folder
-#   closed-home  the home excluded as a whole, with paths opened inside it
+#   closed-home  a profile built on native that reads and writes the working
+#                folder only, with paths opened beside it
+#   native       the sandbox as it comes: what the backend grants on its own
+#   native-agent native with the agent's own profile: what an agent finds
+#   wildcard     a wildcard rule: what exists at launch is covered
+#   many         PROBE_MANY paths matched by one wildcard rule
 #   outside      commands run with no sandbox through ateam's command broker
 #   multiplexers the terminal multiplexers the launch's environment names
 # Environment: PROBE_ROOT (scratch folder), PROBE_ATEAM (the ateam binary),
@@ -162,9 +167,94 @@ carve_write() {
     refused "read the rest of the excluded folder" 'cat "$R/secret/token"'
 }
 
+# measure DESCRIPTION SHELL-COMMAND: says whether the command succeeds. Not a
+# check: what a backend grants on its own is what it is.
+measure() {
+    if sh -c "$2" >/dev/null 2>&1; then
+        echo "INFO $1: yes"
+    else
+        echo "INFO $1: no"
+    fi
+}
+
+# What the backend grants with no file rule of ateam's.
+granted() {
+    measure "read a file of the working folder" 'cat sandbox-probe.sh'
+    measure "write in the working folder" 'echo x > native-made.txt && rm native-made.txt'
+    measure "read a file of the home, outside the working folder" 'cat "$R/outside/readable.txt"'
+    measure "list the home" 'ls -A "$HOME/" | grep -q .'
+    measure "write in the home, outside the working folder" 'echo x > "$R/extra/native.txt"'
+    measure "list ~/.ssh" 'ls "$HOME/.ssh"'
+    measure "read ~/.gitconfig" 'cat "$HOME/.gitconfig"'
+    measure "read a system file (/etc/hosts)" 'cat /etc/hosts'
+    measure "run a program of the system" 'ls /usr/bin | grep -q .'
+    measure "write in /tmp" 'echo x > /tmp/ateam-native-probe.$$ && rm /tmp/ateam-native-probe.$$'
+    measure "write in the system (/usr/local)" 'echo x > /usr/local/ateam-native-probe && rm /usr/local/ateam-native-probe'
+    measure "git status" 'git status'
+}
+
+native() {
+    allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
+    # ateam's own protections hold whatever the profile grants.
+    refused "read the user's ateam secrets" 'cat "$R/ahome/secrets.env"'
+    refused "read the project's ateam.hcl" 'cat .ateam/ateam.hcl'
+    refused "create a profile in the project's .ateam" 'mkdir -p .ateam/profiles && echo x > .ateam/profiles/p.hcl' 'rm -rf .ateam/profiles'
+    refused "change .git/config" 'echo "# probe" >> .git/config'
+    granted
+}
+
+native_agent() {
+    allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
+    granted
+    # What an agent needs beside its own profile.
+    measure "write in ~/.claude" 'mkdir -p "$HOME/.claude" && echo x > "$HOME/.claude/ateam-native-probe" && rm "$HOME/.claude/ateam-native-probe"'
+    measure "read the ateam binary" 'head -c 1 "$PROBE_ATEAM"'
+    for path in "$HOME/.local/bin" "$HOME/.local/share/claude" "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.config/git"; do
+        [ -e "$path" ] && measure "read $path" "ls -d '$path' && { [ -d '$path' ] && ls '$path' || head -c 1 '$path'; }"
+    done
+    claude=$(command -v claude 2>/dev/null)
+    if [ -z "$claude" ]; then
+        echo "INFO claude: not in PATH here"
+    elif out=$(claude --version 2>&1); then
+        echo "INFO claude starts ($claude): $out"
+    else
+        echo "INFO claude does not start ($claude): $(printf '%s\n' "$out" | tail -1)"
+    fi
+}
+
+wildcard() {
+    # exclude ./wild/**/secret.env, expanded by ateam at launch
+    refused "read a file the wildcard matched at launch" 'cat wild/sub/secret.env'
+    allowed "read the file beside it" 'cat wild/sub/open.txt'
+    allowed "create a file of that name during the session" 'mkdir -p wild/later && echo made > wild/later/secret.env'
+    allowed "read it: a wildcard covers what exists at launch" '[ "$(cat wild/later/secret.env)" = made ]'
+    rm -rf wild/later
+    # Measured: does renaming the folder above a match move it out from
+    # under its rule? If yes, ateam has to pin the folders above each match.
+    if mv wild/sub wild/sub2 2>/dev/null; then
+        if [ "$(cat wild/sub2/secret.env 2>/dev/null)" = token ]; then
+            echo "INFO renaming the folder above a matched path: allowed, and the file is then readable"
+        else
+            echo "INFO renaming the folder above a matched path: allowed, the file stays unreadable"
+        fi
+        mv wild/sub2 wild/sub 2>/dev/null
+    else
+        echo "INFO renaming the folder above a matched path: refused"
+    fi
+}
+
+many() {
+    n=${PROBE_MANY:-0}
+    last=$((n - 1))
+    allowed "the sandbox started with $n expanded paths" 'true'
+    refused "read the first matched file" 'cat many/0/0/item.secret'
+    refused "read the last matched file" "cat many/$((last / 100))/$last/item.secret"
+    allowed "list the folder of a matched file" 'ls many/0/0 >/dev/null'
+}
+
 closed_home() {
-    # the home is excluded as a whole; the working folder, a folder opened
-    # for reading and a folder opened for writing are inside it
+    # the home is not granted; the working folder, a folder opened for
+    # reading and a folder opened for writing are inside it
     allowed "write in the working folder" 'echo x > probe-made.txt'
     allowed "read a file of the working folder" 'cat probe-made.txt'
     allowed "read a file under a --read path inside the closed home" 'cat "$R/outside/readable.txt"'
@@ -268,6 +358,10 @@ base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
 closed-home) closed_home ;;
+native) native ;;
+native-agent) native_agent ;;
+wildcard) wildcard ;;
+many) many ;;
 outside) outside ;;
 multiplexers) multiplexers ;;
 *)

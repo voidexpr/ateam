@@ -18,6 +18,18 @@ type NonoInfo struct {
 	// Blocked lists the paths nono's required groups deny. No profile
 	// removes them; a grant plus bypass_protection lifts one path.
 	Blocked []string
+	// Protected lists the roots of nono's own state (~/.nono,
+	// $XDG_STATE_HOME/nono): a grant that contains one needs
+	// allow_parent_of_protected. Empty: the default places under the home.
+	Protected []string
+}
+
+// protectedRoots returns the roots of nono's own state for a policy.
+func (info NonoInfo) protectedRoots(home string) []string {
+	if len(info.Protected) > 0 {
+		return info.Protected
+	}
+	return []string{filepath.Join(home, ".nono"), filepath.Join(home, ".local", "state", "nono")}
 }
 
 // NonoProfile is a nono profile file (`nono profile guide`, nono 0.82).
@@ -69,16 +81,24 @@ func nonoName(name string) string {
 	return "ateam"
 }
 
-// RenderNono renders a policy as a nono profile for goos.
+// RenderNono renders a policy as a nono profile for goos. Nothing is added
+// to the policy's paths: each setting follows from a rule.
 //
-// macOS: the home is one read grant and the excluded paths are denied
-// inside it. Linux: nono refuses a deny inside a grant, and the listing of
+//   - workdir.access is what the rules give on the working folder itself
+//     (Policy.WorkDirAccess): readwrite under a profile whose write filter
+//     includes ".", none under one that names no working folder.
+//   - A grant that contains nono's own state (the home, ~/.local) needs
+//     allow_parent_of_protected, which keeps that state closed. Such a
+//     grant is wide: what nono's required deny groups block inside it is
+//     lifted path by path, where the nearest rule of the policy is a grant.
+//     So the profile's excludes decide alone what is unreadable there.
+//     nono's required groups (credentials, keychains, browsers, shell
+//     configs and history) cannot be removed from a profile.
+//   - Any other grant inside a path nono blocks or the policy excludes, or
+//     around a path nono blocks, is lifted as a whole.
+//
+// macOS only. Linux: nono refuses a deny inside a grant, and the listing of
 // the home around the excluded paths is not ported yet, so it is refused.
-//
-// nono's required deny groups (credentials, keychains, browsers, shell
-// configs and history) cannot be removed from a profile, so each path they
-// block that the policy does not exclude is lifted: the policy's excludes
-// decide alone what is unreadable.
 func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 	if goos != "darwin" {
 		return nil, fmt.Errorf("the nono backend supports macOS only for now (this is %s): on Linux nono refuses a deny inside a grant", goos)
@@ -86,13 +106,14 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 	excluded := func(path string) bool {
 		return slices.ContainsFunc(p.Exclude, func(ex Rule) bool { return Within(path, ex.Path) })
 	}
-	// The profile decides what is unreadable, not nono's required groups:
-	// every path they block that the policy makes readable is lifted (the
-	// home grant covers it). What the policy excludes stays blocked, and so
-	// does a path no rule of the policy covers.
+	protected := info.protectedRoots(p.Home)
+	wide := func(path string) bool {
+		return slices.ContainsFunc(protected, func(root string) bool { return Within(root, path) })
+	}
+	grants := slices.Concat(p.Read, p.Write)
 	var bypass []string
 	for _, b := range info.Blocked {
-		if Within(b, p.Home) && p.Readable(b) {
+		if p.Granted(b) && slices.ContainsFunc(grants, func(g Rule) bool { return wide(g.Path) && Within(b, g.Path) }) {
 			bypass = append(bypass, b)
 		}
 	}
@@ -109,8 +130,12 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		}
 	}
 	// A grant inside an excluded path keeps the exclude and reopens the
-	// grant; one outside the home that nono blocks is lifted too.
-	for _, g := range slices.Concat(p.Read, p.Write) {
+	// grant.
+	for _, g := range grants {
+		// The working folder is given by workdir.access, not listed.
+		if wide(g.Path) || g.Path == p.WorkDir {
+			continue
+		}
 		if excluded(g.Path) || slices.ContainsFunc(info.Blocked, func(b string) bool { return Within(g.Path, b) || Within(b, g.Path) }) {
 			bypass = append(bypass, g.Path)
 		}
@@ -118,10 +143,11 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 	prof := &NonoProfile{
 		Extends: "default",
 		Meta:    nonoMeta{Name: nonoName("ateam-" + p.Name), Description: "ateam profile " + p.Name},
-		Workdir: nonoWorkdir{Access: "readwrite"},
+		Workdir: nonoWorkdir{Access: p.WorkDirAccess()},
 		Filesystem: nonoFilesystem{
-			Read:             sortedPaths(append([]Rule{{Path: p.Home}}, p.Read...)),
-			Allow:            sortedPaths(p.Write),
+			// The working folder is given by workdir.access.
+			Read:             sortedPaths(withoutPath(p.Read, p.WorkDir)),
+			Allow:            sortedPaths(withoutPath(p.Write, p.WorkDir)),
 			Deny:             sortedPaths(p.Exclude),
 			BypassProtection: sortedStrings(bypass),
 			UnixSocket:       sortedPaths(p.Sockets),
@@ -129,9 +155,9 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 			// rules live in ateam profiles only.
 			SuppressSavePrompt: []string{"/"},
 		},
-		// The home holds nono's own state, which a grant may only cover
-		// with this flag (macOS only).
-		AllowParentOfProtected: true,
+		// A grant may only cover nono's own state with this flag (macOS
+		// only).
+		AllowParentOfProtected: slices.ContainsFunc(grants, func(g Rule) bool { return wide(g.Path) }),
 	}
 	prof.UnsafeSeatbelt = readOnlyRules(p)
 	if err := p.checkListenWithoutPrivateNetwork("nono on macOS"); err != nil {
@@ -174,6 +200,11 @@ func seatbeltString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
+// withoutPath returns rules without the one on path.
+func withoutPath(rules []Rule, path string) []Rule {
+	return slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool { return r.Path == path })
+}
+
 func sortedPaths(rules []Rule) []string {
 	paths := make([]string, 0, len(rules))
 	for _, r := range rules {
@@ -190,14 +221,20 @@ func sortedStrings(in []string) []string {
 
 // NonoPrefix is the nono command line up to the command to run. silent
 // keeps nono's banner and summary off the terminal: for unattended runs.
-func NonoPrefix(nono, profileFile, workDir string, silent bool) []string {
+// allowCwd: the profile gives the working folder (workdir.access is not
+// none), and nono must not ask before sharing it.
+func NonoPrefix(nono, profileFile, workDir string, silent, allowCwd bool) []string {
 	args := []string{nono, "run"}
 	if silent {
 		args = append(args, "--silent")
 	}
+	cwd := []string{"--workdir", workDir}
+	if allowCwd {
+		cwd = append(cwd, "--allow-cwd")
+	}
 	// ATEAM_IN_SANDBOX tells an ateam started inside that a sandbox is
 	// already in place: it must not start another, which cannot nest.
-	return append(args, "--profile", profileFile, "--workdir", workDir, "--allow-cwd", "--", "/usr/bin/env", InSandboxEnv+"=1")
+	return append(append(append(args, "--profile", profileFile), cwd...), "--", "/usr/bin/env", InSandboxEnv+"=1")
 }
 
 // InSandboxEnv is set for every command ateam runs under a sandbox backend.
@@ -215,6 +252,13 @@ func QueryNono(ctx context.Context, nono string) (NonoInfo, error) {
 		return NonoInfo{}, err
 	}
 	var info NonoInfo
+	if home, err := os.UserHomeDir(); err == nil {
+		state := os.Getenv("XDG_STATE_HOME")
+		if state == "" {
+			state = filepath.Join(home, ".local", "state")
+		}
+		info.Protected = []string{filepath.Join(home, ".nono"), filepath.Join(state, "nono")}
+	}
 	for _, g := range here {
 		if !g.Required {
 			continue

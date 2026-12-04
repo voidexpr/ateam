@@ -138,7 +138,7 @@ profile "noisy" {
 		t.Errorf("write = %v", w)
 	}
 	var warned bytes.Buffer
-	warnFilters(&warned, p)
+	warnFilters(&warned, p, false)
 	if strings.Count(warned.String(), "ateam: warning: ") != 5 {
 		t.Errorf("a launch says its warnings: %s", warned.String())
 	}
@@ -398,7 +398,7 @@ func TestUnattendedConfigurationPathsAreListed(t *testing.T) {
 	}
 	var summary, stderr bytes.Buffer
 	printFilterNotes(&summary, policy.Flags, policy.Replaced, policy.Warnings)
-	warnFilters(&stderr, policy)
+	warnFilters(&stderr, policy, true)
 	for _, want := range []string{
 		"write " + filepath.Join(home, ".gnupg") + " (agent claude, rw_paths): replaces exclude ~/.gnupg (read filter, sandbox/secrets, line ",
 		"read " + filepath.Join(home, "Documents") + " (agent claude, ro_paths): replaces exclude ~/Documents (read filter, sandbox/private-files, line ",
@@ -412,17 +412,191 @@ func TestUnattendedConfigurationPathsAreListed(t *testing.T) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
 		}
 	}
-	if !strings.Contains(summary.String(), "profile agent/claude") || strings.Contains(stderr.String(), "agent/claude") {
-		t.Errorf("the agent's override is in the summary, not said at every run:\n%s\n%s", summary.String(), stderr.String())
+	// The whole list, the agent profile's override too.
+	if !strings.Contains(summary.String(), "profile agent/claude") || !strings.Contains(stderr.String(), "ateam: override include ~/Library/Keychains (write_filter of profile agent/claude, line ") {
+		t.Errorf("the agent's override is in the summary and on stderr:\n%s\n%s", summary.String(), stderr.String())
 	}
 	if strings.Contains(summary.String(), "never-excluded") || len(policy.Warnings) != 0 {
 		t.Errorf("a path that replaces nothing draws no line and no warning:\n%s%v", summary.String(), policy.Warnings)
 	}
 
-	// A path the filter syntax cannot hold is refused by name.
-	ac.RWPaths = []string{"~/odd{a,b}"}
+	// A configuration path is an exact path: every character is taken as
+	// written.
+	odd := "~/odd{a,b}*[c]?$d!e\\f"
+	ac.RWPaths = []string{odd}
 	unattended = unattendedProfile(env, cfg, prof, ac)
-	if _, err := buildSandboxPolicy(cfg, &unattended, work, "", env.HomeDir, nil, nil); err == nil || !strings.Contains(err.Error(), "rw_paths") {
-		t.Errorf("a path with braces: %v", err)
+	policy, err = buildSandboxPolicy(cfg, &unattended, work, "", env.HomeDir, nil, nil)
+	if err != nil || !slices.Contains(rulePaths(policy.Write), filepath.Join(home, odd[2:])) {
+		t.Errorf("a path with the characters of the filter syntax: %v, write %v", err, rulePaths(policy.Write))
+	}
+}
+
+// native is the sandbox as it comes: ateam adds no file rule of its own
+// but its protections. open is today's behaviour written as rules, and a
+// tuned profile starts from native.
+func TestNativeAndOpenProfiles(t *testing.T) {
+	work := launchFixture(t)
+	home := os.Getenv("HOME")
+	for _, backend := range []string{"nono", "fence"} {
+		native, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/native"}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := native.policy
+		if len(p.Write)+len(p.Read) != 0 || p.DecidesRead || p.Backend != backend || p.WorkDirAccess() != "none" {
+			t.Errorf("%s native: read %v, write %v, decides %v", backend, rulePaths(p.Read), rulePaths(p.Write), p.DecidesRead)
+		}
+		if !slices.Contains(rulePaths(p.Exclude), os.Getenv(runtime.HomeEnv)) || slices.Contains(rulePaths(p.Exclude), filepath.Join(home, ".ssh")) {
+			t.Errorf("%s native: ateam's own excludes and no other: %v", backend, rulePaths(p.Exclude))
+		}
+		var out bytes.Buffer
+		native.describe(&out)
+		if !strings.Contains(out.String(), "reading    left to "+backend) || strings.Contains(out.String(), "writable  ") {
+			t.Errorf("%s native summary:\n%s", backend, out.String())
+		}
+
+		open, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open"}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p = open.policy
+		if !slices.Equal(rulePaths(p.Write), []string{work}) || !slices.Equal(rulePaths(p.Read), []string{home}) || !p.DecidesRead || p.WorkDirAccess() != "readwrite" {
+			t.Errorf("%s open: read %v, write %v", backend, rulePaths(p.Read), rulePaths(p.Write))
+		}
+		if !p.Readable(filepath.Join(home, "notes")) || p.Readable(filepath.Join(home, ".ssh", "id")) {
+			t.Errorf("%s open: the home is readable but for the secrets", backend)
+		}
+	}
+	// A tuned profile: native, the working folder, one tool folder.
+	file := writeProfileFile(t, `
+profile "tuned" {
+  use          = ["sandbox/fence/native", "sandbox/secrets"]
+  read_filter  = <<-EOF
+    .
+    ~/tools
+  EOF
+  write_filter = "./out"
+}
+`)
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.policy
+	if !p.DecidesRead || p.WorkDirAccess() != "read" || !slices.Equal(rulePaths(p.Write), []string{filepath.Join(work, "out")}) {
+		t.Errorf("tuned: read %v, write %v", rulePaths(p.Read), rulePaths(p.Write))
+	}
+	for path, want := range map[string]bool{filepath.Join(work, "main.go"): true, filepath.Join(home, "tools", "bin"): true, filepath.Join(home, "notes"): false, filepath.Join(home, ".ssh"): false} {
+		if p.Readable(path) != want {
+			t.Errorf("tuned: Readable(%s) = %v", path, !want)
+		}
+	}
+	// The home or / as working folder is refused under native too.
+	t.Chdir(home)
+	if _, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "refusing to run") {
+		t.Errorf("native in the home: %v", err)
+	}
+}
+
+// Wildcard rules are expanded once at launch: the summary says what each
+// became and what the walk cost, profile show lists the paths, an export
+// says its file holds the expansion of that moment, and two profile
+// attributes set the limits.
+func TestWildcardRulesOfALaunch(t *testing.T) {
+	work := launchFixture(t)
+	for _, name := range []string{"a/.env", "b/c/.env", "b/notes.md"} {
+		path := filepath.Join(work, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hcl := `
+profile "wild" {
+  use = ["sandbox/fence/open"]
+  read_filter = <<-EOF
+    exclude ./**/.env
+    exclude ./**/*.pem
+  EOF
+  write_filter = "exclude f:./**/*.md"
+  %s
+}
+`
+	file := writeProfileFile(t, strings.Replace(hcl, "%s", "", 1))
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.policy
+	if ex := rulePaths(p.Exclude); !slices.Contains(ex, filepath.Join(work, "a/.env")) || !slices.Contains(ex, filepath.Join(work, "b/c/.env")) {
+		t.Errorf("exclude = %v", ex)
+	}
+	if ro := rulePaths(p.ReadOnly); !slices.Contains(ro, filepath.Join(work, "b/notes.md")) {
+		t.Errorf("read-only = %v", ro)
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	for _, want := range []string{
+		"wildcard   exclude ./**/.env (read_filter of profile wild, line 1): 2 paths",
+		"wildcard   exclude ./**/*.pem (read_filter of profile wild, line 2): matches nothing now",
+		"wildcard   exclude f:./**/*.md (write_filter of profile wild, line 1): 1 path",
+		"entries visited in ", "for 3 wildcard rules, 3 paths; a wildcard covers what exists now, not what is created later",
+		"excluded   " + filepath.Join(work, "a/.env") + " (wild, exclude ./**/.env)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the summary lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "             "+filepath.Join(work, "a/.env")) {
+		t.Error("a launch summary counts the paths; profile show lists them")
+	}
+	out.Reset()
+	plan.showPaths = true
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "             "+filepath.Join(work, "a/.env")+"\n") {
+		t.Errorf("profile show lists what each wildcard became:\n%s", out.String())
+	}
+	out.Reset()
+	cfg, composed, _, err := composeLaunch(&launchFlags{profiles: []string{file}}, []string{runtime.HomeDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if printCombinedFilters(&out, cfg, &composed, work) == nil || !strings.Contains(out.String(), "exclude ./**/.env") || !strings.Contains(out.String(), "expanded at launch: 2 paths now") || strings.Count(out.String(), "exclude ./**/.env") != 1 {
+		t.Errorf("the combined filters show the rule once, as written:\n%s", out.String())
+	}
+
+	// An export holds the expansion of that moment, and says so.
+	dir := filepath.Join(t.TempDir(), "export")
+	if err := exportProfile(&launchFlags{profiles: []string{file}}, dir); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := os.ReadFile(filepath.Join(dir, "RULES.md"))
+	config, _ := os.ReadFile(filepath.Join(dir, "fence.json"))
+	if !strings.Contains(string(rules), "holds what they matched when it was exported") || !strings.Contains(string(config), filepath.Join(work, "a/.env")) || strings.Contains(string(config), "**") {
+		t.Errorf("export:\n%s", rules)
+	}
+
+	// The limits are profile attributes; the nearest profile wins.
+	lowered := writeProfileFile(t, strings.Replace(hcl, "%s", "wildcard_max_paths = 2", 1))
+	if _, err := planLaunch(&launchFlags{profiles: []string{lowered}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "match 3 paths, more than 2") {
+		t.Errorf("wildcard_max_paths = 2: %v", err)
+	}
+	lowered = writeProfileFile(t, strings.Replace(hcl, "%s", "wildcard_max_entries = 3", 1)+`
+profile "raised" {
+  use                  = ["wild"]
+  wildcard_max_entries = 1000
+}
+`)
+	if _, err := planLaunch(&launchFlags{profiles: []string{lowered}}, modeRun, []string{"true"}); err == nil {
+		t.Error("two profiles of one file: the launch composes both, the later one wins")
+	}
+	cfg, err = runtime.LoadWithFiles([]string{runtime.HomeDir()}, []string{lowered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raised := cfg.Profiles["raised"]; raised.WildcardMaxEntries != 1000 || raised.Origin("wildcard_max_entries") != "raised" || cfg.Profiles["wild"].WildcardMaxEntries != 3 {
+		t.Errorf("limits: %+v", raised)
 	}
 }

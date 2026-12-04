@@ -69,16 +69,17 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 
 | | Rule |
 |---|---|
-| Writing | The working folder (the project root inside a project, else the current folder) and the includes of the profile's `write_filter`, except what that filter excludes. Nothing else. Running in the home or `/` is refused, and so is a `write_filter` that includes one of them. |
-| Reading | The home, except the excludes of the profile's `read_filter`. `sandbox/secrets` and `sandbox/private-files`, part of `sandbox/nono/open`, exclude keys, credentials, app data and personal folders. |
+| Writing | The includes of the profile's `write_filter`, except what that filter excludes. Under `sandbox/nono/open` that is the working folder (the project root inside a project, else the current folder: `write_filter = "."`). Nothing else. Running in the home or `/` is refused, and so is a `write_filter` that includes one of them. |
+| Reading | The includes of the profile's `read_filter`, except its excludes. Under `sandbox/nono/open` that is the home (`read_filter = "~"`), except `sandbox/secrets` and `sandbox/private-files`: keys, credentials, app data and personal folders. A profile with no read include leaves reading to the backend. |
 | Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. With at least one host the command can use localhost (macOS: this machine's; Linux under fence: one of its own). See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
-| Git | `.git/config` and `.git/hooks` of the working folder are read-only. A hook planted there would run outside the sandbox later. |
+| Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
 
 Details:
 
 - **The profile's excludes decide alone what is unreadable.** nono has required deny groups of its own (credentials, keychains, browser data, shell configs and history) that no profile can remove. ateam lifts every path of theirs that the profile does not exclude: `~/.bashrc` and `~/.npmrc` stay readable, `~/.aws` stays closed because `sandbox/secrets` excludes it.
 - **Read-only inside a writable folder.** A read that reopens an excluded path there stays read-only (`--read .ateam/ateam.hcl`); a write opens it fully. An exclude of the `write_filter` there is read-only too (`exclude ./vendor`): reading is left as it is. The folders above a read-only path cannot be renamed or removed. nono has no such rule: ateam adds raw Seatbelt rules to the profile. Under nono, a write include inside a path the write filter excludes is refused: that combination was not checked.
+- **A literal path always holds. A wildcard covers what exists at launch.** `exclude ./**/.env` is expanded by ateam when the launch starts, into the `.env` files that exist then; one created during the session (a repository cloned by the agent) is not covered. The summary lists each wildcard with what it matched. Under fence on macOS a launch whose wildcards match more than about 400 paths is refused: the rules travel on a command line. See [CONFIG.md → Wildcards](CONFIG.md#wildcards).
 - **Between two rules, the closest decides.** With `exclude ~/.ssh` and `include ~/.ssh/config`, the file is readable. An include and an exclude on exactly one path are an error; an `override` line, or `--read`, `--write` and `--exclude` on the command line, replace the opposite rule on that path. See [CONFIG.md → Filters](CONFIG.md#filters).
 - **Git keeps working** (status, add, commit). `git config --local`, `git remote add` and setting an upstream fail inside the sandbox: they write `.git/config`.
 - **Links.** A path is compared by where it really is: `~/projects/x` and the folder that link leads to are one path. An excluded link is excluded at its target too. An include and an exclude that name one place through a link are an error: write both with the same path.
@@ -95,7 +96,8 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 
 | Built-in profile | Gives |
 |---|---|
-| `sandbox/nono/open` | The nono container, plus `sandbox/secrets` and `sandbox/private-files` |
+| `sandbox/nono/native` | The nono container and no file rule of ateam's: the sandbox as it comes. nono then opens the system folders and nothing of the home, the working folder included (from nono's description of its `default` profile; not run). To start a tuned profile from: [CONFIG.md → `native` and `open`](CONFIG.md#native-and-open) |
+| `sandbox/nono/open` | `sandbox/nono/native`, `sandbox/secrets` and `sandbox/private-files`, the home readable (`read_filter = "~"`) and the working folder writable (`write_filter = "."`) |
 | `sandbox/secrets` | Keys, credentials, shell histories, app data that holds logins: unreadable. Also external volumes, the folders of terminal multiplexers, and on Linux the sockets that control the machine (`/run/user`, Docker, containerd, podman, D-Bus) |
 | `sandbox/private-files` | Personal content: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders, mail, messages and calendars: unreadable. To set your own list, declare this profile in `~/.ateam/ateam.hcl` |
 | `agent/claude`, `agent/codex` | The agent's own files and API hosts. Added automatically for the agent a launch runs |
@@ -163,7 +165,7 @@ ateam exec "review the diff" --profile sandbox/nono/open,dev/go --read ~/.ssh/co
 - With or without a project: a run outside a project is sandboxed the same way.
 
 - The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped).
-- The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes, and says so on stderr (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
+- The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes. An unattended run says every rule an override replaced on stderr, the agent profile's too (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
 - The agent's profile is used above the profiles selected: its `override` lines reach them. See [CONFIG.md → Filters](CONFIG.md#filters), the order of use.
 - When one of those lies inside the user's ateam directory (the agent's config folder, the output of a run without a project), it is opened inside that directory, which stays closed as a whole: its configuration, secrets, state database, logs and the other agents' folders.
 - The agent uses its host login (`ateam login`). Unlike Docker, no secret has to be configured up front.
@@ -205,6 +207,8 @@ How it runs:
 - Network rules are enforced by a filtering proxy inside that ateam process, one per run. The command gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`; direct connections are refused by the sandbox. A program that ignores these variables reaches nothing.
 - `TMPDIR` is `/tmp/fence` inside the sandbox. ateam also sets `CLAUDE_CODE_TMPDIR` to it: Claude Code keeps the files of its shell tool directly under `/tmp` otherwise, which fence does not let it write on macOS, and every shell command of the agent then fails.
 - Before a launch, ateam asks fence about every rule of the profile on the file it wrote. A rule fence would not apply as written is an error that names it.
+
+`sandbox/fence/native` is fence as it comes, with no file rule of ateam's: every file is readable (the home and `~/.ssh` included), nothing is writable but fence's own temporary folders. On Linux this was run (`make test-sandbox-docker`, suite `native`); on macOS it is read in fence's source. ateam's own files stay closed. Use it as the start of a tuned profile, not as a profile to work in.
 
 Differences from nono (the full table per operating system, with the network rules: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md)):
 

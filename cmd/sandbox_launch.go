@@ -36,6 +36,10 @@ type launchFlags struct {
 	// backend replaces the profile's container with a sandbox backend, by
 	// its container name: `ateam profile export --backend`.
 	backend string
+	// walks holds the folder listings read to expand wildcard rules: a
+	// command that loads the configuration twice for one launch (profile
+	// show) walks the disk once.
+	walks *sandboxpolicy.Walks
 }
 
 func addLaunchFlags(cmd *cobra.Command, f *launchFlags) {
@@ -146,6 +150,9 @@ type launchPlan struct {
 	// or without a sandbox.
 	outside broker.List
 	broker  *outsideBroker
+	// showPaths: describe lists each path a wildcard rule matched, not
+	// their number alone (profile show, profile export).
+	showPaths bool
 }
 
 // launchPlaces returns the folder a launch may write (the project root
@@ -205,6 +212,9 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 	cfg, err := runtime.LoadWithFiles(layers, files)
 	if err != nil {
 		return nil, runtime.ProfileConfig{}, nil, err
+	}
+	if f.walks != nil {
+		cfg.UseWalks(f.walks)
 	}
 	var names []string
 	for _, entry := range order {
@@ -335,9 +345,10 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		return nil, err
 	}
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
-		Name: prof.Name, Home: home, WorkDir: grantDir,
+		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
 		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded,
+		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
@@ -408,7 +419,11 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	if err != nil {
 		return nil, err
 	}
-	return append(prefix, argv...), nil
+	full := append(prefix, argv...)
+	if err := checkFenceLaunchSize(p.policy, p.container, profileFile, full, false); err != nil {
+		return nil, err
+	}
+	return full, nil
 }
 
 // sandboxPrefix writes the backend's profile of a policy to profileFile
@@ -443,7 +458,7 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		if err != nil {
 			return nil, err
 		}
-		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS))
+		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS), policy.Walk.Paths)
 		var flags []string
 		for _, entry := range env {
 			flags = append(flags, "--env", entry)
@@ -456,7 +471,7 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		return nil, err
 	}
 	// The prefix ends with `env NAME=VALUE`: more of them follow.
-	return append(sandboxpolicy.NonoPrefix(nono, profileFile, policy.WorkDir, silent), env...), nil
+	return append(sandboxpolicy.NonoPrefix(nono, profileFile, policy.WorkDir, silent, policy.WorkDirAccess() != "none"), env...), nil
 }
 
 // describe prints the plan: the profile, its rules and what they leave open.
@@ -470,10 +485,14 @@ func (p *launchPlan) describe(w io.Writer) {
 		}
 		return
 	}
-	fmt.Fprintf(w, "writable   %s (working folder)\n", p.policy.WorkDir)
+	fmt.Fprintf(w, "folder     %s (the folder granted to the launch: ./ in a filter)\n", p.policy.WorkDir)
 	printRules(w, "writable  ", p.policy.Write)
 	printRules(w, "readable  ", p.policy.Read)
 	printRules(w, "excluded  ", p.policy.Exclude)
+	if !p.policy.DecidesRead {
+		fmt.Fprintf(w, "reading    left to %s: the profile has no read include, only the excludes are added\n", p.container.Type)
+	}
+	printWildcards(w, p.policy.Expansions, p.policy.Walk, p.showPaths)
 	printFilterNotes(w, p.policy.Flags, p.policy.Replaced, p.policy.Warnings)
 	fence := p.container.Type == runtime.ContainerTypeFence
 	fmt.Fprintf(w, "network    %s\n", networkSummary(p.policy, fence && goruntime.GOOS == "linux"))
@@ -494,7 +513,7 @@ func (p *launchPlan) describe(w io.Writer) {
 				continue
 			}
 			fmt.Fprintf(w, "outside in %s: a %s sandbox of its own; writable %s; network %s\n", where, place.container.Type,
-				strings.Join(append([]string{place.policy.WorkDir}, pathsOfRules(place.policy.Write)...), ", "),
+				strings.Join(pathsOfRules(place.policy.Write), ", "),
 				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))
 		}
 	}
@@ -514,7 +533,8 @@ func (p *launchPlan) describe(w io.Writer) {
 
 // launchFilters is what the filters of a composed profile are made of.
 func launchFilters(p *runtime.ProfileConfig) sandboxpolicy.Launch {
-	return sandboxpolicy.Launch{Profiles: p.FilterUses, Agent: p.FilterAgent, AddAgent: p.FilterAgentAdded, Extra: p.Extra}
+	return sandboxpolicy.Launch{Profiles: p.FilterUses, Agent: p.FilterAgent, AddAgent: p.FilterAgentAdded, Extra: p.Extra,
+		MaxPaths: p.WildcardMaxPaths, MaxEntries: p.WildcardMaxEntries}
 }
 
 // printFilterNotes prints what the filters of a launch say beside its
@@ -522,6 +542,32 @@ func launchFilters(p *runtime.ProfileConfig) sandboxpolicy.Launch {
 // rules it replaced, every other rule an override replaced with the
 // override (the agent's profile, a profile's override line, a path of
 // ateam's configuration), and the warnings.
+// printWildcards prints what the wildcard rules of a launch became: each
+// rule with the number of paths it matched (with paths, each path), then
+// what the walk cost.
+func printWildcards(w io.Writer, expansions []sandboxpolicy.Expansion, walk sandboxpolicy.WalkStats, paths bool) {
+	if len(expansions) == 0 {
+		return
+	}
+	for _, e := range expansions {
+		matched := fmt.Sprintf("%d paths", len(e.Paths))
+		switch len(e.Paths) {
+		case 0:
+			matched = "matches nothing now"
+		case 1:
+			matched = "1 path"
+		}
+		fmt.Fprintf(w, "wildcard   %s (%s): %s\n", e.Rule, e.Where, matched)
+		if paths {
+			for _, path := range e.Paths {
+				fmt.Fprintf(w, "             %s\n", path)
+			}
+		}
+	}
+	fmt.Fprintf(w, "walk       %d entries visited in %s for %d wildcard rules, %d paths; a wildcard covers what exists now, not what is created later\n",
+		walk.Entries, walk.Elapsed.Round(time.Millisecond), walk.Rules, walk.Paths)
+}
+
 func printFilterNotes(w io.Writer, flags []sandboxpolicy.AppliedFlag, replaced []sandboxpolicy.Replacement, warnings []string) {
 	for _, flag := range flags {
 		replaced := "replaces no rule"
@@ -545,12 +591,12 @@ func printFilterNotes(w io.Writer, flags []sandboxpolicy.AppliedFlag, replaced [
 }
 
 // warnFilters says on w what a launch that prints no summary must still
-// show: the rules a path of ateam's configuration replaced (rw_paths,
-// sandbox_extra: nobody typed them for this launch), and the warnings of
-// the filters.
-func warnFilters(w io.Writer, policy *sandboxpolicy.Policy) {
+// show: the warnings of the filters, and for an unattended run (all) every
+// rule an override replaced: nobody typed the paths ateam's configuration
+// gives it (rw_paths, sandbox_extra), nor read a summary.
+func warnFilters(w io.Writer, policy *sandboxpolicy.Policy, all bool) {
 	for _, r := range policy.Replaced {
-		if r.Launch && !r.Flag {
+		if all {
 			fmt.Fprintf(w, "ateam: %s replaces %s (%s)\n", r.By, r.Rule, r.Where)
 		}
 	}
@@ -663,7 +709,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	if plan.policy == nil {
 		return syscall.Exec(argv[0], argv, os.Environ())
 	}
-	warnFilters(os.Stderr, plan.policy)
+	warnFilters(os.Stderr, plan.policy, false)
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}

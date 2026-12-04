@@ -742,8 +742,8 @@ func TestPolicyExpectationsAndVerdicts(t *testing.T) {
 
 	p := policyFor(t, env, sandboxpolicy.Input{
 		Filters: sandboxpolicy.Filters{Profiles: map[string]sandboxpolicy.ProfileFilters{"test": {
-			Read:  "exclude ~/.npmrc\nexclude ~/.aws",
-			Write: "~/scratch\n~/granted-but-closed\n~/.claude",
+			Read:  "~\nexclude ~/.npmrc\nexclude ~/.aws",
+			Write: ".\n~/scratch\n~/granted-but-closed\n~/.claude",
 		}}},
 		Profiles: []string{"test"},
 		Domains:  []string{"github.com", "*.golang.org"},

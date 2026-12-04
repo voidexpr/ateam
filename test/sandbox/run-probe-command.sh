@@ -4,16 +4,18 @@
 #
 #   run-probe-command.sh [RUN]...     default: every run for this system
 #
-# Runs: plain json compare nono fence active linux
+# Runs: plain json compare nono fence native-nono native-fence active linux
 #   plain    ateam probe, in place
 #   json     the same as one JSON document
 #   compare  --profile sandbox/nono/open,dev/go without a launch
 #   nono     --start-sandbox under nono
 #   fence    --start-sandbox under fence
+#   native-nono, native-fence   --start-sandbox under the native profile of
+#            each backend: what it grants with no file rule of ateam's
 #   active   the probe scripts: a browser, a docker build, two containers
 #   linux    the Linux binary in a Debian container, as root (needs `make companion`)
 #
-# nono, fence and active need a plain terminal: a sandbox does not start
+# nono, fence, the two native runs and active need a plain terminal: a sandbox does not start
 # inside another one. Exit code 1 of a run is normal (a RISK or an UNMET);
 # 2 is a failure of the command and makes this script fail.
 set -u
@@ -52,7 +54,7 @@ linux_run() {
 	run linux sh -c "docker run --rm -i debian:stable-slim sh -c 'cat >/usr/local/bin/ateam && chmod +x /usr/local/bin/ateam && mkdir -p /root/work && cd /root/work && ateam probe --skip network' <$binary"
 }
 
-[ $# -gt 0 ] || set -- plain json compare nono fence active linux
+[ $# -gt 0 ] || set -- plain json compare nono fence native-nono native-fence active linux
 for name in "$@"; do
 	case "$name" in
 	plain) run plain "$ATEAM" probe ;;
@@ -60,6 +62,8 @@ for name in "$@"; do
 	compare) run compare "$ATEAM" probe --profile sandbox/nono/open,dev/go ;;
 	nono) run nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/open,dev/go ;;
 	fence) run fence "$ATEAM" probe --start-sandbox --profile sandbox/fence/open,dev/github ;;
+	native-nono) run native-nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/native ;;
+	native-fence) run native-fence "$ATEAM" probe --start-sandbox --profile sandbox/fence/native ;;
 	active) run active "$ATEAM" probe --only docker,playwright --with playwright-launch,docker-build,docker-build-expand-bind ;;
 	linux) linux_run ;;
 	*)

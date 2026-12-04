@@ -95,6 +95,14 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	scalar("effort", &dst.Effort, src.Effort)
 	scalar("max_budget_usd", &dst.MaxBudgetUSD, src.MaxBudgetUSD)
 	scalar("ateam_files", &dst.AteamFiles, src.AteamFiles)
+	number := func(attr string, d *int, s int) {
+		if s != 0 {
+			*d = s
+			dst.From[attr] = origin(attr)
+		}
+	}
+	number("wildcard_max_paths", &dst.WildcardMaxPaths, src.WildcardMaxPaths)
+	number("wildcard_max_entries", &dst.WildcardMaxEntries, src.WildcardMaxEntries)
 	if len(src.Command) > 0 {
 		dst.Command = slices.Clone(src.Command)
 		dst.From["command"] = origin("command")

@@ -124,7 +124,7 @@ func TestProfileFilterErrorsAtLoad(t *testing.T) {
 		"a root line":               {"profile \"a\" { read_filter = \"root ~\\nexclude ./x\" }", "no root line"},
 		"version 1":                 {"profile \"a\" { write_filter = \"version 1\\n/x\" }", "autoversion filter convert"},
 		"a type":                    {`profile "a" { read_filter = "exclude f:./.env" }`, "no f: or d: on a literal path"},
-		"a wildcard":                {`profile "a" { read_filter = "exclude ./**/.env" }`, "wildcard"},
+		"a wildcard":                {`profile "a" { read_filter = "exclude ~/**/.env" }`, "** directly under ~ or /"},
 		"a contradiction":           {"profile \"a\" { read_filter = \"exclude ~/x\" }\nprofile \"b\" {\n  use = [\"a\"]\n  read_filter = \"~/x\"\n}", "contradiction"},
 		"read and write":            {"profile \"a\" {\n  read_filter = \"exclude ~/x\"\n  write_filter = \"~/x\"\n}", "the read filter excludes a path that the write filter includes"},
 		"a profile on use":          {"profile \"a\" {}\nprofile \"b\" { read_filter = \"use a\" }", "a is a profile"},
@@ -400,7 +400,7 @@ profile "sandbox/private-files" { read_filter = "" }
 	for _, r := range filters.Read {
 		got = append(got, r.Written+" "+r.Source)
 	}
-	if want := []string{"exclude ~/.ssh sandbox/secrets", "exclude ./.env sandbox/secrets"}; !slices.Equal(got, want) {
+	if want := []string{"include ~ sandbox/fence/open", "exclude ~/.ssh sandbox/secrets", "exclude ./.env sandbox/secrets"}; !slices.Equal(got, want) {
 		t.Errorf("read filter = %v, want %v", got, want)
 	}
 	// With the built-in secrets gone, Claude's override of the keychain
@@ -478,7 +478,7 @@ profile "p" {
 		"both":     {"filter \"f\" {\n  file = \"a\"\n  rules = \"version 2\"\n}", "one of file or rules"},
 		"neither":  {`filter "f" {}`, "one of file or rules"},
 		"missing":  {`filter "f" { file = "nope.filter" }`, "nope.filter"},
-		"wildcard": {`filter "f" { rules = "version 2\nexclude ./**/*.pem\n" }`, "wildcard"},
+		"wildcard": {`filter "f" { rules = "version 2\nexclude /**/*.pem\n" }`, "** directly under ~ or /"},
 		"version1": {`filter "f" { rules = "version 1\nexclude /x\n" }`, "autoversion filter convert"},
 		"no line":  {`filter "f" { rules = "exclude ~/x\n" }`, "starts with `version 2`"},
 	} {

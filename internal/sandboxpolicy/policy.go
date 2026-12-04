@@ -42,16 +42,30 @@ func (l ListenPort) Addr() string {
 	return fmt.Sprintf("127.0.0.1:%d", l.Port)
 }
 
-// Policy is what a sandboxed command may touch. Reading is open below
-// Home, except Exclude; writing is the working folder plus Write, except
-// ReadOnly.
+// Policy is what a sandboxed command may touch: Read is readable, Write
+// writable, except Exclude and ReadOnly. Nothing is added to them on the
+// way to a backend: the home is readable when a rule says so (the read
+// filter includes ~), the working folder writable when a rule says so
+// (the write filter includes .). A path no rule covers gets what the
+// backend gives on its own.
 type Policy struct {
 	Name    string
 	Home    string
 	WorkDir string
-	Read    []Rule // readable, beside the home
-	Write   []Rule // writable, beside the working folder
+	Read    []Rule // readable
+	Write   []Rule // writable
 	Exclude []Rule // neither readable nor writable
+	// DecidesRead: the read filter of the launch includes at least one
+	// path, so ateam decides what is readable: a backend that reads
+	// everything on its own (fence) is told to deny by default, and one
+	// that blocks paths on its own (nono) has the ones a rule makes
+	// readable lifted. Without any read include, reading is left to the
+	// backend, and only the excludes are added.
+	DecidesRead bool
+	// Backend is the sandbox backend the policy is built for ("nono",
+	// "fence"), "" when none is chosen: it says what a path no rule covers
+	// gets, see Readable.
+	Backend string
 	// ReadOnly lists paths inside a writable folder that stay readable
 	// but must not be written, renamed or removed: an exclude of the write
 	// filter, a read that reopens an excluded path there, and the files of
@@ -103,6 +117,12 @@ type Policy struct {
 	// the override: a flag, the agent's profile, a profile's override
 	// line, a path of ateam's configuration.
 	Replaced []Replacement
+	// Expansions lists the wildcard rules of the filters with the paths
+	// each matched when the policy was built; Walk what finding them cost.
+	// A wildcard covers what exists then: a path created later is not
+	// covered.
+	Expansions []Expansion
+	Walk       WalkStats
 }
 
 // Input is a composed profile and the places of one launch.
@@ -110,6 +130,7 @@ type Input struct {
 	Name    string
 	Home    string // the user's home directory
 	WorkDir string // the command's working folder
+	Backend string // the sandbox backend: "nono", "fence", or "" for none chosen
 	// Filters holds the filters of the configuration; Profiles names the
 	// profiles whose read and write filters the launch uses, Agent the
 	// profile of its agent, used above them, and Extra the paths the launch
@@ -119,6 +140,10 @@ type Input struct {
 	Agent    string
 	AddAgent bool
 	Extra    []LaunchRule
+	// MaxPaths and MaxEntries limit the expansion of wildcard rules, 0 for
+	// the defaults (see Launch).
+	MaxPaths   int
+	MaxEntries int
 	// Domains and Deny are network entries: a host ("github.com",
 	// "*.github.com"), and for Domains also "localhost" or
 	// "localhost:PORT".
@@ -176,36 +201,56 @@ func Build(in Input) (*Policy, error) {
 	if workDir == home || workDir == "/" {
 		return nil, fmt.Errorf("refusing to run in %s: everything below it would be writable", workDir)
 	}
-	p := &Policy{Name: in.Name, Home: home, WorkDir: workDir}
+	p := &Policy{Name: in.Name, Home: home, WorkDir: workDir, Backend: in.Backend}
 	if err := p.addNetwork(in.Domains, in.Deny); err != nil {
 		return nil, err
 	}
 	if err := p.addListen(in.Listen); err != nil {
 		return nil, err
 	}
-	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra}, workDir, home)
+	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra,
+		MaxPaths: in.MaxPaths, MaxEntries: in.MaxEntries}, workDir, home)
 	if err != nil {
 		return nil, err
 	}
 	p.Flags, p.Warnings, p.Replaced = filters.Flags, filters.Warnings, filters.Replaced
+	p.Expansions, p.Walk = filters.Expansions, filters.Walk
+	// An include of the read filter, whatever a wildcard matches now: a
+	// pattern that matches nothing must not leave reading to the backend.
+	p.DecidesRead = filters.ReadIncludes
+	// A path a wildcard matched says so.
+	from := func(rule FilterRule) string {
+		if rule.Expanded {
+			return rule.Source + ", " + rule.Written
+		}
+		return rule.Source
+	}
 	// A grant is compared with excludes by where it really is:
 	// ~/projects/x and the folder that link leads to are one path.
+	// The home keeps the name it is given by: a backend's own lists (what
+	// nono blocks, where its state is) use that name.
+	grantPath := func(path string) string {
+		if path == home {
+			return home
+		}
+		return RealPath(path)
+	}
 	var excluded, notWritable []Rule
 	for _, rule := range filters.Read {
 		if rule.Include {
-			p.Read = append(p.Read, Rule{Path: RealPath(rule.Path), Source: rule.Source})
+			p.Read = append(p.Read, Rule{Path: grantPath(rule.Path), Source: from(rule)})
 		} else {
-			excluded = append(excluded, Rule{Path: rule.Path, Source: rule.Source})
+			excluded = append(excluded, Rule{Path: rule.Path, Source: from(rule)})
 		}
 	}
 	for _, rule := range filters.Write {
 		switch {
 		case !rule.Include:
-			notWritable = append(notWritable, Rule{Path: rule.Path, Source: rule.Source})
+			notWritable = append(notWritable, Rule{Path: rule.Path, Source: from(rule)})
 		case rule.Path == home || rule.Path == "/":
 			return nil, fmt.Errorf("write filter: %s (%s): refusing to make %s writable: everything below it would be", rule.Written, rule.Source, rule.Path)
 		default:
-			p.Write = append(p.Write, Rule{Path: RealPath(rule.Path), Source: rule.Source})
+			p.Write = append(p.Write, Rule{Path: RealPath(rule.Path), Source: from(rule)})
 		}
 	}
 	// What an override line reopened: a place of a terminal multiplexer
@@ -335,18 +380,20 @@ func Build(in Input) (*Policy, error) {
 		path := RealPath(r.Path)
 		switch {
 		case p.covered(path):
-		case path == workDir:
-			return nil, fmt.Errorf("write filter: %s is excluded (%s): the working folder is writable under every sandbox profile", path, r.Source)
 		case containsPath(p.Write, path):
 			return nil, fmt.Errorf("write filter: %s is excluded (%s) and ateam makes it writable itself", path, r.Source)
 		case p.WritableRoot(path) != "" && !containsPath(p.ReadOnly, path):
 			p.ReadOnly = append(p.ReadOnly, Rule{Path: path, Source: r.Source, Reason: writeExcluded})
 		}
 	}
+	// Where the command can write them: under a profile that leaves the
+	// working folder read-only there is nothing to close.
 	if info, err := os.Stat(filepath.Join(workDir, ".git")); err == nil && info.IsDir() {
 		for _, name := range guarded {
-			p.ReadOnly = append(p.ReadOnly, Rule{Path: filepath.Join(workDir, name), Source: ateamSource, Own: true,
-				Reason: "git runs or reads it outside the sandbox later"})
+			if path := filepath.Join(workDir, name); p.WritableRoot(path) != "" {
+				p.ReadOnly = append(p.ReadOnly, Rule{Path: path, Source: ateamSource, Own: true,
+					Reason: "git runs or reads it outside the sandbox later"})
+			}
 		}
 	}
 	return p, nil
@@ -481,8 +528,7 @@ func (p *Policy) nearest(path string) (rule Rule, granted, ok bool) {
 			}
 		}
 	}
-	// The home is a read grant every backend adds for now.
-	consider(slices.Concat([]Rule{{Path: p.Home, Source: "the home"}}, p.Read, p.Writable()), true)
+	consider(slices.Concat(p.Read, p.Write), true)
 	consider(p.Exclude, false)
 	return rule, granted, ok
 }
@@ -493,26 +539,51 @@ func (p *Policy) covered(path string) bool {
 	return ok && !granted
 }
 
-// Readable reports whether the command can read path under the policy:
-// the nearest rule that covers it, or where it really is, is a grant (a
-// read, a writable folder, the home) and not an exclude. "Not excluded"
-// is not enough: inside the home a path no rule covers is not readable.
-// Outside the home such a path gets what the backend gives on its own
-// (the system folders are readable under nono and under fence): ateam has
-// no rule there, and the answer is true.
+// Granted reports whether a rule of the policy makes path readable: the
+// nearest rule that covers it, or where it really is, is a read or a
+// write and not an exclude.
+func (p *Policy) Granted(path string) bool {
+	granted := false
+	for _, at := range withRealPath(path) {
+		_, grant, ok := p.nearest(at)
+		if ok && !grant {
+			return false
+		}
+		granted = granted || ok
+	}
+	return granted
+}
+
+// Readable reports whether the command can read path under the policy.
+// The nearest rule that covers it decides: a read or a write, yes; an
+// exclude, no. "Not excluded" is not enough: a path no rule covers gets
+// what the backend gives on its own.
+//   - Outside the home: the system folders are readable under nono and
+//     under fence, and the answer is yes.
+//   - Inside the home, under nono: no, nono opens nothing there.
+//   - Inside the home, under fence or with no backend chosen: yes when
+//     the policy has no read include (fence then reads everything), no
+//     when it has one (ateam decides, and nothing granted it).
 func (p *Policy) Readable(path string) bool {
 	for _, at := range withRealPath(path) {
 		if _, granted, ok := p.nearest(at); ok && !granted {
 			return false
 		}
 	}
-	for _, at := range withRealPath(path) {
-		if _, _, ok := p.nearest(at); ok {
-			return true
-		}
+	if p.Granted(path) {
+		return true
 	}
-	return !Within(path, p.Home) && !Within(RealPath(path), p.Home)
+	if !Within(path, p.Home) && !Within(RealPath(path), p.Home) {
+		return true
+	}
+	return p.Backend != backendNono && !p.DecidesRead
 }
+
+// The backends a policy is built for, by container type.
+const (
+	backendNono  = "nono"
+	backendFence = "fence"
+)
 
 // Excluded returns the exclude that keeps path from the command, when one
 // does: the nearest rule that covers it. See Readable for a path no rule
@@ -525,9 +596,9 @@ func (p *Policy) Excluded(path string) (Rule, bool) {
 	return rule, true
 }
 
-// WritableRoot returns the writable folder holding path (the working
-// folder or a write grant), "" when path is not inside one. A path that is
-// itself a writable folder has no root: it is writable on purpose.
+// WritableRoot returns the writable folder holding path, "" when path is
+// not inside one. A path that is itself a writable folder has no root: it
+// is writable on purpose.
 func (p *Policy) WritableRoot(path string) string {
 	best := ""
 	for _, root := range pathsOf(p.Writable()) {
@@ -538,10 +609,23 @@ func (p *Policy) WritableRoot(path string) string {
 	return best
 }
 
-// Writable returns every writable folder: the working folder, then the
-// write grants.
+// Writable returns every writable folder. The working folder is one of
+// them when a rule says so.
 func (p *Policy) Writable() []Rule {
-	return append([]Rule{{Path: p.WorkDir, Source: "the working folder"}}, p.Write...)
+	return p.Write
+}
+
+// WorkDirAccess says what the rules give on the working folder itself:
+// "readwrite" when a write rule names it, "read" when a read rule does,
+// "none" otherwise (a wider rule may still cover it).
+func (p *Policy) WorkDirAccess() string {
+	switch {
+	case containsPath(p.Write, p.WorkDir):
+		return "readwrite"
+	case containsPath(p.Read, p.WorkDir):
+		return "read"
+	}
+	return "none"
 }
 
 // PinnedDirs returns the folders above each read-only path, up to and not

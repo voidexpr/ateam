@@ -242,7 +242,13 @@ func TestPlanLaunchFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nono.policy.Name = plan.policy.Name
+	// The same rules, each backend's open profile naming its own.
+	nono.policy.Name, nono.policy.Backend = plan.policy.Name, plan.policy.Backend
+	for _, rules := range [][]sandboxpolicy.Rule{nono.policy.Read, nono.policy.Write} {
+		for i := range rules {
+			rules[i].Source = strings.Replace(rules[i].Source, "sandbox/nono/open", "sandbox/fence/open", 1)
+		}
+	}
 	if plan.container.Type != runtime.ContainerTypeFence || !reflect.DeepEqual(plan.policy, nono.policy) {
 		t.Fatalf("fence and nono must share one policy:\n%+v\n%+v", plan.policy, nono.policy)
 	}
@@ -313,7 +319,7 @@ func TestCheckFenceConfigRefusesWhatFenceNeverWrites(t *testing.T) {
 
 func TestFenceExecRefusesToNest(t *testing.T) {
 	t.Setenv("ATEAM_IN_SANDBOX", "1")
-	if _, err := runFenceExec("fence.json", t.TempDir(), nil, []string{"true"}); err == nil || !strings.Contains(err.Error(), "inside a sandbox") {
+	if _, err := runFenceExec("fence.json", t.TempDir(), nil, []string{"true"}, 0); err == nil || !strings.Contains(err.Error(), "inside a sandbox") {
 		t.Errorf("a sandbox inside a sandbox must be refused, got %v", err)
 	}
 	if got := fenceEnv([]string{"PATH=/bin", "DYLD_INSERT_LIBRARIES=x", "LD_PRELOAD=y", "LDFLAGS=-s"}); !slices.Equal(got, []string{"PATH=/bin", "LDFLAGS=-s"}) {

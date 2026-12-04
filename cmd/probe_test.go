@@ -68,7 +68,9 @@ func TestProbeChecksOfAProfile(t *testing.T) {
 	work := launchFixture(t)
 	t.Setenv("SHELL", "/bin/zsh")
 	o := &probeOptions{launch: launchFlags{profiles: []string{"dev/go"}, ruleFlags: ruleFlags{
-		write: []string{"~/scratch", "~/.claude"}, exclude: []string{"~/private"},
+		// "." as an open profile has it: the working folder is writable
+		// because a rule says so.
+		write: []string{"~/scratch", "~/.claude", "."}, exclude: []string{"~/private"},
 		domains: []string{"example.net"}, listen: []string{"3000"},
 	}}}
 	policy, err := probePolicy(&o.launch)
@@ -187,7 +189,7 @@ func TestProbePayloadRoundTrip(t *testing.T) {
 
 func TestProbeDryRunChecksNothing(t *testing.T) {
 	work := launchFixture(t)
-	o := &probeOptions{launch: launchFlags{ruleFlags: ruleFlags{exclude: []string{"~/private"}}}}
+	o := &probeOptions{launch: launchFlags{ruleFlags: ruleFlags{exclude: []string{"~/private"}, write: []string{"."}}}}
 	policy, err := probePolicy(&o.launch)
 	if err != nil {
 		t.Fatal(err)

@@ -33,6 +33,10 @@ type Config struct {
 	// profile's read_filter or write_filter names.
 	Filters  map[string]string
 	Settings config.Config
+	// walks holds the folder listings read to expand wildcard rules: one
+	// configuration is loaded per launch, so everything that builds a
+	// policy for it shares them.
+	walks *sandboxpolicy.Walks
 
 	// SandboxDetection toggles auto-detection of an outer sandbox
 	// (fence, firejail, macOS Seatbelt, Linux bwrap-style). nil = use
@@ -266,6 +270,12 @@ type ProfileConfig struct {
 	// when no profile names it (an attended agent, an unattended run).
 	FilterAgent      string
 	FilterAgentAdded bool
+	// WildcardMaxPaths and WildcardMaxEntries are the limits of the
+	// expansion of wildcard rules at a launch: the paths they may produce
+	// and the entries the walk may visit. 0: the defaults
+	// (sandboxpolicy.DefaultMaxPaths, DefaultMaxEntries).
+	WildcardMaxPaths   int
+	WildcardMaxEntries int
 	// Extra holds the paths a launch adds on top of the filters: the
 	// command line's --read, --write and --exclude, and what an unattended
 	// run needs.
@@ -312,6 +322,13 @@ func (p *ProfileConfig) FilterRules() int {
 	return n
 }
 
+// Walks returns the folder listings the configuration reads wildcard
+// rules against; UseWalks makes it share another configuration's, when one
+// command loads the configuration twice for one launch.
+func (c *Config) Walks() *sandboxpolicy.Walks { return c.walks }
+
+func (c *Config) UseWalks(walks *sandboxpolicy.Walks) { c.walks = walks }
+
 // FilterSource returns the filters of the configuration: the named ones,
 // and per profile its own two with the profiles it uses.
 func (c *Config) FilterSource() sandboxpolicy.Filters {
@@ -319,7 +336,7 @@ func (c *Config) FilterSource() sandboxpolicy.Filters {
 	for name, p := range c.Profiles {
 		profiles[name] = sandboxpolicy.ProfileFilters{Read: p.ReadFilter, Write: p.WriteFilter, Use: p.Use}
 	}
-	return sandboxpolicy.Filters{Named: c.Filters, Profiles: profiles}
+	return sandboxpolicy.Filters{Named: c.Filters, Profiles: profiles, Walks: c.walks}
 }
 
 // hclFile is the HCL schema for ateam.hcl.
@@ -438,6 +455,8 @@ type hclProfile struct {
 	Use                []string  `hcl:"use,optional"`
 	ReadFilter         string    `hcl:"read_filter,optional"`
 	WriteFilter        string    `hcl:"write_filter,optional"`
+	WildcardMaxPaths   int       `hcl:"wildcard_max_paths,optional"`
+	WildcardMaxEntries int       `hcl:"wildcard_max_entries,optional"`
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	Listen             []string  `hcl:"listen,optional"`
@@ -568,6 +587,7 @@ func newConfig() *Config {
 		Containers: make(map[string]ContainerConfig),
 		Profiles:   make(map[string]ProfileConfig),
 		Filters:    make(map[string]string),
+		walks:      sandboxpolicy.NewWalks(),
 		Sources:    make(map[string][]Contribution),
 	}
 }
@@ -1186,6 +1206,12 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "write_filter":
 			p.WriteFilter = h.WriteFilter
 			value = h.WriteFilter
+		case "wildcard_max_paths":
+			p.WildcardMaxPaths = h.WildcardMaxPaths
+			value = strconv.Itoa(h.WildcardMaxPaths)
+		case "wildcard_max_entries":
+			p.WildcardMaxEntries = h.WildcardMaxEntries
+			value = strconv.Itoa(h.WildcardMaxEntries)
 		case "domains":
 			p.Domains = h.Domains
 			value = renderList(h.Domains)

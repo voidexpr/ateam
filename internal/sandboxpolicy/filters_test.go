@@ -277,8 +277,8 @@ func TestFlagsAreOverrides(t *testing.T) {
 
 	// Two flags against each other are refused.
 	resolveErr(t, f, "contradiction", []string{"open"}, flag(LaunchRead, "/opt/x"), flag(LaunchExclude, "/opt/x"))
-	// A path the syntax would read as something else is refused.
-	for _, path := range []string{"relative/x", "/opt/*.pem", "/opt/{a,b}", "/opt/a #b", "/opt/a ", "/opt/a!b"} {
+	// A relative path is refused: the command line resolves it first.
+	for _, path := range []string{"relative/x"} {
 		if _, err := f.Resolve(Launch{Profiles: []string{"open"}, Extra: []LaunchRule{flag(LaunchRead, path)}}, testRoot, testHome); err == nil || !strings.Contains(err.Error(), "--read") {
 			t.Errorf("--read %q must be refused by name, got %v", path, err)
 		}
@@ -298,9 +298,8 @@ func TestFilterRefusals(t *testing.T) {
 		"a root line":           {"root ~\nexclude ./x", "no root line"},
 		"version 1":             {"version 1\nexclude /x", "autoversion filter convert"},
 		"a type on a literal":   {"exclude f:./.env", "no f: or d: on a literal path"},
-		"a wildcard":            {"exclude ./**/.env", "wildcard"},
-		"a wildcard name":       {"exclude ~/*.pem", "wildcard"},
-		"an exception":          {"exclude ./x/!keep", "wildcard"},
+		"** under the home":     {"exclude ~/**/.env", "** directly under ~ or /"},
+		"** under /":            {"/**/x", "** directly under ~ or /"},
 		"no anchor":             {"exclude x", "no-anchor"},
 		"a profile on use":      {"use secrets", "secrets is a profile"},
 		"a built-in group":      {"use caches", "unknown-rules"},
@@ -452,8 +451,8 @@ func TestBuildFromFilters(t *testing.T) {
 	if len(p.Flags) != 1 || p.Flags[0].Path != filepath.Join(in.Home, "Documents") || len(p.Flags[0].Replaced) != 1 {
 		t.Errorf("Flags = %+v", p.Flags)
 	}
-	if got := p.Write[0].Source; got != "go" {
-		t.Errorf("source = %q", got)
+	if at := slices.IndexFunc(p.Write, func(r Rule) bool { return r.Path == filepath.Join(in.Home, "go/pkg") }); at < 0 || p.Write[at].Source != "go" {
+		t.Errorf("write = %+v", p.Write)
 	}
 	// Both backends render it; fence denies the write and not the read.
 	cfg, err := RenderFence(p, "darwin")
@@ -469,10 +468,11 @@ func TestBuildFromFilters(t *testing.T) {
 		t.Errorf("nono: %v, %v", nono, err)
 	}
 
-	// The working folder stays writable for now: its exclude is refused.
+	// An exclude of the working folder against the include of an open
+	// profile is a contradiction like any other.
 	in.Filters.Profiles["extra"] = ProfileFilters{Write: "exclude ."}
-	if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "working folder") {
-		t.Errorf("a write exclude of the working folder must be refused, got %v", err)
+	if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "contradiction") {
+		t.Errorf("a write exclude of the working folder against its include, got %v", err)
 	}
 	// A write inside a path the write filter excludes: fence takes the
 	// deeper path, nono has no checked rule for it.
@@ -715,36 +715,39 @@ func TestConfigurationPathsAreListedOverrides(t *testing.T) {
 	}
 }
 
-// A literal path the filter syntax cannot hold is refused, with the
-// library's reason; it is never read as a pattern or as several paths.
+// A path of a flag or of ateam's configuration is an exact path: every
+// character is taken as written, never as a pattern or as several paths.
 func TestLaunchPathsWithSpecialCharacters(t *testing.T) {
 	f := testProfiles()
-	for path, want := range map[string]string{
-		"/opt/a{b,c}":  "several paths",
-		"/opt/a*b":     "several paths",
-		"/opt/a$b":     "forbidden-char",
-		"/opt/a[b]":    "forbidden-char",
-		"/opt/a?b":     "forbidden-char",
-		`/opt/a\b`:     "forbidden-char",
-		"/opt/a!b":     "bad-override",
-		"/opt/a #b":    "comment-in-rule",
-		"/opt/a /b":    "space-edge",
-		"relative/dir": "not an absolute path",
-	} {
-		for _, rule := range []LaunchRule{flag(LaunchWrite, path), {Kind: LaunchRead, Path: path, Source: "sandbox_extra allow_read"}} {
-			_, err := f.Resolve(Launch{Profiles: []string{"open"}, Extra: []LaunchRule{rule}}, testRoot, testHome)
-			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), rule.by()) {
-				t.Errorf("%s: want an error naming it with %q, got %v", rule.by(), want, err)
+	for _, char := range []string{"*", "?", "[", "]", "{", "}", "\\", "$", "!", " #", "{b,c}", "[z]", "**"} {
+		path := "/opt/a" + char + "b/c" + char
+		for _, rule := range []LaunchRule{flag(LaunchWrite, path), {Kind: LaunchRead, Path: path, Source: "sandbox_extra allow_read"}, flag(LaunchExclude, path)} {
+			out, err := f.Resolve(Launch{Extra: []LaunchRule{rule}}, testRoot, testHome)
+			if err != nil {
+				t.Errorf("%s: %v", rule.by(), err)
+				continue
+			}
+			got := rulePaths(slices.Concat(out.Read, out.Write), rule.Kind != LaunchExclude)
+			if len(slices.Compact(got)) != 1 || got[0] != path {
+				t.Errorf("%s: one rule on that path, got %v", rule.by(), got)
 			}
 		}
 	}
-	// What the syntax holds is one path: spaces inside a name, #, ~ and
-	// other punctuation.
-	for _, path := range []string{"/opt/My Files/a b", "/opt/a#b", "/opt/a~b/c@d+e=f,g;h'i"} {
-		out := resolve(t, f, []string{"open"}, flag(LaunchWrite, path))
-		if got := rulePaths(out.Write, true); !slices.Equal(got, []string{path}) {
-			t.Errorf("%q: write = %v", path, got)
-		}
+	// The same path as a rule written in a profile: the flag replaces it.
+	f.Profiles["odd"] = ProfileFilters{Read: "exclude ~/My Files/a b"}
+	out := resolve(t, f, []string{"odd"}, flag(LaunchRead, "/home/u/My Files/a b"))
+	if excluded(out, "/home/u/My Files/a b") || len(out.Replaced) != 1 {
+		t.Errorf("read %v, replaced %+v", out.Read, out.Replaced)
+	}
+	// A wildcard rule with the same text is another rule: the flag names
+	// the entry called "a*", it does not replace the pattern.
+	if _, err := f.Resolve(Launch{Extra: []LaunchRule{flag(LaunchRead, "relative/dir")}}, testRoot, testHome); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Errorf("a relative path: %v", err)
+	}
+	// The whole filesystem and the home, as bare forms.
+	out = resolve(t, f, nil, flag(LaunchRead, "/"), flag(LaunchExclude, "/home/u"))
+	if got := rulePaths(out.Read, true); !slices.Equal(got, []string{"/"}) || !excluded(out, "/home/u") {
+		t.Errorf("read %v", out.Read)
 	}
 }
 

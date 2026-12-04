@@ -681,7 +681,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if err != nil {
 		return nil, err
 	}
-	warnFilters(os.Stderr, policy)
+	warnFilters(os.Stderr, policy, true)
 	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}
@@ -690,6 +690,10 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	profileFile := filepath.Join(dir, fmt.Sprintf("profile.%d.%d.json", os.Getpid(), sandboxProfileSeq.Add(1)))
 	prefix, err := sandboxPrefix(context.Background(), policy, cc, profileFile, true, outside.env(), outside.shimDir())
 	if err != nil {
+		return nil, err
+	}
+	// The agent's command comes later: its longest effect is assumed.
+	if err := checkFenceLaunchSize(policy, cc, profileFile, prefix, true); err != nil {
 		return nil, err
 	}
 	if outside != nil {

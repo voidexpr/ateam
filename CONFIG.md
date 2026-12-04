@@ -705,6 +705,7 @@ profile "myproject" {
 | `listen` | Ports the command serves on, for others to reach: `"3000"` or `"127.0.0.1:3000"` (this machine only), `"0.0.0.0:3000"` (other machines too). |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |
+| `wildcard_max_paths`, `wildcard_max_entries` | Limits of the expansion of wildcard rules at a launch (numbers; defaults 500 and 100,000). See [Wildcards](#wildcards). |
 | `ateam_files` | `"open"`: the command may read and write ateam's own files (its user directory and the project's `.ateam/`). For a command that runs ateam itself. Default: closed. |
 
 - Lists add up across `use`, in order, then the profile's own entries. For `agent`, `container`, `model`, `effort`, `max_budget_usd` and `command`, the profile's own value wins, then the later `use` entry.
@@ -712,7 +713,7 @@ profile "myproject" {
 - A profile without an agent or a container runs with the `default` profile's.
 - The command line comes last, on every command that takes a profile: several `--profile` (or `a,b`) compose in order, then `--agent` and `--model` replace what they give. A `model` the profiles set for another agent than `--agent` is dropped: `--profile cheap --agent codex` does not send `sonnet` to codex.
 - An unknown name or a cycle in `use` is a load error.
-- Reading is open below the home, except what is excluded. The folder granted to the launch is writable.
+- Nothing is readable or writable because of ateam alone: see [`native` and `open`](#native-and-open). Under `sandbox/BACKEND/open` reading is open below the home, except what is excluded, and the folder granted to the launch is writable.
 - The rules need a sandbox backend. Any run, attended or not, on a container that cannot enforce them is refused. `nono` enforces all of them. `fence` enforces them too (as built into ateam; the upstream `fence` command keeps a folder closed as a whole).
 - Each layer also loads `profiles/*.hcl` after its `ateam.hcl`: where `ateam profile save` writes.
 - A profile redeclared in a later layer replaces only the attributes it writes. Its `read_filter` replaces the earlier one as a whole. An empty string is a value: `read_filter = ""` in a project's `ateam.hcl` clears the list an earlier layer set (the built-in one, or the user's), for that project.
@@ -818,8 +819,10 @@ What a sandbox filter may hold:
 | In a filter | What ateam does |
 |---|---|
 | A literal path | Always holds, also for a path created later |
-| A wildcard (`*`, `**`), an exception (`!`) | Refused for now |
+| A wildcard (`*` inside a name, `**` for any depth), an exception (`!`) | Expanded once at launch into the paths that exist then: see [Wildcards](#wildcards) |
+| `f:` or `d:` on a wildcard rule | Accepted: files only, folders only |
 | `f:` or `d:` on a literal path | Refused: the rule would give nothing when the entry is absent at launch |
+| `**` directly under `~` or `/` (`~/**/.env`) | Refused: it would walk the whole home or filesystem. Write a literal folder first: `~/projects/**/.env` |
 | `marker:` rule | Ignored, with a warning: it has no path, so it needs a walk of the whole tree; a command can delete a marker in a folder it can write; the marker file itself needs one more rule per folder |
 | `xattr:` rule | Ignored, with a warning: the same walk, and the attribute in use means "not backed up" |
 | `max-file-size`, `types` lines | Ignored, with a warning: settings for backups |
@@ -828,6 +831,46 @@ What a sandbox filter may hold:
 
 - An error shows when the configuration loads. Warnings show in the launch summary (`--dry-run`), on stderr at a launch, and in `ateam profile show`. A filter shared with a backup still loads.
 - `ateam profile show NAME` prints the combined read and write filters of a profile: each rule as written, with the profile it is written in.
+
+###### Wildcards
+
+```hcl
+profile "myproject" {
+  use = ["sandbox/nono/open"]
+  read_filter = <<-EOF
+    exclude ./**/.env            # every .env of the project, at any depth
+    exclude ./secrets/*.pem
+    exclude ~/projects/*/.npmrc
+    exclude ./dist/!manifest.json   # everything in dist but one file
+  EOF
+  write_filter = "exclude f:./**/*.lock"
+}
+```
+
+**A literal path always holds, also for a path created later. A wildcard covers what exists at launch.** A `.env` in a repository cloned during the session is not covered by `exclude ./**/.env`. For a path that must be closed whenever it appears, write it out.
+
+- ateam expands every wildcard rule itself, once per launch, under nono and under fence alike. The backend receives the literal paths matched.
+- The walk starts at the literal folder in front of the first wildcard: `./secrets/*.pem` lists `./secrets` only.
+- The rules decide each entry as they do for a backup: the closest rule wins, and on one path a rule written for that path wins over what a wildcard matched, in the same filter or in the other one. Of two wildcard matches on one path, across the two filters, the exclude wins.
+- An excluded folder is entered only where an include can match below it.
+- Links are not followed. A link is an entry, matched by its own name.
+- A wildcard that matches nothing is not an error. The launch summary lists it (`matches nothing now`).
+- An include wildcard in a `read_filter` counts as a read include even when it matches nothing: ateam then decides what is readable.
+- The launch summary prints each wildcard rule with the number of paths it matched, the entries visited and the time the walk took. `ateam profile show` lists the paths.
+- `ateam profile export` writes the paths matched at that moment into the backend's file, and says so: export again after the tree changes.
+- When the configuration loads, wildcard rules are checked and not expanded: no disk is read.
+
+Limits, per launch and over both filters:
+
+| | Warning above | Error above | Profile attribute |
+|---|---|---|---|
+| Paths the wildcard rules match | 100 | 500 | `wildcard_max_paths` |
+| Entries the walk visits | 10,000 | 100,000 | `wildcard_max_entries` |
+
+- The attribute sets the error limit; the warning stays at a fifth of it for paths, a tenth for entries. The nearest profile wins, as for `model`.
+- The entries are counted, not timed: the result is the same on every run.
+- Each matched path is a rule for the backend, and costs time at launch: under fence, planning took 1 s for 100 paths and 8 s for 300 on a Mac.
+- A backend may take fewer paths than these limits. fence on macOS carries its rules on a command line, which holds about 400 matched paths (at about 65 characters each; fewer with longer paths, half under `/tmp`): ateam measures it when the launch is planned and refuses a launch that would not fit, saying how many paths the wildcards produced. That limit is the backend's on that system, and `wildcard_max_paths` does not raise it: write narrower rules. fence on Linux refuses above about 800. nono: not measured. Measurements: [SANDBOX_DIFFERENCES.md](SANDBOX_DIFFERENCES.md#path-syntax-of-a-file-rule).
 
 The command line adds to the filters of a launch:
 
@@ -839,11 +882,11 @@ The command line adds to the filters of a launch:
 
 - The lines belong to the launch's own filters, at the top of the order of use: a flag reaches every profile of the launch, the agent's included.
 - `--exclude PATH` also replaces an `override include PATH` of a profile: `ateam chat --profile sandbox/nono/open --exclude ~/Library/Keychains` closes the keychains that `agent/claude` opens. The flag wins.
-- The paths ateam's configuration gives an unattended run act the same way, as override lines of the launch: an agent's `rw_paths` and `config_dir`, the run's output folder and `sandbox_extra.allow_write` as `--write`; `ro_paths` and `sandbox_extra.allow_read` as `--read`. One that replaces a rule is listed with what set it (`write ~/.gnupg (agent claude, rw_paths): replaces exclude ~/.gnupg (...)`): in the summary, and on stderr at each run. One that replaces nothing draws no warning.
+- The paths ateam's configuration gives an unattended run act the same way, as override lines of the launch: an agent's `rw_paths` and `config_dir`, the run's output folder and `sandbox_extra.allow_write` as `--write`; `ro_paths` and `sandbox_extra.allow_read` as `--read`. One that replaces a rule is listed with what set it (`write ~/.gnupg (agent claude, rw_paths): replaces exclude ~/.gnupg (...)`): in the summary. An unattended run prints no summary: it says every replacement on stderr, the agent profile's too. One that replaces nothing draws no warning.
 - On the command line a relative path is under the current folder, as in a shell. In a profile's filter `./x` is under the folder granted to the launch.
 - The launch summary prints the absolute path each flag resolved to and the rules it replaced. A flag that replaces nothing draws no warning.
 - Two flags on one path (`--read X --exclude X`) are an error.
-- A path of a flag or of ateam's configuration is one literal path. The filter syntax has no way to write `? [ ] \ $ !` in a name, and reads `{ }` and `*` as several paths: a path with one of them is refused, with the reason.
+- A path of a flag or of ateam's configuration is one exact path: every character is taken as written, `* ? [ ] { } \ $ !` included. It is never a pattern. (A rule written in a filter cannot hold these characters in a name: the syntax has no escape.) The summary shows such a rule as `literal override include /a[1]`.
 
 A named filter is for rules several filters share. No built-in profile uses one.
 
@@ -881,13 +924,74 @@ Built-in composable profiles (`ateam profile list`):
 
 | Profile | What it holds |
 |---|---|
-| `sandbox/nono/open` | The nono container, with `sandbox/secrets` and `sandbox/private-files`: the home readable except those, the granted folder writable |
-| `sandbox/fence/open` | The same with the built-in fence container |
+| `sandbox/nono/native`, `sandbox/fence/native` | The backend's container and nothing else: the sandbox as it comes |
+| `sandbox/nono/open`, `sandbox/fence/open` | `native`, `sandbox/secrets` and `sandbox/private-files`, with `read_filter = "~"` and `write_filter = "."`: the home readable except those, the granted folder writable. The same under both backends |
 | `sandbox/secrets` | Unreadable: keys and credentials, shell histories, app data that holds logins (browsers, password managers, on macOS `~/Library/{Application Support,Containers,Group Containers,Preferences,Cookies,Safari,Accounts,Keychains}`), external volumes, on Linux the sockets that control the machine, and the folders of terminal multiplexers (see [ISOLATION.md](ISOLATION.md#terminal-multiplexers)) |
 | `sandbox/private-files` | Unreadable: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders (`~/Dropbox`, `~/.dropbox`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`), `~/Library/{Mail,Messages,Calendars}` and Thunderbird's folders |
 | `agent/claude`, `agent/codex` | The agent's own files and API hosts |
 | `agent/ateam` | ateam's own files open, to run ateam inside the sandbox |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes and the hosts it reaches |
+
+##### `native` and `open`
+
+```hcl
+profile "sandbox/nono/native" {
+  container = "nono"
+}
+
+profile "sandbox/nono/open" {
+  use          = ["sandbox/nono/native", "sandbox/secrets", "sandbox/private-files"]
+  read_filter  = "~"
+  write_filter = "."
+}
+```
+
+- `native` is the sandbox as it comes. ateam adds no file rule of its own. It is not the same under nono and under fence: that is its purpose.
+- `open` is one behaviour, the same under both backends, so one can switch.
+- ateam adds nothing on the way to a backend. Each thing a backend is told follows from a rule:
+
+| What | The rule that makes it happen |
+|---|---|
+| The folder granted to the launch is writable | The write filter includes `.`. Under nono that is `workdir.access = readwrite` and `--allow-cwd`; a read include of `.` alone gives `read` |
+| The home is readable | The read filter includes `~` |
+| fence denies reads by default | The read filter of the launch includes at least one path: ateam then decides what is readable. With no read include, reading is left to fence, which reads everything, and only the excludes are denied |
+| nono's own blocks are lifted (shell startup files, `~/.npmrc`...) | A read or write rule covers the path and no nearer exclude does. Inside a grant that holds nono's own state (the home, `~/.local`) they are lifted path by path |
+| nono's `allow_parent_of_protected` | A rule grants a folder that holds nono's own state (`~/.nono`, `~/.local/state/nono`) |
+
+- One read include anywhere in the launch counts: a `--read PATH` on top of `sandbox/fence/native` closes every read that no rule grants.
+- ateam's own protections hold in every case, `native` included: its own files, the profile files of the launch, the places of terminal multiplexers, links and their targets, the refusal of the home or `/` as the folder of the launch, no sandbox inside a sandbox.
+- Git: `.git/config` and `.git/hooks` are read-only wherever the folder is writable, and compared after the command in every case. Under `native` the folder is not writable, so there is nothing to close. A setting for git comes later.
+
+What `native` gives, as far as known (**run**: seen in a run; src: read in fence's source; doc: from nono's own description of its `default` profile; ?: not checked). The macOS columns were not run: `make test-sandbox` has the suites `native` and `native-agent` for that.
+
+| Under `native` | nono (macOS) | fence (macOS) | fence (Linux) |
+|---|---|---|---|
+| Reading the home | No, doc (`nono profile show default`: system folders, user tools and Homebrew only) | Yes, src (every read is allowed) | Yes, **run** |
+| Reading `~/.ssh` | No, doc | Yes, src | Yes, **run** |
+| Reading the working folder | No, doc (`workdir.access` is `none`, and ateam does not pass `--allow-cwd`) | Yes, src | Yes, **run** |
+| Writing the working folder | No, doc | No, src | No, **run** |
+| Writing elsewhere in the home | No, doc | No, src | No, **run** |
+| Reading and running the system | Yes, doc | Yes, src | Yes, **run** |
+| Writing `/tmp` | ? | Its own temporary folders, src | A private, empty `/tmp`, **run** |
+| ateam's own files closed, `.git/config` not writable | ? | ? | Yes, **run** |
+
+A tuned profile starts from `native` and adds what it needs:
+
+```hcl
+profile "tight" {
+  use = ["sandbox/fence/native", "sandbox/secrets"]
+  read_filter = <<-EOF
+    .
+    ~/.gitconfig
+    ~/go
+  EOF
+  write_filter = "./build"
+  domains      = ["proxy.golang.org"]
+}
+```
+
+- With these read includes, nothing else of the home is readable, under fence and under nono.
+- What an agent needs readable beside its own profile (its binary, toolchains under the home, `~/.gitconfig`, shell startup files, the ateam binary for outside commands) is not measured yet on macOS: the suite `native-agent` lists it.
 
 To set your own list of private files, declare the profile in `~/.ateam/ateam.hcl`. Its `read_filter` replaces the built-in list as a whole, for every launch through the sandbox profiles:
 

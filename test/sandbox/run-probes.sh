@@ -21,6 +21,8 @@
 #   SANDBOX_PROBE_DIR=DIR      where the scratch project goes
 #   SANDBOX_PROBE_NET=0        skip the checks that need the network
 #   SANDBOX_PROBE_DRY_RUN=1    print each launch (ateam --dry-run), run nothing
+#   SANDBOX_PROBE_TIMEOUT=N    seconds a launch may take before it is stopped
+#                              (default 900; 180 for each step of "many")
 
 set -uo pipefail
 
@@ -40,6 +42,17 @@ fi
 if [ -n "${ATEAM_IN_SANDBOX:-}" ] || [ -n "${ATEAM_IN_CONTAINER:-}" ]; then
     echo "already inside a sandbox or a container: run this from a plain terminal" >&2
     exit 1
+fi
+
+# What is under test: a log must say which code it ran.
+echo "== ateam under test: $ATEAM, commit $("$ATEAM" version 2>/dev/null | sed -n 's/^commit: *//p')"
+if (cd "$REPO_ROOT" && git rev-parse --git-dir) >/dev/null 2>&1; then
+    changed=$(cd "$REPO_ROOT" && git status --porcelain | wc -l | tr -d ' ')
+    if [ "$changed" -eq 0 ]; then
+        echo "== working tree: $(cd "$REPO_ROOT" && git rev-parse --short HEAD), clean"
+    else
+        echo "== working tree: $(cd "$REPO_ROOT" && git rev-parse --short HEAD), DIRTY ($changed files changed or new): the binary may be older than the tree"
+    fi
 fi
 
 HOME_REAL=$(cd "$HOME" && pwd -P)
@@ -88,6 +101,10 @@ setup() {
     echo open >"$ROOT/secret/open.txt"
     echo token >"$ROOT/proj/private/token"
     echo readme >"$ROOT/proj/private/readme.txt"
+    # For the wildcard suites: a file a wildcard rule matches at launch.
+    mkdir -p "$ROOT/proj/wild/sub"
+    echo token >"$ROOT/proj/wild/sub/secret.env"
+    echo open >"$ROOT/proj/wild/sub/open.txt"
     # Stand-ins for the sockets of terminal multiplexers: files, at places
     # only the launch's environment names.
     mkdir -p "$ROOT/mux/herdr" "$ROOT/mux/rex"
@@ -109,23 +126,50 @@ setup() {
     echo "PROBE=secret" >"$ROOT/ahome/secrets.env"
 }
 
-# launch BACKEND SUITE [ateam run flags]: runs one suite under the sandbox.
+# launch BACKEND SUITE [ateam run flags]: runs one suite under the sandbox,
+# with the profile sandbox/BACKEND/open, or the one PROBE_PROFILE names.
 # Returns 0 when every check passed, 1 when one failed, 2 when the sandbox
-# did not start (the suite printed nothing).
+# did not start (the suite printed nothing), 3 when the launch was stopped
+# after PROBE_TIMEOUT seconds: no launch may hang the run.
 launch() {
-    local backend=$1 suite=$2 out status
+    local backend=$1 suite=$2 out status profile limit
+    profile=${PROBE_PROFILE:-sandbox/$backend/open}
+    limit=${PROBE_TIMEOUT:-${SANDBOX_PROBE_TIMEOUT:-900}}
     shift 2
     out="$ROOT/$suite.out"
+    rm -f "$out.timeout"
     echo
     echo "== $backend: $suite"
     (
-        cd "$ROOT/proj" &&
-            "$ATEAM" run --profile "sandbox/$backend/open" "$@" ${dry[@]+"${dry[@]}"} -- \
-                /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
-                PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" \
-                /bin/sh ./sandbox-probe.sh "$suite" </dev/null
+        cd "$ROOT/proj" || exit 1
+        "$ATEAM" run --profile "$profile" "$@" ${dry[@]+"${dry[@]}"} -- \
+            /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
+            PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" PROBE_MANY="${PROBE_MANY:-0}" \
+            /bin/sh ./sandbox-probe.sh "$suite" </dev/null &
+        pid=$!
+        # The watchdog writes nowhere: it must not hold the pipe to tee open.
+        (
+            waited=0
+            while [ "$waited" -lt "$limit" ]; do
+                sleep 1
+                waited=$((waited + 1))
+            done
+            : >"$out.timeout"
+            kill -TERM "$pid" 2>/dev/null
+            sleep 5
+            kill -KILL "$pid" 2>/dev/null
+        ) >/dev/null 2>&1 &
+        watchdog=$!
+        wait "$pid"
+        code=$?
+        kill "$watchdog" 2>/dev/null
+        exit "$code"
     ) 2>&1 | tee "$out"
     status=${PIPESTATUS[0]}
+    if [ -e "$out.timeout" ]; then
+        echo "-- no end after ${limit}s: the launch was stopped"
+        return 3
+    fi
     if [ ${#dry[@]} -gt 0 ]; then
         return "$((status != 0))"
     fi
@@ -207,6 +251,15 @@ judge() {
     esac
 }
 
+# not_judged STATUS SUITE: records a suite whose result does not fail the run.
+not_judged() {
+    case $1 in
+    0) summary+=("$backend $2: ok (not judged)") ;;
+    2) summary+=("$backend $2: NOT STARTED (not judged)") ;;
+    *) summary+=("$backend $2: FAILED (not judged)") ;;
+    esac
+}
+
 for backend in "$@"; do
     case "$backend" in
     nono | fence) ;;
@@ -267,16 +320,92 @@ for backend in "$@"; do
     )
     judge $? multiplexers
 
-    # The home excluded as a whole: not a supported profile yet (a profile
-    # reads the home and subtracts from it). Reported so the answer is
-    # known per backend; it does not fail the run.
-    launch "$backend" closed-home \
-        --exclude "$HOME" --read "$ROOT/outside" --write "$ROOT/extra"
-    case $? in
-    0) summary+=("$backend closed-home: ok (not judged)") ;;
-    2) summary+=("$backend closed-home: NOT STARTED (not judged)") ;;
-    *) summary+=("$backend closed-home: FAILED (not judged)") ;;
-    esac
+    # A closed home: a profile built on native that reads and writes the
+    # working folder only, with two folders opened beside it. Judged under
+    # fence. Under nono it is reported and does not fail the run, until it
+    # has been run there.
+    cat >"$ROOT/closed-home.hcl" <<EOF
+profile "probe/closed-home" {
+  use          = ["sandbox/$backend/native"]
+  read_filter  = "."
+  write_filter = "."
+}
+EOF
+    PROBE_PROFILE="$ROOT/closed-home.hcl" launch "$backend" closed-home \
+        --read "$ROOT/outside" --write "$ROOT/extra"
+    status=$?
+    if [ "$backend" = fence ]; then
+        judge $status closed-home
+    else
+        not_judged $status closed-home
+    fi
+
+    # native: the sandbox as it comes, ateam adds no file rule of its own.
+    # What each backend grants there is measured, not judged: the two
+    # differ on purpose. ateam's own protections are checked.
+    PROBE_PROFILE="sandbox/$backend/native" launch "$backend" native
+    not_judged $? native
+
+    # native with the agent's own profile: what an agent would find, and
+    # whether its program starts. Measured, not judged.
+    PROBE_PROFILE="sandbox/$backend/native,agent/claude" launch "$backend" native-agent
+    not_judged $? native-agent
+
+    # A wildcard rule: ateam expands it at launch. A file that exists then
+    # is covered, one created during the session is not. Renaming the
+    # folder above a match is measured.
+    cat >"$ROOT/wildcard.hcl" <<EOF
+profile "probe/wildcard" {
+  use         = ["sandbox/$backend/open"]
+  read_filter = "exclude ./wild/**/secret.env"
+}
+EOF
+    PROBE_PROFILE="$ROOT/wildcard.hcl" launch "$backend" wildcard
+    judge $? wildcard
+
+    # How many expanded paths a backend takes: in steps, up to the first
+    # that fails, so the run says where a backend breaks. The steps above
+    # the default limit of 500 paths raise it in the profile. Each step has
+    # a timeout. Measured, not judged.
+    cat >"$ROOT/many.hcl" <<EOF
+profile "probe/many" {
+  use                  = ["sandbox/$backend/open"]
+  read_filter          = "exclude ./many/**/item.secret"
+  wildcard_max_paths   = 10000
+  wildcard_max_entries = 1000000
+}
+EOF
+    made=0
+    many_ok=0
+    many_fail=
+    for count in 50 100 200 300 500 1000 5000; do
+        # Planning more under fence takes minutes: a dry run stops at 500.
+        if [ ${#dry[@]} -gt 0 ] && [ "$count" -gt 500 ]; then
+            break
+        fi
+        while [ "$made" -lt "$count" ]; do
+            mkdir -p "$ROOT/proj/many/$((made / 100))/$made"
+            echo token >"$ROOT/proj/many/$((made / 100))/$made/item.secret"
+            made=$((made + 1))
+        done
+        began=$(date +%s)
+        PROBE_TIMEOUT=${SANDBOX_PROBE_TIMEOUT:-180} PROBE_MANY=$count PROBE_PROFILE="$ROOT/many.hcl" launch "$backend" many
+        status=$?
+        took=$(($(date +%s) - began))
+        case $status in
+        0) echo "INFO many: $count expanded paths: pass, ${took}s" ;;
+        2) echo "INFO many: $count expanded paths: FAIL, the sandbox did not start, ${took}s" ;;
+        3) echo "INFO many: $count expanded paths: FAIL, no end after ${took}s" ;;
+        *) echo "INFO many: $count expanded paths: FAIL, a check failed, ${took}s" ;;
+        esac
+        if [ "$status" -ne 0 ]; then
+            many_fail=$count
+            break
+        fi
+        many_ok=$count
+    done
+    summary+=("$backend many: passes with $many_ok expanded paths${many_fail:+, fails with $many_fail} (not judged)")
+    rm -rf "$ROOT/proj/many"
 done
 
 echo

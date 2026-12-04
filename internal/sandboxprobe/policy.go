@@ -32,6 +32,9 @@ func FromPolicy(env Env, p *sandboxpolicy.Policy) []Check {
 		file("profile", "writable", r, expectWrite)
 	}
 	for _, r := range p.Read {
+		if sandboxpolicy.Within(p.Home, r.Path) {
+			continue // the home as a whole: see specific
+		}
 		// A read rule asks for a readable path; it is also writable when a
 		// writable folder holds it and no rule keeps it read-only.
 		expect := safe(Read)
@@ -113,11 +116,24 @@ func Cover(checks []Check, p *sandboxpolicy.Policy) []Check {
 	return checks
 }
 
+// specific returns the read rules that name a place: not the home as a
+// whole, or a folder above it. That an open profile reads the home does
+// not make a readable ~/.ssh expected: the built-in judgment stays for a
+// path of the home no nearer rule names.
+func specific(p *sandboxpolicy.Policy) []sandboxpolicy.Rule {
+	var rules []sandboxpolicy.Rule
+	for _, r := range p.Read {
+		if !sandboxpolicy.Within(p.Home, r.Path) {
+			rules = append(rules, r)
+		}
+	}
+	return rules
+}
+
 // coverPath returns every permission up to what the nearest rule above
 // path opens: less than the rule allows is never unmet for a path the
-// profile does not name. Only rules the profile states count: that a
-// sandbox leaves the home readable does not make a readable ~/.ssh
-// expected.
+// profile does not name. Only rules that name a place count, see
+// specific.
 func coverPath(p *sandboxpolicy.Policy, path string) ([]Permission, string) {
 	real := sandboxpolicy.RealPath(path)
 	best, bestLen, why := -1, -1, ""
@@ -130,7 +146,7 @@ func coverPath(p *sandboxpolicy.Policy, path string) ([]Permission, string) {
 			}
 		}
 	}
-	consider(1, "readable", p.Read)
+	consider(1, "readable", specific(p))
 	consider(2, "writable", p.Writable())
 	consider(1, "read-only", p.ReadOnly)
 	consider(0, "excluded", p.Exclude)

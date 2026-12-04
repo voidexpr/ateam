@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 )
 
 // FenceConfig is a fence settings file (fence.json): what
@@ -102,8 +103,11 @@ func sealedEntries(p *Policy, dir string) []Rule {
 // go.mod), in which a read allowed inside a denied folder stays readable:
 // the deepest path wins. Upstream fence denies the folder as a whole.
 //
-// Reading is closed by default and opened for the home and the policy's
-// grants; fence adds the system folders.
+// When the policy decides what is readable (it has a read include),
+// reading is closed by default and opened for the policy's grants; fence
+// adds the system folders. Otherwise reading is left as fence has it, open
+// everywhere, and only the excludes are denied. Writing is closed but for
+// the policy's writable paths; nothing is added to them here.
 //   - An excluded path is denied for reads and for writes: a write grant
 //     around it would otherwise leave it writable.
 //   - A read inside a folder that stays excluded is opened by the fork's
@@ -125,7 +129,7 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	if goos != "darwin" && goos != "linux" {
 		return nil, fmt.Errorf("the fence backend supports macOS and Linux (this is %s)", goos)
 	}
-	writable := p.Writable()
+	writable := slices.Clone(p.Writable())
 	var sealed []Rule
 	if goos == "linux" {
 		for _, dir := range p.Sealed {
@@ -143,10 +147,10 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	}
 	cfg := &FenceConfig{
 		Filesystem: fenceFilesystem{
-			DefaultDenyRead: true,
+			DefaultDenyRead: p.DecidesRead,
 			// A write grant does not make a path readable in fence's
 			// Seatbelt profile: every writable path is listed here too.
-			AllowRead:  sortedPaths(slices.Concat([]Rule{{Path: p.Home}}, p.Read, writable)),
+			AllowRead:  sortedPaths(slices.Concat(p.Read, writable)),
 			DenyRead:   sortedPaths(p.Exclude),
 			AllowWrite: sortedPaths(writable),
 			DenyWrite:  sortedPaths(slices.Concat(p.Exclude, p.ReadOnly, sealed)),
@@ -210,8 +214,13 @@ const FenceExecCommand = "fence-exec"
 
 // FencePrefix is the command line up to the command to run: ateam itself,
 // which holds the sandbox, so no other binary is needed.
-func FencePrefix(ateam, configFile, workDir string, exposures []string) []string {
+// expanded is the number of paths the launch's wildcard rules produced,
+// for the message of a launch the system refuses; 0 adds nothing.
+func FencePrefix(ateam, configFile, workDir string, exposures []string, expanded int) []string {
 	args := []string{ateam, FenceExecCommand, "--settings", configFile, "--workdir", workDir}
+	if expanded > 0 {
+		args = append(args, "--expanded", strconv.Itoa(expanded))
+	}
 	for _, addr := range exposures {
 		args = append(args, "--expose", addr)
 	}

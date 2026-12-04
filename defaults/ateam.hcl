@@ -881,9 +881,25 @@ role "test.recent" { status = "on" }
 // with ./ (the folder granted to the launch), ~/ (the home) or / (the
 // filesystem). A profile that uses another uses its filters: the closest
 // rule decides for a path, and an include and an exclude on one path are
-// an error. Reading is open below the home, except what is excluded; the
-// folder granted to the launch is writable; a path that does not exist is
-// harmless.
+// an error. A path that does not exist is harmless. A rule with a wildcard
+// (./**/.env, ./secrets/*.pem) is expanded once at launch: a literal path
+// always holds, a wildcard covers what exists at launch.
+//
+// Two sandbox profiles per backend:
+//   sandbox/BACKEND/native  the sandbox as it comes: ateam adds no file
+//                           rule of its own. Not the same under nono and
+//                           under fence: nono opens the system folders and
+//                           nothing of the home; fence reads everything and
+//                           writes nothing. Start a tuned profile from it.
+//   sandbox/BACKEND/open    the home readable except secrets and private
+//                           files, the granted folder writable: the same
+//                           under both backends, written as rules.
+// Nothing is added on the way to a backend: the home is readable because a
+// read filter includes ~, the granted folder writable because a write
+// filter includes ".". With one read include or more, ateam decides what
+// is readable; with none, reading is left to the backend. ateam's own
+// protections stay in every case: its own files, the places of terminal
+// multiplexers, .git/config and .git/hooks where the folder is writable.
 // ---------------------------------------------------------------------
 
 // nono (https://nono.sh): an OS-level sandbox on the host, no container,
@@ -894,11 +910,16 @@ container "nono" {
   type = "nono"
 }
 
+profile "sandbox/nono/native" {
+  container = "nono"
+}
+
 // The home readable except secrets and private files, the granted folder
 // writable.
 profile "sandbox/nono/open" {
-  container = "nono"
-  use       = ["sandbox/secrets", "sandbox/private-files"]
+  use          = ["sandbox/nono/native", "sandbox/secrets", "sandbox/private-files"]
+  read_filter  = "~"
+  write_filter = "."
 }
 
 // fence (https://github.com/fencesandbox/fence): the same kind of sandbox,
@@ -912,9 +933,14 @@ container "fence" {
   type = "fence"
 }
 
-profile "sandbox/fence/open" {
+profile "sandbox/fence/native" {
   container = "fence"
-  use       = ["sandbox/secrets", "sandbox/private-files"]
+}
+
+profile "sandbox/fence/open" {
+  use          = ["sandbox/fence/native", "sandbox/secrets", "sandbox/private-files"]
+  read_filter  = "~"
+  write_filter = "."
 }
 
 // What nearly everyone closes: unreadable. To reopen one path, a profile

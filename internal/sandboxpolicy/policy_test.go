@@ -13,16 +13,22 @@ import (
 
 // testIn is an Input with the rules of the launch's profile ("mine") as
 // path lists: Read and Exclude are the includes and the excludes of its
-// read filter, Write the includes of its write filter.
+// read filter, Write the includes of its write filter. The profile is an
+// open one, as sandbox/BACKEND/open is: it reads the home and writes the
+// working folder, unless native is set.
 type testIn struct {
 	Input
 	Read    []string
 	Write   []string
 	Exclude []string
+	native  bool
 }
 
 func (in testIn) build() (*Policy, error) {
 	var read, write []string
+	if !in.native {
+		read, write = []string{"include ~"}, []string{"include ."}
+	}
 	for _, path := range in.Read {
 		read = append(read, "include "+path)
 	}
@@ -85,7 +91,7 @@ func TestBuildExpandsAndAddsAteamRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := paths(p.Write); !slices.Equal(got, []string{filepath.Join(in.Home, "go/pkg")}) {
+	if got := paths(p.Write); !slices.Equal(got, []string{in.WorkDir, filepath.Join(in.Home, "go/pkg")}) {
 		t.Errorf("write = %v", got)
 	}
 	ex := paths(p.Exclude)

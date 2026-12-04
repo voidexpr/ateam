@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ateam/internal/container"
+	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/fencesandbox/fence/pkg/fence"
 	"github.com/spf13/cobra"
@@ -24,6 +25,7 @@ var (
 	fenceExecWorkDir  string
 	fenceExecExpose   []string
 	fenceExecEnv      []string
+	fenceExecExpanded int
 )
 
 // fenceExecCmd is what a fence container runs: ateam itself, holding the
@@ -35,7 +37,7 @@ var fenceExecCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, fenceExecExpose, args)
+		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, fenceExecExpose, args, fenceExecExpanded)
 		if err != nil {
 			return err
 		}
@@ -49,6 +51,7 @@ var fenceExecCmd = &cobra.Command{
 func init() {
 	fenceExecCmd.Flags().StringVar(&fenceExecSettings, "settings", "", "fence configuration file")
 	fenceExecCmd.Flags().StringVar(&fenceExecWorkDir, "workdir", "", "the command's working folder")
+	fenceExecCmd.Flags().IntVar(&fenceExecExpanded, "expanded", 0, "paths the wildcard rules of the launch produced, for a message")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecExpose, "expose", nil, "ADDR:PORT the command serves on, to make reachable from outside the sandbox (repeatable)")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecEnv, "env", nil, "NAME=VALUE to add to the command's environment (repeatable)")
 	rootCmd.AddCommand(fenceExecCmd)
@@ -56,7 +59,7 @@ func init() {
 
 // runFenceExec runs argv under the fence configuration in settings and
 // returns its exit code.
-func runFenceExec(settings, workDir string, expose, argv []string) (int, error) {
+func runFenceExec(settings, workDir string, expose, argv []string, expanded int) (int, error) {
 	if settings == "" || workDir == "" {
 		return 0, fmt.Errorf("--settings and --workdir are required")
 	}
@@ -101,7 +104,86 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	cmd.Dir = workDir
 	cmd.Env = append(fenceEnv(os.Environ()), sandboxpolicy.InSandboxEnv+"=1", claudeTempEnv+"="+fenceTempDir)
 	cmd.Env = append(cmd.Env, fenceExecEnv...)
+	if err := checkFenceCommandSize(wrapped, cmd.Env, expanded); err != nil {
+		return 0, err
+	}
 	return runAttached(cmd, nil), nil
+}
+
+// argMargin is left free under the system's limit: the pointers of the
+// argument and environment lists, and what the shell adds on the way to
+// sandbox-exec.
+const argMargin = 64 << 10
+
+// checkFenceCommandSize refuses a fence launch on macOS whose command line
+// the system would not accept. fence passes the whole Seatbelt profile as
+// one argument (sandbox-exec -p PROFILE), inside the command line ateam
+// gives to /bin/sh: both, with the environment, must fit in kern.argmax.
+// Each path of the policy is several rules of that profile, so a launch
+// whose wildcard rules match many paths is refused here, before anything
+// starts, and not by a failing exec.
+func checkFenceCommandSize(wrapped string, env []string, expanded int) error {
+	limit := argMax()
+	if limit == 0 {
+		return nil
+	}
+	size := len(wrapped) + 64
+	for _, entry := range env {
+		size += len(entry) + 1 + 8
+	}
+	if size <= limit-argMargin {
+		return nil
+	}
+	paths := "its rules"
+	if expanded > 0 {
+		paths = fmt.Sprintf("the %d paths its wildcard rules match", expanded)
+	}
+	return fmt.Errorf("fence on macOS: the sandbox profile of this launch does not fit on a command line: %d bytes with the environment, and this system accepts %d (kern.argmax, with %d kept free).\n"+
+		"fence passes the profile as an argument of sandbox-exec, and each path of the policy is several rules of it: %s are too many.\n"+
+		"This limit is the backend's on this system, below wildcard_max_paths: write narrower wildcard rules (a literal folder first, a name instead of a pattern), or use the nono backend",
+		size, limit, argMargin, paths)
+}
+
+// fenceTagged is how much of the command fence writes into every rule of
+// the profile, to name the command in the system's log of refusals: its
+// first 100 characters. So the size of a profile depends on the command.
+const fenceTagged = 100
+
+// checkFenceLaunchSize checks, when a launch is planned, that the command
+// line fence would run for it fits (checkFenceCommandSize). Only for a
+// policy with expanded wildcards: no other grows without the user writing
+// each path. full is the launch's command line; the command fence wraps
+// is what follows the first "--". unknownCommand: the command is added
+// later (an unattended run's agent), and the longest tag is assumed.
+//
+// It starts nothing but fence's own proxies, for the time of the check.
+// Where they cannot start (inside another sandbox), the check is left to
+// fence-exec, which makes it again on the real command line.
+func checkFenceLaunchSize(policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, configFile string, full []string, unknownCommand bool) error {
+	if cc.Type != runtime.ContainerTypeFence || policy.Walk.Paths == 0 || argMax() == 0 {
+		return nil
+	}
+	cfg, err := loadFenceConfig(configFile)
+	if err != nil {
+		return err
+	}
+	command := ""
+	if at := slices.Index(full, "--"); at >= 0 {
+		command = shellJoin(full[at+1:])
+	}
+	if unknownCommand {
+		command += strings.Repeat("x", fenceTagged)
+	}
+	manager := fence.NewManager(cfg, false, false)
+	defer manager.Cleanup()
+	if err := manager.Initialize(); err != nil {
+		return nil
+	}
+	wrapped, err := manager.WrapCommandInDir(command, policy.WorkDir)
+	if err != nil {
+		return nil
+	}
+	return checkFenceCommandSize(wrapped, fenceEnv(os.Environ()), policy.Walk.Paths)
 }
 
 // fenceTempDir is the temporary folder fence lets a command write, the
