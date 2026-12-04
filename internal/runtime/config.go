@@ -28,8 +28,9 @@ type Config struct {
 	Agents     map[string]AgentConfig
 	Containers map[string]ContainerConfig
 	Profiles   map[string]ProfileConfig
-	// Filters holds the filter blocks, name -> text in the shared filter
-	// syntax. Profiles name them in read, write and exclude.
+	// Filters holds the named filters (filter blocks, filters/ files), name
+	// -> text in the shared filter syntax: what a `use NAME` line inside a
+	// profile's read_filter or write_filter names.
 	Filters  map[string]string
 	Settings config.Config
 
@@ -245,10 +246,32 @@ type ProfileConfig struct {
 
 	// Use names the profiles merged into this one, in order. After Load,
 	// every other field already holds the composed result (see compose).
-	Use     []string
-	Read    []string // paths readable, reopening what an inherited exclude closes
-	Write   []string // paths writable, beside the working folder
-	Exclude []string // paths unreadable
+	Use []string
+	// ReadFilter and WriteFilter are the profile's own filters, in version
+	// 2 of the shared filter syntax: an include of the read filter is
+	// readable and an exclude is not; an include of the write filter is
+	// writable and an exclude is not writable. The filters of the profiles
+	// it uses are not merged in here: the filter library combines them,
+	// see sandboxpolicy.Filters.
+	ReadFilter  string
+	WriteFilter string
+	// FilterUses names the profiles whose filters a launch of this profile
+	// uses: the profile itself when it is declared, the profiles composed
+	// for a launch otherwise.
+	FilterUses []string
+	// FilterAgent names the profile of the agent the launch runs
+	// ("agent/claude"), "" before the profile is resolved or without such a
+	// profile. Its filters are used once, above the ones of FilterUses: so
+	// its override lines reach them. FilterAgentAdded: ateam adds it, also
+	// when no profile names it (an attended agent, an unattended run).
+	FilterAgent      string
+	FilterAgentAdded bool
+	// Extra holds the paths a launch adds on top of the filters: the
+	// command line's --read, --write and --exclude, and what an unattended
+	// run needs.
+	Extra []sandboxpolicy.LaunchRule
+	// hasFilters: the profile or one it uses has a filter with a rule.
+	hasFilters bool
 	// Domains lists what is reachable: hosts, "localhost" or
 	// "localhost:PORT"; none closes the network under a sandbox backend.
 	// DenyDomains lists hosts refused even when a Domains entry covers them.
@@ -275,7 +298,28 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return len(p.Read)+len(p.Write)+len(p.Exclude)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen) > 0 || p.AteamFiles != ""
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen) > 0 || p.AteamFiles != ""
+}
+
+// FilterRules counts the rule lines of the profile's own filters.
+func (p *ProfileConfig) FilterRules() int {
+	n := 0
+	for _, line := range strings.Split(p.ReadFilter+"\n"+p.WriteFilter, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			n++
+		}
+	}
+	return n
+}
+
+// FilterSource returns the filters of the configuration: the named ones,
+// and per profile its own two with the profiles it uses.
+func (c *Config) FilterSource() sandboxpolicy.Filters {
+	profiles := make(map[string]sandboxpolicy.ProfileFilters, len(c.Profiles))
+	for name, p := range c.Profiles {
+		profiles[name] = sandboxpolicy.ProfileFilters{Read: p.ReadFilter, Write: p.WriteFilter, Use: p.Use}
+	}
+	return sandboxpolicy.Filters{Named: c.Filters, Profiles: profiles}
 }
 
 // hclFile is the HCL schema for ateam.hcl.
@@ -392,9 +436,8 @@ type hclProfile struct {
 	Effort             string    `hcl:"effort,optional"`
 	MaxBudgetUSD       string    `hcl:"max_budget_usd,optional"`
 	Use                []string  `hcl:"use,optional"`
-	Read               []string  `hcl:"read,optional"`
-	Write              []string  `hcl:"write,optional"`
-	Exclude            []string  `hcl:"exclude,optional"`
+	ReadFilter         string    `hcl:"read_filter,optional"`
+	WriteFilter        string    `hcl:"write_filter,optional"`
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	Listen             []string  `hcl:"listen,optional"`
@@ -445,9 +488,6 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 		return nil, fmt.Errorf("cannot read embedded defaults: %w", err)
 	}
 	cfg.Layers = append(cfg.Layers, Layer{Label: BuiltinLayer, Found: true})
-	if err := cfg.loadFilterFiles(defaults.FS, FiltersSubdir, BuiltinLayer); err != nil {
-		return nil, fmt.Errorf("embedded filters: %w", err)
-	}
 	if err := mergeHCL(cfg, defaultData, "defaults/"+ConfigFile, BuiltinLayer); err != nil {
 		return nil, fmt.Errorf("cannot parse embedded defaults: %w", err)
 	}
@@ -505,7 +545,7 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.composeProfiles(); err != nil {
 		return nil, err
 	}
-	if err := sandboxpolicy.FilterSet(cfg.Filters).Check(); err != nil {
+	if err := cfg.FilterSource().Check(); err != nil {
 		return nil, err
 	}
 	cfg.Settings.ContainerExtra.ExtraArgs = cfg.withAdditions("container_extra.extra_args", cfg.Settings.ContainerExtra.ExtraArgs)
@@ -1053,8 +1093,8 @@ func (c *Config) mergeContainer(h hclContainer, label string) {
 	c.Containers[h.Name] = cc
 }
 
-// FiltersSubdir holds filter files in the embedded defaults and in a layer
-// directory: filters/dev/go-write.filter is the filter "dev/go-write".
+// FiltersSubdir holds the filter files of a layer directory:
+// filters/shared/caches.filter is the filter "shared/caches".
 const FiltersSubdir = "filters"
 
 const filterExt = ".filter"
@@ -1140,15 +1180,12 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "use":
 			p.Use = h.Use
 			value = renderList(h.Use)
-		case "read":
-			p.Read = h.Read
-			value = renderList(h.Read)
-		case "write":
-			p.Write = h.Write
-			value = renderList(h.Write)
-		case "exclude":
-			p.Exclude = h.Exclude
-			value = renderList(h.Exclude)
+		case "read_filter":
+			p.ReadFilter = h.ReadFilter
+			value = h.ReadFilter
+		case "write_filter":
+			p.WriteFilter = h.WriteFilter
+			value = h.WriteFilter
 		case "domains":
 			p.Domains = h.Domains
 			value = renderList(h.Domains)

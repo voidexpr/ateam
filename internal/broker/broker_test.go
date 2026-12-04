@@ -31,8 +31,8 @@ func TestParseEntry(t *testing.T) {
 		t.Errorf("where = %q, open = %v", e.Where, e.Open)
 	}
 	// "*" last: any further arguments, which follow what runs.
-	e, err = ParseEntry("gh issue * @ sandbox/fence,tools/gh")
-	if err != nil || !e.Open || !slices.Equal(e.Asked, []string{"gh", "issue"}) || !slices.Equal(e.Run, e.Asked) || e.Where != "sandbox/fence,tools/gh" {
+	e, err = ParseEntry("gh issue * @ sandbox/fence/open,tools/gh")
+	if err != nil || !e.Open || !slices.Equal(e.Asked, []string{"gh", "issue"}) || !slices.Equal(e.Run, e.Asked) || e.Where != "sandbox/fence/open,tools/gh" {
 		t.Errorf("open entry: %+v, %v", e, err)
 	}
 	e, err = ParseEntry("db * => psql --port 6543 @ unsandboxed")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Real-run checks of the sandbox backends: starts sandbox-probe.sh under
-# `ateam run --profile sandbox/BACKEND` in a scratch project and reports
+# `ateam run --profile sandbox/BACKEND/open` in a scratch project and reports
 # what the sandbox allowed and refused. Works on macOS and Linux.
 #
 # Run: make test-sandbox            (nono and fence)
@@ -120,7 +120,7 @@ launch() {
     echo "== $backend: $suite"
     (
         cd "$ROOT/proj" &&
-            "$ATEAM" run --profile "sandbox/$backend" "$@" ${dry[@]+"${dry[@]}"} -- \
+            "$ATEAM" run --profile "sandbox/$backend/open" "$@" ${dry[@]+"${dry[@]}"} -- \
                 /usr/bin/env PROBE_ROOT="$ROOT" PROBE_ATEAM="$ATEAM" PROBE_NET="${SANDBOX_PROBE_NET:-1}" PROBE_SSH="$ssh" \
                 PROBE_RUNTIME_DIR="$runtime_dir" PROBE_DOCKER_SOCK="$docker_sock" \
                 /bin/sh ./sandbox-probe.sh "$suite" </dev/null
@@ -251,11 +251,11 @@ for backend in "$@"; do
         --outside-command "notes => cat $ROOT/secret/open.txt @ unsandboxed" \
         --outside-command "touch $ROOT/outside/by-broker.txt @ unsandboxed" \
         --outside-command "say * => echo said @ unsandboxed" \
-        --outside-command "boxed-read => cat $ROOT/secret/token @ sandbox/$backend" \
-        --outside-command "boxed-touch => touch $ROOT/outside/by-boxed.txt @ sandbox/$backend" \
-        --outside-command "boxed-write * => touch @ sandbox/$backend" \
-        --outside-command "boxed-env => /usr/bin/env @ sandbox/$backend" \
-        --outside-command "boxed-pwd => /bin/pwd @ sandbox/$backend"
+        --outside-command "boxed-read => cat $ROOT/secret/token @ sandbox/$backend/open" \
+        --outside-command "boxed-touch => touch $ROOT/outside/by-boxed.txt @ sandbox/$backend/open" \
+        --outside-command "boxed-write * => touch @ sandbox/$backend/open" \
+        --outside-command "boxed-env => /usr/bin/env @ sandbox/$backend/open" \
+        --outside-command "boxed-pwd => /bin/pwd @ sandbox/$backend/open"
     judge $? outside
 
     # Terminal multiplexers named by the launch's environment: closed, their

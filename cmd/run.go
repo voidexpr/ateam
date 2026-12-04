@@ -19,13 +19,18 @@ The command is the profile's saved 'command' with the arguments after --
 appended, or, when the profile saves none, the command given after --.
 --command replaces the saved command for this launch.
 
+--read, --write and --exclude add a path to the profile's filters for this
+launch, replacing the opposite rule on exactly that path. A relative path
+is under the current folder. --dry-run prints the absolute path each one
+resolved to, the rules it replaced and the warnings of the filters.
+
 A profile whose rules its container cannot enforce is refused.
 
 Example:
-  ateam run --profile sandbox/nono,dev/go -- make test
+  ateam run --profile sandbox/nono/open,dev/go -- make test
   ateam run --profile build -- -run TestFoo
   ateam run --profile build --command "make lint"
-  ateam run --profile sandbox/nono --dry-run -- true`,
+  ateam run --profile sandbox/nono/open --dry-run -- true`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLaunch(&runFlags, modeRun, args)
@@ -39,7 +44,7 @@ var shellCmd = &cobra.Command{
 what an agent started with the same profile could reach.
 
 Example:
-  ateam shell --profile sandbox/nono,dev/go`,
+  ateam shell --profile sandbox/nono/open,dev/go`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLaunch(&shellFlags, modeShell, args)
@@ -58,9 +63,9 @@ Under a sandbox backend the agent/<type> profile is added (the agent's own
 files and API hosts), and Claude's own sandbox is turned off for the launch.
 
 Example:
-  ateam chat --profile sandbox/nono,dev/go
+  ateam chat --profile sandbox/nono/open,dev/go
   ateam chat --profile myproject -- --continue
-  ateam chat --profile sandbox/fence --agent codex --model gpt-6-astra`,
+  ateam chat --profile sandbox/fence/open --agent codex --model gpt-6-astra`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLaunch(&chatFlags, modeChat, args)

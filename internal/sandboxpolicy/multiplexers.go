@@ -10,7 +10,7 @@ import (
 
 // A terminal multiplexer serves a control socket: a process that reaches
 // it types into a terminal outside the sandbox. The known folders are
-// closed by the filter system/multiplexers; here are the places only the
+// closed by the profile sandbox/secrets; here are the places only the
 // environment of a launch names, and the variables that locate them.
 
 // multiplexer is one terminal multiplexer as a launch's environment shows
@@ -110,9 +110,10 @@ func (m multiplexer) set(environ func(string) string) []string {
 }
 
 // multiplexerExcludes returns the places of the launch's multiplexers to
-// close. A place inside a path that is excluded already (by the filter, or
+// close. A place inside a path that is excluded already (by a filter, or
 // as another place of the same multiplexer) follows that exclude:
-// reopening the folder reopens it.
+// reopening the folder reopens it. excluded holds the excludes of the
+// filters, with those an override line replaced.
 func multiplexerExcludes(environ func(string) string, excluded []Rule) []Rule {
 	var rules []Rule
 	for _, m := range multiplexers {
@@ -124,7 +125,7 @@ func multiplexerExcludes(environ func(string) string, excluded []Rule) []Rule {
 			if inside || covered(excluded, place.path) {
 				continue
 			}
-			rules = append(rules, Rule{Path: place.path, Source: "ateam",
+			rules = append(rules, Rule{Path: place.path, Source: ateamSource, Own: true,
 				Reason: m.name + ": a command that reaches its socket types into a terminal outside the sandbox"})
 		}
 	}
@@ -142,8 +143,9 @@ func covered(rules []Rule, path string) bool {
 // closeMultiplexers settles, once the excludes of p are final, what the
 // command keeps of each multiplexer the environment shows. Closed, the
 // default: its variables are removed. Reopened by the profile (a read or
-// write of exactly the excluded place): the variables stay and the
-// sockets they name can be connected to.
+// write of exactly the place ateam excludes, or an override of the filter
+// rule that closes its folder): the variables stay and the sockets they
+// name can be connected to.
 func (p *Policy) closeMultiplexers(environ func(string) string) {
 	for _, m := range multiplexers {
 		places := m.placesIn(environ)
@@ -152,7 +154,7 @@ func (p *Policy) closeMultiplexers(environ func(string) string) {
 		for _, place := range places {
 			if place.named {
 				named = true
-				closed = closed || covered(p.Exclude, place.path)
+				closed = closed || !p.Readable(place.path)
 			}
 		}
 		if !named || closed {
@@ -161,7 +163,7 @@ func (p *Policy) closeMultiplexers(environ func(string) string) {
 		}
 		for _, place := range places {
 			if place.socket != "" {
-				p.Sockets = append(p.Sockets, Rule{Path: RealPath(place.socket), Source: "ateam", Reason: m.name + " of this session, reopened by the profile"})
+				p.Sockets = append(p.Sockets, Rule{Path: RealPath(place.socket), Source: ateamSource, Own: true, Reason: m.name + " of this session, reopened by the profile"})
 			}
 		}
 	}

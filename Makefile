@@ -90,7 +90,7 @@ test-cli: build-binary
 	./test/cli/test-detection-flags.sh
 
 # Real-run checks of the sandbox backends (nono, fence): starts a probe
-# under `ateam run --profile sandbox/BACKEND` in a scratch project below
+# under `ateam run --profile sandbox/BACKEND/open` in a scratch project below
 # ~/.cache/ateam-sandbox-probe and reports what was allowed and refused.
 # Same targets on macOS and Linux. Run from a plain terminal: a sandbox
 # cannot start inside another one (an agent's shell). Not part of test-all.

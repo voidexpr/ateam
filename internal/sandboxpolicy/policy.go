@@ -20,6 +20,8 @@ type Rule struct {
 	Path   string // absolute, cleaned
 	Source string // the profile that set it, "command line", or "ateam" for an implicit rule
 	Reason string // why ateam added it; "" for a rule the user wrote
+	// Own marks a rule ateam adds itself, whatever a profile is named.
+	Own bool
 	// Reopens is set on a read that opens a path an exclude closed.
 	Reopens bool
 }
@@ -41,7 +43,8 @@ func (l ListenPort) Addr() string {
 }
 
 // Policy is what a sandboxed command may touch. Reading is open below
-// Home, except Exclude; writing is the working folder plus Write.
+// Home, except Exclude; writing is the working folder plus Write, except
+// ReadOnly.
 type Policy struct {
 	Name    string
 	Home    string
@@ -50,9 +53,10 @@ type Policy struct {
 	Write   []Rule // writable, beside the working folder
 	Exclude []Rule // neither readable nor writable
 	// ReadOnly lists paths inside a writable folder that stay readable
-	// but must not be written, renamed or removed: a read that reopens an
-	// excluded path there, and the files of the working folder's
-	// repository that git runs or reads outside the sandbox later.
+	// but must not be written, renamed or removed: an exclude of the write
+	// filter, a read that reopens an excluded path there, and the files of
+	// the working folder's repository that git runs or reads outside the
+	// sandbox later.
 	ReadOnly []Rule
 	// Sealed lists folders inside a writable folder in which nothing new
 	// may be created; what is already there keeps its own rules. The
@@ -89,6 +93,16 @@ type Policy struct {
 	// Gaps lists what the policy means to protect and no backend rule
 	// below does; a renderer adds its own. Shown at launch and in exports.
 	Gaps []string
+	// Flags lists the command-line path flags with the absolute path each
+	// resolved to and the rules it replaced; Warnings what the filters
+	// hold that a sandbox ignores, and what the filter library warns of.
+	// Both are for the launch summary and `ateam profile show`.
+	Flags    []AppliedFlag
+	Warnings []string
+	// Replaced lists every rule of the filters an override replaced, with
+	// the override: a flag, the agent's profile, a profile's override
+	// line, a path of ateam's configuration.
+	Replaced []Replacement
 }
 
 // Input is a composed profile and the places of one launch.
@@ -96,9 +110,15 @@ type Input struct {
 	Name    string
 	Home    string // the user's home directory
 	WorkDir string // the command's working folder
-	Read    []string
-	Write   []string
-	Exclude []string
+	// Filters holds the filters of the configuration; Profiles names the
+	// profiles whose read and write filters the launch uses, Agent the
+	// profile of its agent, used above them, and Extra the paths the launch
+	// adds on top (see Launch).
+	Filters  Filters
+	Profiles []string
+	Agent    string
+	AddAgent bool
+	Extra    []LaunchRule
 	// Domains and Deny are network entries: a host ("github.com",
 	// "*.github.com"), and for Domains also "localhost" or
 	// "localhost:PORT".
@@ -107,10 +127,6 @@ type Input struct {
 	// Listen entries: "PORT", "localhost:PORT", "127.0.0.1:PORT" (this
 	// machine only) or "0.0.0.0:PORT" (every interface).
 	Listen []string
-	// Origin names the profile an entry of a list attribute came from.
-	Origin func(attr, entry string) string
-	// Filters resolves the entries that are filter names.
-	Filters FilterSet
 
 	// Sockets are the Unix sockets the launch itself serves for the command
 	// (the command broker's), by path: "why" says what for.
@@ -148,9 +164,10 @@ var AteamOpenFolders = []string{"runtime", "shared", "cache"}
 // command cannot create the config its next launch would read.
 var ateamClosed = []string{"ateam.hcl", "profiles", "secrets.env", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "logs", "state", "Dockerfile"}
 
-// Build resolves the entries of a profile into absolute rules and adds
-// ateam's own. An entry is a path (~ or / first) or the name of a filter;
-// an unknown name is an error: it must not grant nothing silently.
+// Build resolves the filters of a launch into absolute rules and adds
+// ateam's own. The filter library decides between the rules a user wrote
+// (closest match, contradiction, override); ateam decides for the rules
+// it adds itself.
 func Build(in Input) (*Policy, error) {
 	if !filepath.IsAbs(in.Home) || !filepath.IsAbs(in.WorkDir) {
 		return nil, fmt.Errorf("sandbox policy: home %q and working folder %q must be absolute", in.Home, in.WorkDir)
@@ -166,66 +183,38 @@ func Build(in Input) (*Policy, error) {
 	if err := p.addListen(in.Listen); err != nil {
 		return nil, err
 	}
-	origin := in.Origin
-	if origin == nil {
-		origin = func(string, string) string { return "" }
-	}
-	var excluded []Rule
-	// add resolves one path of an entry. A grant is compared with excludes
-	// by where it really is: ~/projects/x and the folder that link leads
-	// to are one path.
-	add := func(list *[]Rule, attr, entry, path string) error {
-		source := origin(attr, entry)
-		if !isPathEntry(entry) {
-			source += ", filter " + entry
-		}
-		abs, err := ExpandPath(path, home)
-		if err != nil {
-			return fmt.Errorf("%s entry %q (%s): %w", attr, entry, origin(attr, entry), err)
-		}
-		if list != &excluded {
-			abs = RealPath(abs)
-		}
-		*list = append(*list, Rule{Path: abs, Source: source})
-		return nil
-	}
-	// expand resolves the entries of one attribute. A path goes to grants
-	// (the exclude attribute: to excluded). A filter name gives its
-	// included paths to grants and its excluded paths to excluded; for
-	// the exclude attribute every path it names is excluded.
-	expand := func(attr string, entries []string, grants *[]Rule) error {
-		for _, entry := range entries {
-			if isPathEntry(entry) {
-				if err := add(grants, attr, entry, entry); err != nil {
-					return err
-				}
-				continue
-			}
-			include, exclude, err := in.Filters.Paths(entry, home)
-			if err != nil {
-				return fmt.Errorf("%s entry %q (%s): %w", attr, entry, origin(attr, entry), err)
-			}
-			for _, path := range include {
-				if err := add(grants, attr, entry, path); err != nil {
-					return err
-				}
-			}
-			for _, path := range exclude {
-				if err := add(&excluded, attr, entry, path); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if err := expand("read", in.Read, &p.Read); err != nil {
+	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra}, workDir, home)
+	if err != nil {
 		return nil, err
 	}
-	if err := expand("write", in.Write, &p.Write); err != nil {
-		return nil, err
+	p.Flags, p.Warnings, p.Replaced = filters.Flags, filters.Warnings, filters.Replaced
+	// A grant is compared with excludes by where it really is:
+	// ~/projects/x and the folder that link leads to are one path.
+	var excluded, notWritable []Rule
+	for _, rule := range filters.Read {
+		if rule.Include {
+			p.Read = append(p.Read, Rule{Path: RealPath(rule.Path), Source: rule.Source})
+		} else {
+			excluded = append(excluded, Rule{Path: rule.Path, Source: rule.Source})
+		}
 	}
-	if err := expand("exclude", in.Exclude, &excluded); err != nil {
-		return nil, err
+	for _, rule := range filters.Write {
+		switch {
+		case !rule.Include:
+			notWritable = append(notWritable, Rule{Path: rule.Path, Source: rule.Source})
+		case rule.Path == home || rule.Path == "/":
+			return nil, fmt.Errorf("write filter: %s (%s): refusing to make %s writable: everything below it would be", rule.Written, rule.Source, rule.Path)
+		default:
+			p.Write = append(p.Write, Rule{Path: RealPath(rule.Path), Source: rule.Source})
+		}
+	}
+	// What an override line reopened: a place of a terminal multiplexer
+	// inside it follows the reopening.
+	var lifted []Rule
+	for _, r := range filters.Replaced {
+		if r.Exclude && r.InRead {
+			lifted = append(lifted, Rule{Path: r.Path})
+		}
 	}
 	// A socket of the launch lies in a folder of ateam's, closed below: it
 	// is opened there alone, for reading, like any read inside a folder
@@ -234,7 +223,7 @@ func Build(in Input) (*Policy, error) {
 		if !filepath.IsAbs(path) {
 			return nil, fmt.Errorf("socket %q: not an absolute path", path)
 		}
-		rule := Rule{Path: RealPath(filepath.Clean(path)), Source: "ateam", Reason: in.SocketWhy}
+		rule := Rule{Path: RealPath(filepath.Clean(path)), Source: ateamSource, Own: true, Reason: in.SocketWhy}
 		p.Sockets = append(p.Sockets, rule)
 		p.Prepared = append(p.Prepared, rule)
 		p.Read = append(p.Read, rule)
@@ -243,7 +232,7 @@ func Build(in Input) (*Policy, error) {
 		if !filepath.IsAbs(in.Shims) {
 			return nil, fmt.Errorf("shim folder %q: not an absolute path", in.Shims)
 		}
-		rule := Rule{Path: RealPath(filepath.Clean(in.Shims)), Source: "ateam", Reason: "the outside commands of this launch, by name"}
+		rule := Rule{Path: RealPath(filepath.Clean(in.Shims)), Source: ateamSource, Own: true, Reason: "the outside commands of this launch, by name"}
 		p.Prepared = append(p.Prepared, rule)
 		p.Read = append(p.Read, rule)
 	}
@@ -252,7 +241,7 @@ func Build(in Input) (*Policy, error) {
 	if in.OpenAteam {
 		for _, dir := range []string{in.AteamHome, in.ProjectDir} {
 			if dir != "" {
-				p.Write = append(p.Write, Rule{Path: RealPath(dir), Source: "ateam", Reason: "ateam_files is open: a command that runs ateam"})
+				p.Write = append(p.Write, Rule{Path: RealPath(dir), Source: ateamSource, Own: true, Reason: "ateam_files is open: a command that runs ateam"})
 			}
 		}
 	} else {
@@ -277,31 +266,46 @@ func Build(in Input) (*Policy, error) {
 	}
 
 	if in.Environ != nil {
-		excluded = append(excluded, multiplexerExcludes(in.Environ, excluded)...)
+		excluded = append(excluded, multiplexerExcludes(in.Environ, slices.Concat(excluded, lifted))...)
 	}
 
-	// A read or write of exactly an excluded path reopens it: the nearer
-	// profile decides. A wider grant does not: it keeps the narrower exclude.
-	granted := func(path string) bool {
+	// Between the rules of the filters the library has decided. What is
+	// left is ateam's: a read or write of exactly a path ateam excludes
+	// itself reopens it, and a grant ateam adds itself opens exactly the
+	// path a filter excludes. A wider grant keeps the narrower exclude.
+	granted := func(path string) (Rule, bool) {
 		for _, g := range slices.Concat(p.Read, p.Write) {
 			if g.Path == path {
-				return true
+				return g, true
 			}
 		}
-		return false
+		return Rule{}, false
 	}
 	for _, ex := range excluded {
 		// An excluded path reached through a link is excluded where the
-		// link leads too, and reopened by a grant of either.
+		// link leads too.
 		both := withRealPath(ex.Path)
-		own := ex.Source == "ateam"
+		own := ex.Own
 		for i := range p.Read {
 			read := p.Read[i].Path
 			if slices.ContainsFunc(both, func(path string) bool { return Within(read, path) }) || own && opensAteam(read, ex.Path) {
 				p.Read[i].Reopens = true
 			}
 		}
-		if slices.ContainsFunc(both, granted) {
+		reopened := false
+		for _, path := range both {
+			grant, ok := granted(path)
+			if !ok {
+				continue
+			}
+			// Two rules of the filters on one place, which the library
+			// could not see: one of them is written through a link.
+			if !own && !grant.Own {
+				return nil, fmt.Errorf("%s is excluded (%s) and granted (%s): the two rules name one place through a link; write both with the same path and an `override` line, or delete one", path, ex.Source, grant.Source)
+			}
+			reopened = true
+		}
+		if reopened {
 			continue
 		}
 		if own && slices.ContainsFunc(slices.Concat(p.Read, p.Write), func(g Rule) bool { return opensAteam(g.Path, ex.Path) }) {
@@ -309,7 +313,7 @@ func Build(in Input) (*Policy, error) {
 		}
 		for _, path := range both {
 			if !containsPath(p.Exclude, path) {
-				p.Exclude = append(p.Exclude, Rule{Path: path, Source: ex.Source, Reason: ex.Reason})
+				p.Exclude = append(p.Exclude, Rule{Path: path, Source: ex.Source, Reason: ex.Reason, Own: ex.Own})
 			}
 		}
 	}
@@ -317,16 +321,31 @@ func Build(in Input) (*Policy, error) {
 		p.closeMultiplexers(in.Environ)
 	}
 	if dir := filepath.Clean(in.ProjectDir); in.ProjectDir != "" && !in.OpenAteam && p.WritableRoot(dir) != "" && !containsPath(p.Write, RealPath(dir)) {
-		p.Sealed = append(p.Sealed, Rule{Path: dir, Source: "ateam", Reason: "ateam reads this folder outside the sandbox later"})
+		p.Sealed = append(p.Sealed, Rule{Path: dir, Source: ateamSource, Own: true, Reason: "ateam reads this folder outside the sandbox later"})
 	}
 	for _, r := range p.Read {
 		if r.Reopens && !containsPath(p.Write, r.Path) && p.WritableRoot(r.Path) != "" {
 			p.ReadOnly = append(p.ReadOnly, r)
 		}
 	}
+	// An exclude of the write filter closes writing and leaves reading as
+	// it is: inside a writable folder it is a read-only path. Elsewhere
+	// nothing is writable, and an excluded path is closed already.
+	for _, r := range notWritable {
+		path := RealPath(r.Path)
+		switch {
+		case p.covered(path):
+		case path == workDir:
+			return nil, fmt.Errorf("write filter: %s is excluded (%s): the working folder is writable under every sandbox profile", path, r.Source)
+		case containsPath(p.Write, path):
+			return nil, fmt.Errorf("write filter: %s is excluded (%s) and ateam makes it writable itself", path, r.Source)
+		case p.WritableRoot(path) != "" && !containsPath(p.ReadOnly, path):
+			p.ReadOnly = append(p.ReadOnly, Rule{Path: path, Source: r.Source, Reason: writeExcluded})
+		}
+	}
 	if info, err := os.Stat(filepath.Join(workDir, ".git")); err == nil && info.IsDir() {
 		for _, name := range guarded {
-			p.ReadOnly = append(p.ReadOnly, Rule{Path: filepath.Join(workDir, name), Source: "ateam",
+			p.ReadOnly = append(p.ReadOnly, Rule{Path: filepath.Join(workDir, name), Source: ateamSource, Own: true,
 				Reason: "git runs or reads it outside the sandbox later"})
 		}
 	}
@@ -443,25 +462,67 @@ func (p *Policy) NetworkClosed() bool {
 	return len(p.Domains) == 0 && !p.HostLocalhost && len(p.HostPorts) == 0 && len(p.Listen) == 0
 }
 
-// Excluded returns the exclude that keeps path from the command, when one
-// does: the nearest one that covers it, unless a read or write grant
-// inside that exclude covers the path too.
-func (p *Policy) Excluded(path string) (Rule, bool) {
-	var nearest Rule
-	for _, ex := range p.Exclude {
-		if Within(path, ex.Path) && len(ex.Path) > len(nearest.Path) {
-			nearest = ex
+// ateamSource is the Source of a rule ateam adds itself.
+const ateamSource = "ateam"
+
+// writeExcluded is the Reason of a read-only path that comes from an
+// exclude of the write filter.
+const writeExcluded = "the write filter excludes it"
+
+// nearest returns the rule that decides whether path can be read: the
+// longest one that covers it, among the excludes and the grants. granted
+// is false for an exclude; at the same path the exclude decides. ok is
+// false when no rule covers path.
+func (p *Policy) nearest(path string) (rule Rule, granted, ok bool) {
+	consider := func(rules []Rule, grant bool) {
+		for _, r := range rules {
+			if Within(path, r.Path) && (!ok || len(r.Path) > len(rule.Path) || len(r.Path) == len(rule.Path) && !grant) {
+				rule, granted, ok = r, grant, true
+			}
 		}
 	}
-	if nearest.Path == "" {
+	// The home is a read grant every backend adds for now.
+	consider(slices.Concat([]Rule{{Path: p.Home, Source: "the home"}}, p.Read, p.Writable()), true)
+	consider(p.Exclude, false)
+	return rule, granted, ok
+}
+
+// covered reports whether an exclude decides for path.
+func (p *Policy) covered(path string) bool {
+	_, granted, ok := p.nearest(path)
+	return ok && !granted
+}
+
+// Readable reports whether the command can read path under the policy:
+// the nearest rule that covers it, or where it really is, is a grant (a
+// read, a writable folder, the home) and not an exclude. "Not excluded"
+// is not enough: inside the home a path no rule covers is not readable.
+// Outside the home such a path gets what the backend gives on its own
+// (the system folders are readable under nono and under fence): ateam has
+// no rule there, and the answer is true.
+func (p *Policy) Readable(path string) bool {
+	for _, at := range withRealPath(path) {
+		if _, granted, ok := p.nearest(at); ok && !granted {
+			return false
+		}
+	}
+	for _, at := range withRealPath(path) {
+		if _, _, ok := p.nearest(at); ok {
+			return true
+		}
+	}
+	return !Within(path, p.Home) && !Within(RealPath(path), p.Home)
+}
+
+// Excluded returns the exclude that keeps path from the command, when one
+// does: the nearest rule that covers it. See Readable for a path no rule
+// covers.
+func (p *Policy) Excluded(path string) (Rule, bool) {
+	rule, granted, ok := p.nearest(path)
+	if !ok || granted {
 		return Rule{}, false
 	}
-	for _, grant := range slices.Concat(p.Read, p.Write) {
-		if Within(path, grant.Path) && Within(grant.Path, nearest.Path) {
-			return Rule{}, false
-		}
-	}
-	return nearest, true
+	return rule, true
 }
 
 // WritableRoot returns the writable folder holding path (the working
@@ -508,7 +569,7 @@ func pathsOf(rules []Rule) []string {
 func implicitExcludes(in Input) []Rule {
 	var rules []Rule
 	add := func(path, reason string) {
-		rules = append(rules, Rule{Path: filepath.Clean(path), Source: "ateam", Reason: reason})
+		rules = append(rules, Rule{Path: filepath.Clean(path), Source: ateamSource, Own: true, Reason: reason})
 	}
 	if in.AteamHome != "" {
 		add(in.AteamHome, "ateam's user configuration, state and secrets")
@@ -533,8 +594,8 @@ func implicitExcludes(in Input) []Rule {
 	return rules
 }
 
-// ExpandPath resolves a profile entry to an absolute path: "~", "~/x" or
-// "/x". Anything else is refused.
+// ExpandPath resolves a path of ateam's configuration to an absolute path:
+// "~", "~/x" or "/x". Anything else is refused.
 func ExpandPath(entry, home string) (string, error) {
 	switch {
 	case entry == "~":

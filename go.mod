@@ -51,3 +51,8 @@ require (
 )
 
 replace github.com/fencesandbox/fence => github.com/voidexpr/fence v0.0.0-20261125015527-302a52b40c5b
+
+// Version 2 of the filter syntax is committed in the autoversion checkout
+// and not published yet: the module is the sibling folder. Once it is
+// pushed, drop this line and run `make update-autoversion`.
+replace github.com/voidexpr/autoversion => ../autoversion

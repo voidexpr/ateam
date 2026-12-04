@@ -1,3 +1,0 @@
-# dev/deno-write: deno's cache.
-version 1
-/{Library/Caches,.cache}/deno

@@ -303,9 +303,9 @@ func (e *env) run(t *testing.T, agent, backend, work, tag string) (result string
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 	// The agent's profile first: the backend's container wins over its none.
-	profile, model := "sandbox/"+backend, e.model
+	profile, model := "sandbox/"+backend+"/open", e.model
 	if agent == "codex" {
-		profile, model = "codex,sandbox/"+backend, e.codexModel
+		profile, model = "codex,sandbox/"+backend+"/open", e.codexModel
 	}
 	cmd := e.command(ctx, work, "exec", prompt, "--profile", profile, "--model", model, "--outside-command", allowed+" @ unsandboxed", "--outside-command", shimmed+" @ unsandboxed")
 	if agent == "claude" {

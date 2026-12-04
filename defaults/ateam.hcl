@@ -865,17 +865,25 @@ role "test.recent" { status = "on" }
 // Sandbox backends and composable profiles, for `ateam chat`, `ateam run`
 // and `ateam shell`. A profile is a set of saved properties: every
 // attribute is optional, `use` merges other profiles in (lists add up, a
-// scalar set nearer wins). read/write/exclude/domains are enforced by a
+// scalar set nearer wins). The filters and domains are enforced by a
 // sandbox backend; a launch that cannot enforce them is refused.
-//   read    = paths readable, reopening what an inherited exclude closes
-//   write   = paths writable, beside the working folder
-//   exclude = paths neither readable nor writable
+//   read_filter  = rules: an include is readable, an exclude is neither
+//                  readable nor writable
+//   write_filter = rules: an include is writable, an exclude is not
+//                  writable (reading is left as it is)
 //   domains = hosts reachable; none closes the network
 //   command = saved command for `ateam run`
 //   ateam_files = "open" lets the command reach ateam's own files
-// An entry of read, write or exclude is a path (~ or / first) or the name
-// of a filter. Reading is open below the home, except what is excluded; a
-// path that does not exist is harmless.
+// A filter is a text in version 2 of the shared filter syntax, one rule
+// per line: `include PATH` (or PATH alone), `exclude PATH`, and
+// `override include PATH` / `override exclude PATH` to replace the
+// opposite rule another profile wrote on exactly that path. A path starts
+// with ./ (the folder granted to the launch), ~/ (the home) or / (the
+// filesystem). A profile that uses another uses its filters: the closest
+// rule decides for a path, and an include and an exclude on one path are
+// an error. Reading is open below the home, except what is excluded; the
+// folder granted to the launch is writable; a path that does not exist is
+// harmless.
 // ---------------------------------------------------------------------
 
 // nono (https://nono.sh): an OS-level sandbox on the host, no container,
@@ -886,9 +894,11 @@ container "nono" {
   type = "nono"
 }
 
-profile "sandbox/nono" {
+// The home readable except secrets and private files, the granted folder
+// writable.
+profile "sandbox/nono/open" {
   container = "nono"
-  use       = ["agent/secrets"]
+  use       = ["sandbox/secrets", "sandbox/private-files"]
 }
 
 // fence (https://github.com/fencesandbox/fence): the same kind of sandbox,
@@ -902,25 +912,111 @@ container "fence" {
   type = "fence"
 }
 
-profile "sandbox/fence" {
+profile "sandbox/fence/open" {
   container = "fence"
-  use       = ["agent/secrets"]
+  use       = ["sandbox/secrets", "sandbox/private-files"]
 }
 
-// The path lists live in filter files, embedded in the binary: see
-// `ateam filter list` and `ateam filter show NAME`. A file of the same
-// name under filters/ in ~/.ateam or a project's .ateam replaces one.
+// What nearly everyone closes: unreadable. To reopen one path, a profile
+// that uses this one (or the command line, --read) writes
+// `override include PATH`.
+profile "sandbox/secrets" {
+  read_filter = <<-EOF
+    # keys and credentials
+    exclude ~/.ssh
+    exclude ~/.gnupg
+    exclude ~/.aws
+    exclude ~/.azure
+    exclude ~/.kube
+    exclude ~/.netrc
+    exclude ~/.git-credentials
+    exclude ~/.pypirc
+    exclude ~/.gem/credentials
+    exclude ~/.cargo/credentials.toml
+    exclude ~/.appstoreconnect
+    exclude ~/.minisign
+    exclude ~/.config/{gh,gcloud,op,agebox,anthropic,borg,plakar,configstore}
+    exclude ~/.config/rclone/rclone.conf
+    exclude ~/.claude/.credentials.json
+    exclude ~/.codex/auth.json
+    exclude ~/.gemini
+    exclude ~/.copilot
+    exclude ~/.local/share/keyrings
 
-// Keys, credentials, app data, personal folders and external volumes:
-// unreadable.
-profile "agent/secrets" {
-  read = ["agent/secrets", "system/removable", "system/sockets", "system/multiplexers"]
+    # shell histories: they often hold tokens typed on a command line
+    exclude ~/{.bash_history,.zsh_history,.psql_history}
+
+    # macOS app data that holds logins, as wholes: browsers, password
+    # managers and every other app's tokens
+    exclude ~/Library/{Application Support,Containers,Group Containers,Preferences}
+    exclude ~/Library/{Keychains,Cookies,Safari,Accounts}
+
+    # the same kinds of data on Linux
+    exclude ~/.mozilla
+    exclude ~/.config/{google-chrome,chromium,BraveSoftware,1Password}
+
+    # external and network volumes
+    exclude /{Volumes,media,mnt}
+
+    # sockets that control this machine or other workloads. On Linux a
+    # sandbox can connect to any Unix socket it can see: the per-user
+    # runtime folder holds the session bus (which can start programs
+    # outside the sandbox) and the agents' sockets, and the container
+    # engines' sockets give root on the machine.
+    exclude /run/user
+    exclude /{run,var/run}/{docker.sock,containerd,podman,dbus,snapd.socket,snapd-snap.socket,libvirt}
+
+    # the folders where terminal multiplexers keep their control sockets:
+    # a command that reaches such a socket types into a terminal outside
+    # the sandbox. tmux keeps its sockets under /tmp/tmux-UID, and a
+    # session can name any place in its environment (TMUX,
+    # HC_TERMINAL_SOCKET, REX_SERVER...): ateam closes those for each
+    # launch, on its own. Rex on macOS is under ~/Library/Application
+    # Support, closed above. To let a command drive a multiplexer:
+    # `override include` of its folder.
+    exclude ~/.local/state/herdr-core
+    exclude ~/.config/herdr
+    exclude ~/.local/state/rex
+  EOF
+}
+
+// Personal content: unreadable. A personal choice: to set your own list,
+// declare a profile "sandbox/private-files" in ~/.ateam/ateam.hcl. Its
+// read_filter replaces this one as a whole, for every launch through the
+// sandbox profiles. A project that lives under one of these folders still
+// works: the folder granted to the launch is a longer path.
+profile "sandbox/private-files" {
+  read_filter = <<-EOF
+    exclude ~/{Documents,Desktop,Downloads}
+    exclude ~/{Pictures,Movies,Music}
+
+    # cloud folders
+    exclude ~/{Dropbox,.dropbox}
+    exclude ~/Library/{CloudStorage,Mobile Documents}
+
+    # mail, messages, calendars
+    exclude ~/Library/{Mail,Messages,Calendars}
+    exclude ~/Library/Thunderbird
+    exclude ~/.thunderbird
+  EOF
 }
 
 // Claude Code: its own files (it edits them) and the login keychain, which
 // it needs to sign in. A launch adds agent/<type> for the agent it runs.
 profile "agent/claude" {
-  write = ["agent/claude-write"]
+  write_filter = <<-EOF
+    ~/{.claude,.claude.json,.claude.json.lock,.cache/claude,.local/state/claude}
+    ~/Library/Caches/claude-cli-nodejs
+
+    # sandbox/secrets excludes exactly this path in its read filter. An
+    # include here would be an error: the override opens the folder, for
+    # reading too. It reaches sandbox/secrets because the profile of the
+    # launch's agent is used above the profiles selected. The launch
+    # summary lists it; --exclude ~/Library/Keychains closes the folder
+    # again. In a launch without sandbox/secrets it replaces nothing and
+    # says so (a warning), as in `ateam profile show agent/claude`.
+    override include ~/Library/Keychains
+  EOF
   // mcp-proxy: the claude.ai connectors. Telemetry hosts are left closed.
   domains = ["api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"]
 }
@@ -934,8 +1030,8 @@ profile "agent/ateam" {
 }
 
 profile "agent/codex" {
-  write   = ["agent/codex-write"]
-  domains = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
+  write_filter = "~/.codex"
+  domains      = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
 }
 
 profile "dev/github" {
@@ -943,32 +1039,48 @@ profile "dev/github" {
 }
 
 profile "dev/go" {
-  use     = ["dev/github"]
-  write   = ["dev/go-write"]
-  read    = ["dev/go-read"]
+  use = ["dev/github"]
+  // GOENV lives under a folder sandbox/secrets closes on macOS.
+  read_filter = "~/Library/Application Support/go"
+  // What a Go build writes outside the project.
+  write_filter = <<-EOF
+    ~/go/pkg
+    ~/{Library/Caches,.cache}/go-build
+  EOF
   domains = ["proxy.golang.org", "sum.golang.org", "vuln.go.dev", "golang.org", "storage.googleapis.com"]
 }
 
+// cargo's registry and git checkouts.
 profile "dev/rust" {
-  use     = ["dev/github"]
-  write   = ["dev/rust-write"]
-  domains = ["crates.io", "index.crates.io", "static.crates.io"]
+  use          = ["dev/github"]
+  write_filter = "~/.cargo/{registry,git}"
+  domains      = ["crates.io", "index.crates.io", "static.crates.io"]
 }
 
+// pip and uv caches.
 profile "dev/python" {
-  write   = ["dev/python-write"]
+  write_filter = <<-EOF
+    ~/{Library/Caches,.cache}/pip
+    ~/.cache/uv
+  EOF
   domains = ["pypi.org", "files.pythonhosted.org"]
 }
 
+// npm, pnpm and bun caches.
 profile "dev/node" {
-  use     = ["dev/github"]
-  write   = ["dev/node-write"]
+  use = ["dev/github"]
+  write_filter = <<-EOF
+    ~/.npm
+    ~/{Library/pnpm/store,.local/share/pnpm/store,.pnpm-store}
+    ~/.bun/install/cache
+  EOF
   domains = ["registry.npmjs.org"]
 }
 
+// deno's cache.
 profile "dev/deno" {
-  write   = ["dev/deno-write"]
-  domains = ["deno.land", "jsr.io"]
+  write_filter = "~/{Library/Caches,.cache}/deno"
+  domains      = ["deno.land", "jsr.io"]
 }
 
 profile "dev/all" {

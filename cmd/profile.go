@@ -62,7 +62,7 @@ var profileListCmd = &cobra.Command{
 				parts = append(parts, "use="+strings.Join(p.Use, ","))
 			}
 			if p.HasPolicy() {
-				parts = append(parts, fmt.Sprintf("rules=%d", len(p.Read)+len(p.Write)+len(p.Exclude)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)))
+				parts = append(parts, fmt.Sprintf("rules=%d", p.FilterRules()+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)))
 			}
 			fmt.Printf("%-24s %s\n", name, strings.Join(parts, " "))
 		}
@@ -74,15 +74,17 @@ var profileShowCmd = &cobra.Command{
 	Use:   "show [NAME|FILE]...",
 	Short: "Show a composed profile and where each value comes from",
 	Long: `Show what a launch with the same profiles and flags would use: every
-value with the profile it comes from, then the rules as the sandbox backend
-gets them.
+value with the profile it comes from, the read and the write filter
+combined from every profile used (each rule as written, with the profile
+it is written in), then the rules as the sandbox backend gets them, and
+the warnings of the filters.
 
 Example:
-  ateam profile show sandbox/nono dev/go
+  ateam profile show sandbox/nono/open dev/go
   ateam profile show myproject --write ~/tmp/scratch`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		profileShowFlags.profiles = append(args, profileShowFlags.profiles...)
-		_, _, layers, err := launchPlaces()
+		grantDir, _, layers, err := launchPlaces()
 		if err != nil {
 			return err
 		}
@@ -95,8 +97,16 @@ Example:
 			return err
 		}
 		printComposedProfile(os.Stdout, prof)
+		filters := printCombinedFilters(os.Stdout, cfg, prof, grantDir)
 		// The backend view needs a command; `true` stands in for one.
 		plan, err := planLaunch(&profileShowFlags, modeShell, nil)
+		if err != nil || plan.policy == nil {
+			// The launch summary, which lists them, is not printed.
+			if filters != nil && len(filters.Flags)+len(filters.Replaced)+len(filters.Warnings) > 0 {
+				fmt.Println()
+				printFilterNotes(os.Stdout, filters.Flags, filters.Replaced, filters.Warnings)
+			}
+		}
 		if err != nil {
 			fmt.Printf("\nnot launchable: %v\n", err)
 			return nil
@@ -131,27 +141,60 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 			fmt.Fprintf(w, "  %-10s %s  (%s)\n", attr, entry, p.EntryOrigin(attr, entry))
 		}
 	}
-	list("write", p.Write)
-	list("read", p.Read)
-	list("exclude", p.Exclude)
 	list("domains", p.Domains)
 	list("deny_domains", p.DenyDomains)
 	list("listen", p.Listen)
 	list("outside_commands", p.OutsideCommands)
 }
 
+// printCombinedFilters prints the read and the write filter of a profile,
+// combined from every profile it uses and the launch's own rules: each
+// rule as written, with where it is written. The lines are filter syntax.
+// It returns the filters, nil when they do not resolve.
+func printCombinedFilters(w io.Writer, cfg *runtime.Config, p *runtime.ProfileConfig, grantDir string) *sandboxpolicy.ResolvedFilters {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintf(w, "\nfilters: %v\n", err)
+		return nil
+	}
+	filters, err := cfg.FilterSource().Resolve(launchFilters(p), grantDir, home)
+	if err != nil {
+		fmt.Fprintf(w, "\nfilters: %v\n", err)
+		return nil
+	}
+	for _, side := range []struct {
+		name  string
+		rules []sandboxpolicy.FilterRule
+	}{{"read_filter", filters.Read}, {"write_filter", filters.Write}} {
+		if len(side.rules) == 0 {
+			continue
+		}
+		width := 0
+		for _, rule := range side.rules {
+			width = max(width, len(rule.Written))
+		}
+		fmt.Fprintf(w, "\n%s, combined (./ is %s)\n", side.name, grantDir)
+		for _, rule := range side.rules {
+			fmt.Fprintf(w, "  %-*s  # %s\n", width, rule.Written, rule.Source)
+		}
+	}
+	return filters
+}
+
 var profileSaveCmd = &cobra.Command{
 	Use:   "save NAME",
 	Short: "Save a profile built from flags",
 	Long: `Write a profile that uses the profiles given with --profile and adds the
-paths, domains and command given. Nothing is launched.
+paths, domains and command given. Nothing is launched. A path flag becomes
+a line of the profile's read_filter or write_filter, with its absolute
+path: an override line when it replaces a rule of the profiles used.
 
 The file goes to the user's ateam directory (profiles/NAME.hcl), which a
 sandboxed command cannot reach, or with --in-project to the project's
 .ateam/profiles/.
 
 Example:
-  ateam profile save myproject --profile sandbox/nono,dev/go --write ~/SyncDatabox/dotfiles
+  ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
   ateam chat --profile myproject`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -167,8 +210,40 @@ func hclList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// profileHCL renders one profile block from launch flags.
-func profileHCL(name string, f *launchFlags) string {
+// filterLines returns the path flags as the lines of a saved profile's
+// read filter and write filter. A flag that replaced a rule of the
+// profiles used is an override line; another is a plain rule, so the
+// profile draws no "overrides nothing" warning.
+func filterLines(flags []sandboxpolicy.AppliedFlag) (read, write []string) {
+	home, _ := os.UserHomeDir()
+	line := func(override bool, keyword, path string) string {
+		if home != "" && sandboxpolicy.Within(path, home) {
+			path = "~" + path[len(home):]
+		}
+		if override {
+			keyword = "override " + keyword
+		}
+		return keyword + " " + path
+	}
+	for _, flag := range flags {
+		switch flag.Kind {
+		case sandboxpolicy.LaunchRead:
+			read = append(read, line(flag.InRead, "include", flag.Path))
+		case sandboxpolicy.LaunchWrite:
+			write = append(write, line(flag.InWrite, "include", flag.Path))
+		case sandboxpolicy.LaunchExclude:
+			read = append(read, line(flag.InRead, "exclude", flag.Path))
+			if flag.InWrite {
+				write = append(write, line(true, "exclude", flag.Path))
+			}
+		}
+	}
+	return read, write
+}
+
+// profileHCL renders one profile block from launch flags. flags are the
+// path flags as the filters of the launch resolved them.
+func profileHCL(name string, f *launchFlags, flags []sandboxpolicy.AppliedFlag) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "// Saved by `ateam profile save`. Edit freely: see `ateam profile show %s`.\n", name)
 	fmt.Fprintf(&b, "profile %s {\n", strconv.Quote(name))
@@ -177,10 +252,15 @@ func profileHCL(name string, f *launchFlags) string {
 			fmt.Fprintf(&b, "  %-7s = %s\n", key, hclList(items))
 		}
 	}
+	filter := func(key string, lines []string) {
+		if len(lines) > 0 {
+			fmt.Fprintf(&b, "  %s = <<-EOF\n    %s\n  EOF\n", key, strings.Join(lines, "\n    "))
+		}
+	}
 	attr("use", f.profiles)
-	attr("write", f.write)
-	attr("read", f.read)
-	attr("exclude", f.exclude)
+	read, write := filterLines(flags)
+	filter("read_filter", read)
+	filter("write_filter", write)
 	attr("domains", f.domains)
 	attr("deny_domains", f.denied)
 	attr("listen", f.listen)
@@ -199,7 +279,21 @@ func saveProfile(name string, f *launchFlags) error {
 	} else if len(files) > 0 {
 		return fmt.Errorf("a saved profile uses profiles by name, not by file: %s", files[0])
 	}
-	_, projectDir, layers, err := launchPlaces()
+	grantDir, projectDir, layers, err := launchPlaces()
+	if err != nil {
+		return err
+	}
+	// The path flags against the filters of the profiles used: what each
+	// replaces decides how it is written.
+	cfg, composed, _, err := composeLaunch(f, layers)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	filters, err := cfg.FilterSource().Resolve(launchFilters(&composed), grantDir, home)
 	if err != nil {
 		return err
 	}
@@ -220,11 +314,11 @@ func saveProfile(name string, f *launchFlags) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, []byte(profileHCL(name, f)), 0o600); err != nil {
+	if err := os.WriteFile(tmp, []byte(profileHCL(name, f, filters.Flags)), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	cfg, err := runtime.LoadWithFiles(layers, []string{tmp})
+	cfg, err = runtime.LoadWithFiles(layers, []string{tmp})
 	if err != nil {
 		return fmt.Errorf("the profile does not load: %w", err)
 	}

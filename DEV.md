@@ -366,12 +366,13 @@ User docs: ISOLATION.md, OUTSIDE_COMMANDS.md. Design and build log: `plans/featu
 | Piece | Code |
 |---|---|
 | A profile and the command line composed into one (`--profile a,b`, `--agent`, `--model`, rule flags) | `runtime.ComposeProfiles`; attended `composeLaunch` (`cmd/sandbox_launch.go`), unattended `agentOnProfile` and `resolveRunProfile` (`cmd/runner_setup.go`) |
+| The filters of a launch: `read_filter` and `write_filter` of every profile used, combined by the filter library (`filterrules` of autoversion, version 2), with the path flags as override lines | `runtime.Config.FilterSource`, `sandboxpolicy.Filters.Resolve` (`internal/sandboxpolicy/filters.go`). `Filters.Check` runs when the configuration loads. Warnings travel in `ResolvedFilters.Warnings` to `Policy.Warnings` |
 | The policy of a launch, the same for both kinds | `buildSandboxPolicy` → `sandboxpolicy.Build`; rendered by `RenderNono` / `RenderFence` |
 | The backend's command line, with the environment added and removed and the shim folder first in `PATH` | `sandboxPrefix` (`cmd/sandbox_launch.go`) |
 | The command broker: list, caller identity, protocol, client | `internal/broker/` |
 | One broker per launch: planned (no side effect), started with the command, ended with it | `outsideBroker` (`cmd/outside_launch.go`); attended `runGuarded`, unattended `SandboxContainer.OnPrepare` |
 | Shims: ateam started under the name of an outside command | `cmd/outside_shim.go`, called from `main.go` before cobra |
-| Terminal multiplexers closed | `internal/sandboxpolicy/multiplexers.go`, filter `defaults/filters/system/multiplexers.filter` |
+| Terminal multiplexers closed | `internal/sandboxpolicy/multiplexers.go`, the profile `sandbox/secrets` in `defaults/ateam.hcl` |
 
 Rules: a sandbox feature is written once, in what attended and unattended launches share (the plan of the broker, the policy, `sandboxPrefix`). Planning creates nothing: `--dry-run`, `profile show`, `profile export` and `ateam probe` plan and start nothing. The runner, the agents and the prompt packages do not know a sandbox or a broker exists.
 

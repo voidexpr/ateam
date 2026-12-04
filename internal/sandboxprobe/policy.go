@@ -47,7 +47,7 @@ func FromPolicy(env Env, p *sandboxpolicy.Policy) []Check {
 		// ateam closes its own files in every profile; the others are what
 		// the profile's author wants unread.
 		group := "secrets"
-		if r.Source == "ateam" {
+		if r.Own {
 			group = "ateam"
 		}
 		file(group, "excluded", r, expectExclude)

@@ -13,12 +13,12 @@ How the sandbox works: [ISOLATION.md](ISOLATION.md#-nono-sandbox). Profiles: [CO
 ```hcl
 # ~/.ateam/profiles/ateam-dev.hcl
 profile "ateam-dev" {
-  use = ["sandbox/fence", "dev/go"]
+  use = ["sandbox/fence/open", "dev/go"]
   outside_commands = [
     "make test-sandbox @ unsandboxed",
     "make test-docker @ unsandboxed",
-    "release-notes => cat /Users/x/private/release-notes.md @ sandbox/fence",
-    "gh issue * @ sandbox/fence,tools/gh",
+    "release-notes => cat /Users/x/private/release-notes.md @ sandbox/fence/open",
+    "gh issue * @ sandbox/fence/open,tools/gh",
   ]
 }
 ```
@@ -26,7 +26,7 @@ profile "ateam-dev" {
 ```bash
 ateam chat --profile ateam-dev
 ateam exec "fix the failing probe" --profile ateam-dev
-ateam run --profile sandbox/nono --outside-command "make test-sandbox @ unsandboxed" -- make check
+ateam run --profile sandbox/nono/open --outside-command "make test-sandbox @ unsandboxed" -- make check
 ```
 
 Inside the sandbox:
@@ -55,7 +55,7 @@ ASKED [=> RUN] @ WHERE
 ```
 
 - **`@ WHERE` is required**, last: where the command runs. An entry without it is an error: no sandbox is never the silent default.
-  - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/fence,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
+  - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/fence/open,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
 - **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
@@ -88,14 +88,15 @@ outside_commands = [
 ```hcl
 # ~/.ateam/profiles/tools.hcl
 profile "tools/gh" {
-  use     = ["sandbox/fence"]
+  use     = ["sandbox/fence/open"]
   domains = ["api.github.com"]
-  read    = ["~/.config/gh"]        # reopens what agent/secrets closes
+  # sandbox/secrets excludes exactly this path: the override reopens it
+  read_filter = "override include ~/.config/gh"
 }
 ```
 
 ```bash
-ateam chat --profile sandbox/fence,dev/go --outside-command "gh issue * @ tools/gh"
+ateam chat --profile sandbox/fence/open,dev/go --outside-command "gh issue * @ tools/gh"
 ```
 
 - The command runs under the profile after `@`, in a sandbox ateam starts for it, apart from the session's. The session's own rules do not apply to it, and its rules do not apply to the session: here `gh` reaches GitHub with your token, and the session reaches neither.
@@ -129,7 +130,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 - `ateam run --dry-run` and `ateam profile show` name the shims of a launch.
 - The real program is the next one of that name in `PATH`.
 - No shim for an entry whose first word is a path (`./run.sh`, `/usr/bin/make`) or is `ateam`: ask for those with `ateam outside-command --`.
-- A shim is a convenience, not a rule. `/usr/bin/make test-sandbox`, typed with its path, runs inside the sandbox. To close a program but for its listed command lines, `exclude` its path.
+- A shim is a convenience, not a rule. `/usr/bin/make test-sandbox`, typed with its path, runs inside the sandbox. To close a program but for its listed command lines, exclude its path (`--exclude`, or an `exclude` line of a `read_filter`).
 - Each call of a shimmed name asks the broker once, also the calls that run the real program.
 - The session cannot change the folder: it is ateam's, readable only.
 
@@ -161,7 +162,7 @@ ateam outside-command [--cwd DIR] -- COMMAND [ARG]...   # run one
 - **An allowed command usually runs files the session can write.** `make test-sandbox` runs the project's `Makefile` and test code. A session that edits them and then asks for the command runs its own code outside the sandbox. An entry like this gives the session your own access. The list guards against accidents and against a session that does not try, not against one that does.
 - An unattended run has nobody watching: the same list is a wider grant there than in a chat.
 - The output comes back to the session. A command that prints the environment or a credential file hands it over.
-- **A program the session can replace.** If an entry's program lies in a folder the profile makes writable (`golangci-lint` in `~/go/bin`, with `write = ["~/go/bin"]`), the session can overwrite it and have it run outside. Unlike a change to a project file, that shows in no diff. ateam prints a warning at the launch, naming the entry, the program and the write rule. A program inside the working folder is always replaceable and draws no warning.
+- **A program the session can replace.** If an entry's program lies in a folder the profile makes writable (`golangci-lint` in `~/go/bin`, with `~/go/bin` in a `write_filter`), the session can overwrite it and have it run outside. Unlike a change to a project file, that shows in no diff. ateam prints a warning at the launch, naming the entry, the program and the write rule. A program inside the working folder is always replaceable and draws no warning.
 - What bounds it: the list is exact, the session cannot change it, the environment is not the caller's, and every request is logged.
 
 ## When a request is not served
@@ -204,7 +205,7 @@ The refusal you may meet, on macOS:
 | An attended launch has ended and a process it left behind asks later | Nothing answers |
 | A caller connects and sends no request for 10 seconds | Refused, and the connection is closed. A command that then runs for an hour is not concerned |
 
-**When the launch is planned**: an entry that cannot be read, or whose program is not found, is an error that names it. So is a launch with shims whose profile excludes the ateam program itself: a shim is a link to ateam, started inside the sandbox, which must be able to read it. The error names the path and the rule; a `read` of that path fixes it.
+**When the launch is planned**: an entry that cannot be read, or whose program is not found, is an error that names it. So is a launch with shims whose profile excludes the ateam program itself: a shim is a link to ateam, started inside the sandbox, which must be able to read it. The error names the path and the rule; an include of that path (`--read PATH`, or a line of a `read_filter`) fixes it.
 
 ## Log
 

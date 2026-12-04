@@ -7,7 +7,7 @@
 # Runs: plain json compare nono fence active linux
 #   plain    ateam probe, in place
 #   json     the same as one JSON document
-#   compare  --profile sandbox/nono,dev/go without a launch
+#   compare  --profile sandbox/nono/open,dev/go without a launch
 #   nono     --start-sandbox under nono
 #   fence    --start-sandbox under fence
 #   active   the probe scripts: a browser, a docker build, two containers
@@ -57,9 +57,9 @@ for name in "$@"; do
 	case "$name" in
 	plain) run plain "$ATEAM" probe ;;
 	json) run json "$ATEAM" probe --json ;;
-	compare) run compare "$ATEAM" probe --profile sandbox/nono,dev/go ;;
-	nono) run nono "$ATEAM" probe --start-sandbox --profile sandbox/nono,dev/go ;;
-	fence) run fence "$ATEAM" probe --start-sandbox --profile sandbox/fence,dev/github ;;
+	compare) run compare "$ATEAM" probe --profile sandbox/nono/open,dev/go ;;
+	nono) run nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/open,dev/go ;;
+	fence) run fence "$ATEAM" probe --start-sandbox --profile sandbox/fence/open,dev/github ;;
 	active) run active "$ATEAM" probe --only docker,playwright --with playwright-launch,docker-build,docker-build-expand-bind ;;
 	linux) linux_run ;;
 	*)

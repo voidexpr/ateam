@@ -71,11 +71,16 @@ func composeProfile(raw, done map[string]ProfileConfig, name string, stack []str
 		mergeComposed(&out, &p, func(key string) string { return p.From[key] })
 	}
 	mergeComposed(&out, &own, func(string) string { return name })
+	// The profile keeps its own filters: they use the filters of the
+	// profiles it uses, which are not copied into it.
+	out.ReadFilter, out.WriteFilter, out.FilterUses = own.ReadFilter, own.WriteFilter, []string{name}
+	out.hasFilters = out.hasFilters || out.FilterRules() > 0
 	done[name] = out
 	return out, nil
 }
 
-// mergeComposed adds src to dst: lists add up, a scalar src sets wins.
+// mergeComposed adds src to dst: lists add up, a scalar src sets wins, and
+// dst uses the filters src uses.
 // origin names the profile to record for a value src contributes.
 func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	scalar := func(attr string, d *string, s string) {
@@ -103,9 +108,14 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 			dst.From[originKey(attr, entry)] = origin(originKey(attr, entry))
 		}
 	}
-	set("read", &dst.Read, src.Read)
-	set("write", &dst.Write, src.Write)
-	set("exclude", &dst.Exclude, src.Exclude)
+	// Filters are not merged: dst uses the filters src uses.
+	for _, name := range src.FilterUses {
+		if !slices.Contains(dst.FilterUses, name) {
+			dst.FilterUses = append(dst.FilterUses, name)
+		}
+	}
+	dst.hasFilters = dst.hasFilters || src.hasFilters
+	dst.Extra = append(dst.Extra, src.Extra...)
 	set("domains", &dst.Domains, src.Domains)
 	set("deny_domains", &dst.DenyDomains, src.DenyDomains)
 	set("listen", &dst.Listen, src.Listen)
@@ -171,6 +181,11 @@ func (c *Config) resolveBlocks(prof ProfileConfig) (*ProfileConfig, *AgentConfig
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("profile %q references unknown agent %q", prof.Name, prof.Agent)
 	}
+	if name := AgentProfilePrefix + ac.TypeName(); prof.FilterAgent == "" {
+		if _, ok := c.Profiles[name]; ok {
+			prof.FilterAgent = name
+		}
+	}
 	cc, ok := c.Containers[prof.Container]
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("profile %q references unknown container %q", prof.Name, prof.Container)
@@ -216,7 +231,8 @@ const AgentProfilePrefix = "agent/"
 
 // WithAgentProfile returns prof with the agent/<type> profile merged in
 // beneath it, when one exists: a sandboxed agent must reach its own files
-// whatever profile launched it.
+// whatever profile launched it. For the filters the order is the other
+// way: the agent's profile uses the filters of prof.
 func (c *Config) WithAgentProfile(prof ProfileConfig, agentType string) ProfileConfig {
 	own, ok := c.Profiles[AgentProfilePrefix+agentType]
 	if !ok {
@@ -225,5 +241,8 @@ func (c *Config) WithAgentProfile(prof ProfileConfig, agentType string) ProfileC
 	out := ProfileConfig{Name: prof.Name, Use: prof.Use, From: map[string]string{}}
 	mergeComposed(&out, &own, func(key string) string { return own.From[key] })
 	mergeComposed(&out, &prof, func(key string) string { return prof.From[key] })
+	// The agent's filters are not beside the profile's: they use them.
+	out.FilterUses = slices.DeleteFunc(slices.Clone(prof.FilterUses), func(name string) bool { return name == own.Name })
+	out.FilterAgent, out.FilterAgentAdded = own.Name, true
 	return out
 }

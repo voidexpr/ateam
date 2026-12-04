@@ -17,7 +17,7 @@ func TestRenderFence(t *testing.T) {
 	in.Read = []string{"/opt/data"}
 	in.Write = []string{"~/go/pkg"}
 	in.Domains = []string{"proxy.golang.org", "api.anthropic.com"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRenderFenceLinux(t *testing.T) {
 	}
 	in.Exclude = []string{"~/.ssh"}
 	in.Domains = []string{"example.com"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRenderFenceLinux(t *testing.T) {
 	// Linux seals the project's .ateam: the folder is a write deny and the
 	// entries that stay open are allowed inside it, so nothing new can be
 	// created there. macOS closes each name by its path instead.
-	if !slices.Equal(p.Sealed, []Rule{{Path: in.ProjectDir, Source: "ateam", Reason: p.Sealed[0].Reason}}) {
+	if !slices.Equal(p.Sealed, []Rule{{Path: in.ProjectDir, Source: "ateam", Own: true, Reason: p.Sealed[0].Reason}}) {
 		t.Fatalf("sealed = %+v", p.Sealed)
 	}
 	if want := sortedStrings(append(slices.Clone(mac.Filesystem.DenyWrite), in.ProjectDir)); !slices.Equal(linux.Filesystem.DenyWrite, want) {
@@ -129,7 +129,7 @@ func TestFenceGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Exclude = []string{"~/.ssh"} // does not exist, but nothing can be created in the home
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestFenceGaps(t *testing.T) {
 
 	// A write grant of the project's .ateam itself opens it: not sealed.
 	in.Write = []string{in.ProjectDir}
-	if p, err = Build(in); err != nil || len(p.Sealed) != 0 {
+	if p, err = in.build(); err != nil || len(p.Sealed) != 0 {
 		t.Errorf("an opened .ateam is not sealed: %+v, %v", p.Sealed, err)
 	}
 }
@@ -165,8 +165,7 @@ func TestRenderFenceGrantInsideExclude(t *testing.T) {
 	in := testInput(t)
 	in.Exclude = []string{"~/.ssh"}
 	in.Read = []string{"~/.ssh/config"}
-	in.Origin = func(a, entry string) string { return "profile mine" }
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +183,7 @@ func TestRenderFenceGrantInsideExclude(t *testing.T) {
 	}
 
 	in.Read, in.Write = nil, []string{"~/.ssh/known_hosts"}
-	if p, err = Build(in); err != nil {
+	if p, err = in.build(); err != nil {
 		t.Fatal(err)
 	}
 	// A write there: the same carve-out, for writes, on both systems.
@@ -212,7 +211,7 @@ func TestFenceKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 	}
 	hcl := filepath.Join(in.ProjectDir, "ateam.hcl")
 	in.Read = []string{hcl}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +230,7 @@ func TestFenceKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 	}
 
 	in.Read, in.Write = nil, []string{hcl} // opened fully, on purpose
-	p, _ = Build(in)
+	p, _ = in.build()
 	cfg, _ = RenderFence(p, "darwin")
 	if slices.Contains(cfg.Filesystem.DenyWrite, hcl) || !slices.Contains(cfg.Filesystem.AllowWrite, hcl) {
 		t.Errorf("an explicit write is not read-only: %+v", cfg.Filesystem)
@@ -240,7 +239,7 @@ func TestFenceKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 
 func TestWriteFenceConfig(t *testing.T) {
 	in := testInput(t)
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +295,7 @@ func TestListenPorts(t *testing.T) {
 		t.Helper()
 		in := testInput(t)
 		in.Domains, in.Listen = domains, listen
-		p, err := Build(in)
+		p, err := in.build()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -347,7 +346,7 @@ func TestListenPorts(t *testing.T) {
 	for _, entry := range []string{"0", "70000", "x", "10.0.0.5:80", "example.com:80", ""} {
 		in := testInput(t)
 		in.Listen = []string{entry}
-		if _, err := Build(in); err == nil {
+		if _, err := in.build(); err == nil {
 			t.Errorf("listen entry %q must be refused", entry)
 		}
 	}
@@ -360,7 +359,7 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 		t.Helper()
 		in := testInput(t)
 		in.Domains, in.Deny = domains, deny
-		p, err := Build(in)
+		p, err := in.build()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -433,7 +432,7 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	for _, entry := range []string{"example.com:8443", "localhost:0", "localhost:x", "http://example.com", ""} {
 		in := testInput(t)
 		in.Domains = []string{entry}
-		if _, err := Build(in); err == nil {
+		if _, err := in.build(); err == nil {
 			t.Errorf("network entry %q must be refused", entry)
 		}
 	}
@@ -448,13 +447,13 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	for _, entry := range []string{"0.0.0.0:3000", "0.0.0.0", "10.0.0.5", "10.0.0.5:443", "::"} {
 		in := testInput(t)
 		in.Domains = []string{entry}
-		if _, err := Build(in); err == nil {
+		if _, err := in.build(); err == nil {
 			t.Errorf("network entry %q must be refused", entry)
 		}
 	}
 	in := testInput(t)
 	in.Deny = []string{"localhost"}
-	if _, err := Build(in); err == nil {
+	if _, err := in.build(); err == nil {
 		t.Error("a deny of localhost must be refused")
 	}
 }
@@ -464,7 +463,7 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 func TestFenceGapsLeaveOutTheLaunchSocket(t *testing.T) {
 	in := testInput(t)
 	in.Sockets = []string{filepath.Join(in.ProjectDir, "state", "1.1", "broker.sock")}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}

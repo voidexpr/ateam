@@ -58,9 +58,9 @@ type ruleFlags struct {
 }
 
 func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
-	cmd.Flags().StringArrayVar(&f.read, "read", nil, "path readable for this launch (repeatable)")
-	cmd.Flags().StringArrayVar(&f.write, "write", nil, "path writable for this launch (repeatable)")
-	cmd.Flags().StringArrayVar(&f.exclude, "exclude", nil, "path unreadable for this launch (repeatable)")
+	cmd.Flags().StringArrayVar(&f.read, "read", nil, "path readable for this launch, replacing an exclude of the profile on that path; a relative path is under the current folder (repeatable)")
+	cmd.Flags().StringArrayVar(&f.write, "write", nil, "path writable for this launch, replacing an exclude of the profile on that path; a relative path is under the current folder (repeatable)")
+	cmd.Flags().StringArrayVar(&f.exclude, "exclude", nil, "path neither readable nor writable for this launch, replacing an include of the profile on that path; a relative path is under the current folder (repeatable)")
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
@@ -68,9 +68,55 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 }
 
 // profile returns the flags as profile entries, to compose on top of the
-// named profiles.
+// named profiles. A path flag is an override line of the launch's own
+// filters, which use the profiles'.
 func (f *ruleFlags) profile() runtime.ProfileConfig {
-	return runtime.ProfileConfig{Read: f.read, Write: f.write, Exclude: f.exclude, Domains: f.domains, DenyDomains: f.denied, Listen: f.listen, OutsideCommands: f.outside}
+	prof := runtime.ProfileConfig{Domains: f.domains, DenyDomains: f.denied, Listen: f.listen, OutsideCommands: f.outside}
+	for _, flag := range []struct {
+		kind  string
+		paths []string
+	}{{sandboxpolicy.LaunchRead, f.read}, {sandboxpolicy.LaunchWrite, f.write}, {sandboxpolicy.LaunchExclude, f.exclude}} {
+		for _, path := range flag.paths {
+			prof.Extra = append(prof.Extra, sandboxpolicy.LaunchRule{Kind: flag.kind, Path: flagPath(path), Source: "command line", Flag: "--" + flag.kind + " " + path})
+		}
+	}
+	return prof
+}
+
+// flagPath resolves a path of the command line: "~" is the home, and a
+// relative path is under the current folder, as in a shell (in a profile's
+// filter "./x" is under the folder granted to the launch). The current
+// folder is taken where it really is, as the granted folder is.
+func flagPath(path string) string {
+	if strings.HasPrefix(path, "~") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if expanded, err := sandboxpolicy.ExpandPath(path, home); err == nil {
+				return expanded
+			}
+		}
+	}
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = resolved
+	}
+	return filepath.Join(cwd, path)
+}
+
+// extraRule is a path ateam's configuration adds to a launch (an agent's
+// rw_paths, sandbox_extra): "~" is the home.
+func extraRule(kind, path, source string) sandboxpolicy.LaunchRule {
+	if home, err := os.UserHomeDir(); err == nil {
+		if expanded, err := sandboxpolicy.ExpandPath(path, home); err == nil {
+			path = expanded
+		}
+	}
+	return sandboxpolicy.LaunchRule{Kind: kind, Path: path, Source: source}
 }
 
 // launchMode is what a launch runs.
@@ -229,7 +275,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	case "inside":
 	case "", "none":
 		if prof.HasPolicy() {
-			return nil, fmt.Errorf("profile %q sets read, write, exclude or domains, but its container %q enforces none of them; add a sandbox backend (--profile sandbox/nono or sandbox/fence)", prof.Name, cc.Name)
+			return nil, fmt.Errorf("profile %q sets a read or write filter or domains, but its container %q enforces none of them; add a sandbox backend (--profile sandbox/nono/open or sandbox/fence/open)", prof.Name, cc.Name)
 		}
 	default:
 		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, fence or none container", cc.Type, cc.Name)
@@ -290,9 +336,10 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	}
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir,
-		Read: prof.Read, Write: prof.Write, Exclude: prof.Exclude,
+		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
+		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
-		Origin: prof.EntryOrigin, Filters: cfg.Filters, OpenAteam: prof.AteamFiles == "open",
+		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
 		Shims: outside.shimDir(), Environ: os.Getenv,
@@ -427,6 +474,7 @@ func (p *launchPlan) describe(w io.Writer) {
 	printRules(w, "writable  ", p.policy.Write)
 	printRules(w, "readable  ", p.policy.Read)
 	printRules(w, "excluded  ", p.policy.Exclude)
+	printFilterNotes(w, p.policy.Flags, p.policy.Replaced, p.policy.Warnings)
 	fence := p.container.Type == runtime.ContainerTypeFence
 	fmt.Fprintf(w, "network    %s\n", networkSummary(p.policy, fence && goruntime.GOOS == "linux"))
 	for _, l := range p.policy.Listen {
@@ -461,6 +509,53 @@ func (p *launchPlan) describe(w io.Writer) {
 			printRules(w, "sealed    ", p.policy.Sealed)
 		}
 		printRules(w, "NOT ENFORCED (does not exist yet, can be created)", sandboxpolicy.FenceGaps(p.policy, goruntime.GOOS))
+	}
+}
+
+// launchFilters is what the filters of a composed profile are made of.
+func launchFilters(p *runtime.ProfileConfig) sandboxpolicy.Launch {
+	return sandboxpolicy.Launch{Profiles: p.FilterUses, Agent: p.FilterAgent, AddAgent: p.FilterAgentAdded, Extra: p.Extra}
+}
+
+// printFilterNotes prints what the filters of a launch say beside its
+// rules: each path flag with the absolute path it resolved to and the
+// rules it replaced, every other rule an override replaced with the
+// override (the agent's profile, a profile's override line, a path of
+// ateam's configuration), and the warnings.
+func printFilterNotes(w io.Writer, flags []sandboxpolicy.AppliedFlag, replaced []sandboxpolicy.Replacement, warnings []string) {
+	for _, flag := range flags {
+		replaced := "replaces no rule"
+		if len(flag.Replaced) > 0 {
+			replaced = "replaces " + strings.Join(flag.Replaced, ", ")
+		}
+		resolved := ""
+		if !strings.HasSuffix(flag.Flag, " "+flag.Path) {
+			resolved = " = " + flag.Path
+		}
+		fmt.Fprintf(w, "flag       %s%s: %s\n", flag.Flag, resolved, replaced)
+	}
+	for _, r := range replaced {
+		if !r.Flag {
+			fmt.Fprintf(w, "override   %s: replaces %s (%s)\n", r.By, r.Rule, r.Where)
+		}
+	}
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "WARNING    %s\n", warning)
+	}
+}
+
+// warnFilters says on w what a launch that prints no summary must still
+// show: the rules a path of ateam's configuration replaced (rw_paths,
+// sandbox_extra: nobody typed them for this launch), and the warnings of
+// the filters.
+func warnFilters(w io.Writer, policy *sandboxpolicy.Policy) {
+	for _, r := range policy.Replaced {
+		if r.Launch && !r.Flag {
+			fmt.Fprintf(w, "ateam: %s replaces %s (%s)\n", r.By, r.Rule, r.Where)
+		}
+	}
+	for _, warning := range policy.Warnings {
+		fmt.Fprintf(w, "ateam: warning: %s\n", warning)
 	}
 }
 
@@ -568,6 +663,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	if plan.policy == nil {
 		return syscall.Exec(argv[0], argv, os.Environ())
 	}
+	warnFilters(os.Stderr, plan.policy)
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}

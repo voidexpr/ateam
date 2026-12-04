@@ -741,11 +741,14 @@ func TestPolicyExpectationsAndVerdicts(t *testing.T) {
 	write(t, filepath.Join(env.Home, ".zshrc"), "", 0o644)
 
 	p := policyFor(t, env, sandboxpolicy.Input{
-		Write:   []string{"~/scratch", "~/granted-but-closed", "~/.claude"},
-		Exclude: []string{"~/.npmrc", "~/.aws"},
-		Domains: []string{"github.com", "*.golang.org"},
-		Deny:    []string{"evil.example.com"},
-		Listen:  []string{"3000"},
+		Filters: sandboxpolicy.Filters{Profiles: map[string]sandboxpolicy.ProfileFilters{"test": {
+			Read:  "exclude ~/.npmrc\nexclude ~/.aws",
+			Write: "~/scratch\n~/granted-but-closed\n~/.claude",
+		}}},
+		Profiles: []string{"test"},
+		Domains:  []string{"github.com", "*.golang.org"},
+		Deny:     []string{"evil.example.com"},
+		Listen:   []string{"3000"},
 	})
 	checks := Cover(Merge(Defaults(env, nil), FromPolicy(env, p)), p)
 	byName := map[string]Check{}

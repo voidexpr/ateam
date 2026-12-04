@@ -16,7 +16,7 @@ bwrap --version
 echo
 echo "== as a plain user: ateam must refuse (no network namespace in a container)"
 useradd -m probe
-su probe -c 'mkdir -p ~/w && cd ~/w && /opt/ateam/ateam run --profile sandbox/fence -- true' 2>&1 | tail -1 || true
+su probe -c 'mkdir -p ~/w && cd ~/w && /opt/ateam/ateam run --profile sandbox/fence/open -- true' 2>&1 | tail -1 || true
 
 echo
 echo "== as root"

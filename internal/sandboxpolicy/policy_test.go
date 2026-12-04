@@ -11,7 +11,43 @@ import (
 	"testing"
 )
 
-func testInput(t *testing.T) Input {
+// testIn is an Input with the rules of the launch's profile ("mine") as
+// path lists: Read and Exclude are the includes and the excludes of its
+// read filter, Write the includes of its write filter.
+type testIn struct {
+	Input
+	Read    []string
+	Write   []string
+	Exclude []string
+}
+
+func (in testIn) build() (*Policy, error) {
+	var read, write []string
+	for _, path := range in.Read {
+		read = append(read, "include "+path)
+	}
+	for _, path := range in.Exclude {
+		read = append(read, "exclude "+path)
+	}
+	for _, path := range in.Write {
+		write = append(write, "include "+path)
+	}
+	input := in.Input
+	profiles := map[string]ProfileFilters{"mine": {Read: strings.Join(read, "\n"), Write: strings.Join(write, "\n")}}
+	for name, p := range in.Filters.Profiles {
+		profiles[name] = p
+	}
+	input.Filters.Profiles = profiles
+	input.Profiles = append([]string{"mine"}, in.Profiles...)
+	return Build(input)
+}
+
+// flag is a command-line path flag as a launch rule.
+func flag(kind, path string) LaunchRule {
+	return LaunchRule{Kind: kind, Path: path, Source: "command line", Flag: "--" + kind + " " + path}
+}
+
+func testInput(t *testing.T) testIn {
 	t.Helper()
 	// Resolved, as a real home is: the temp folder is reached through a link.
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -27,10 +63,10 @@ func testInput(t *testing.T) Input {
 			t.Fatal(err)
 		}
 	}
-	return Input{
+	return testIn{Input: Input{
 		Name: "proj", Home: home, WorkDir: work,
 		AteamHome: filepath.Join(home, ".ateam"), ProjectDir: filepath.Join(work, ".ateam"),
-	}
+	}}
 }
 
 func paths(rules []Rule) []string {
@@ -45,7 +81,7 @@ func TestBuildExpandsAndAddsAteamRules(t *testing.T) {
 	in := testInput(t)
 	in.Write = []string{"~/go/pkg"}
 	in.Exclude = []string{"~/.ssh", "/Volumes"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,35 +108,47 @@ func TestBuildExpandsAndAddsAteamRules(t *testing.T) {
 
 func TestBuildRefusesWhatItCannotResolve(t *testing.T) {
 	in := testInput(t)
-	in.Read = []string{"go-read"}
-	if _, err := Build(in); err == nil || !strings.Contains(err.Error(), "go-read") {
-		t.Errorf("an unknown filter name must be refused, got %v", err)
+	in.Profiles = []string{"nope"}
+	if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("an unknown profile must be refused, got %v", err)
 	}
 	in = testInput(t)
 	in.WorkDir = in.Home
-	if _, err := Build(in); err == nil {
+	if _, err := in.build(); err == nil {
 		t.Error("running in the home must be refused")
+	}
+	for _, path := range []string{"~", "/"} {
+		in = testInput(t)
+		in.Write = []string{path}
+		if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "writable") {
+			t.Errorf("a write filter that includes %s must be refused, got %v", path, err)
+		}
 	}
 }
 
-func TestExactGrantReopensExclude(t *testing.T) {
+// Between the rules of the filters the library decides: a longer path is
+// a carve-out, the same path is an error. A grant of exactly a path ateam
+// excludes itself still reopens it.
+func TestGrantsAgainstExcludes(t *testing.T) {
 	in := testInput(t)
-	in.Exclude = []string{"~/.ssh", "~/secret"}
-	in.Read = []string{"~/.ssh/config", "~/secret"}
+	in.Exclude = []string{"~/.ssh"}
+	in.Read = []string{"~/.ssh/config"}
 	in.Write = []string{in.ProjectDir + "/state.sqlite"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ex := paths(p.Exclude)
-	if slices.Contains(ex, filepath.Join(in.Home, "secret")) {
-		t.Error("a read of exactly the excluded path reopens it")
-	}
 	if !slices.Contains(ex, filepath.Join(in.Home, ".ssh")) {
 		t.Error("a grant inside an excluded folder keeps the folder excluded")
 	}
 	if slices.Contains(ex, filepath.Join(in.ProjectDir, "state.sqlite")) {
 		t.Error("an explicit grant reopens one of ateam's own rules")
+	}
+
+	in.Read = []string{"~/.ssh"}
+	if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "contradiction") {
+		t.Errorf("a read of exactly an excluded path is a contradiction, got %v", err)
 	}
 }
 
@@ -110,7 +158,7 @@ func TestRenderNono(t *testing.T) {
 	in.Read = []string{"~/.ssh/config", "~/.zshrc"}
 	in.Write = []string{"~/go/pkg"}
 	in.Domains = []string{"proxy.golang.org", "api.anthropic.com"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +223,7 @@ func TestNonoAcceptsRenderedProfile(t *testing.T) {
 	}
 	defer listener.Close()
 	in.Sockets = []string{sock}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +258,7 @@ func TestExcludeCoversLinkTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Exclude = []string{"~/.ssh"}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +319,7 @@ func TestGrantThroughLinkReopensExclude(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Read = []string{filepath.Join(link, ".ateam", "ateam.hcl")}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +344,7 @@ func TestNonoKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 	}
 	hcl := filepath.Join(in.ProjectDir, "ateam.hcl")
 	in.Read = []string{hcl, in.AteamHome}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +370,7 @@ func TestNonoKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 	}
 
 	in.Read, in.Write = nil, []string{hcl} // opened fully, on purpose
-	p, _ = Build(in)
+	p, _ = in.build()
 	prof, _ = RenderNono(p, NonoInfo{}, "darwin")
 	for _, rule := range prof.UnsafeSeatbelt {
 		if strings.Contains(rule, "ateam.hcl") {
@@ -337,7 +385,7 @@ func TestNonoKeepsReadOnlyInsideWritableFolder(t *testing.T) {
 func TestAteamFilesOpen(t *testing.T) {
 	in := testInput(t)
 	in.OpenAteam = true
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +404,7 @@ func TestAteamFilesOpen(t *testing.T) {
 func TestGrantOfAteamDirOpensItsEntries(t *testing.T) {
 	in := testInput(t)
 	in.Write = []string{in.ProjectDir}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +417,7 @@ func TestGrantOfAteamDirOpensItsEntries(t *testing.T) {
 	}
 
 	in.Write = []string{in.WorkDir + "/sub", in.Home + "/elsewhere"}
-	p, _ = Build(in)
+	p, _ = in.build()
 	if !slices.Contains(paths(p.Exclude), filepath.Join(in.ProjectDir, "ateam.hcl")) {
 		t.Error("a grant outside .ateam opens nothing of ateam's")
 	}
@@ -385,7 +433,7 @@ func TestGrantInsideAteamHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Write = []string{runtime}
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +464,7 @@ func TestLaunchSocket(t *testing.T) {
 	state := filepath.Join(in.ProjectDir, "state")
 	sock := filepath.Join(state, "123.1", "broker.sock")
 	in.Sockets, in.SocketWhy = []string{sock}, "the command broker"
-	p, err := Build(in)
+	p, err := in.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +502,7 @@ func TestLaunchSocket(t *testing.T) {
 	}
 
 	in.Sockets = []string{"relative.sock"}
-	if _, err := Build(in); err == nil {
+	if _, err := in.build(); err == nil {
 		t.Error("a relative socket path must be refused")
 	}
 }

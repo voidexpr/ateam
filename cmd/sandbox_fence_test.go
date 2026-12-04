@@ -33,7 +33,7 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(work, ".git", "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{write: []string{"~/extra"}, read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}}
+	f := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{write: []string{"~/extra"}, read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestFenceCheckFollowsLinks(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(home, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence"}}, modeRun, []string{"true"})
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/open"}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}

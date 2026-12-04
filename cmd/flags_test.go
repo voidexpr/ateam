@@ -194,14 +194,14 @@ func TestProfileFlagRepeats(t *testing.T) {
 	var profile, agentName string
 	cmd := &cobra.Command{Use: "x"}
 	addProfileFlags(cmd, &profile, &agentName)
-	if err := cmd.ParseFlags([]string{"--profile", "dev/node", "--agent", "codex", "--profile", "sandbox/fence,dev/go"}); err != nil {
+	if err := cmd.ParseFlags([]string{"--profile", "dev/node", "--agent", "codex", "--profile", "sandbox/fence/open,dev/go"}); err != nil {
 		t.Fatal(err)
 	}
-	if profile != "dev/node,sandbox/fence,dev/go" || agentName != "codex" {
+	if profile != "dev/node,sandbox/fence/open,dev/go" || agentName != "codex" {
 		t.Errorf("profile %q, agent %q", profile, agentName)
 	}
 	// An empty value does not clear what came before it.
-	if err := cmd.ParseFlags([]string{"--profile", ""}); err != nil || profile != "dev/node,sandbox/fence,dev/go" {
+	if err := cmd.ParseFlags([]string{"--profile", ""}); err != nil || profile != "dev/node,sandbox/fence/open,dev/go" {
 		t.Errorf("after an empty value: profile %q, %v", profile, err)
 	}
 }

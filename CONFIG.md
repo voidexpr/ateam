@@ -141,7 +141,7 @@ Configure which profiles the supervisor and code phases use.
 | `code_supervisor_profile` | Profile for the code management supervisor itself |
 
 **Profile resolution order** (first match wins):
-1. CLI flag (`--profile` or `--agent`) — overrides everything. Both together: the profile, with the agent replaced (`--profile dev/node,sandbox/fence --agent codex`); a `model` the profile sets for another agent is dropped, and `--model` sets one
+1. CLI flag (`--profile` or `--agent`) — overrides everything. Both together: the profile, with the agent replaced (`--profile dev/node,sandbox/fence/open --agent codex`); a `model` the profile sets for another agent is dropped, and `--model` sets one
 2. `role "<id>" { profile = ... }` — per-role override
 3. `supervisor` action-specific profile (for review/code actions)
 4. `supervisor.default_profile`
@@ -679,21 +679,27 @@ A profile is a set of saved properties. Every attribute is optional, and `use` m
 
 ```hcl
 profile "myproject" {
-  use     = ["sandbox/nono", "dev/go"]
-  write   = ["~/SyncDatabox/dotfiles"]
-  read    = ["~/.ssh/config"]          # reopens a path an inherited exclude closes
-  exclude = ["~/SyncDatabox/nicmac/projects/other"]
+  use = ["sandbox/nono/open", "dev/go"]
+  read_filter = <<-EOF
+    ~/.ssh/config                        # a longer path than the exclude of ~/.ssh: readable
+    override include ~/Documents/specs   # replaces an exclude on exactly this path
+    exclude ~/SyncDatabox/nicmac/projects/other
+    exclude ./.env                       # under the folder granted to the launch
+  EOF
+  write_filter = <<-EOF
+    ~/SyncDatabox/dotfiles
+    exclude ./vendor                     # readable, not writable
+  EOF
   domains = ["example.com"]
-  command = ["make", "test"]           # for `ateam run --profile myproject`
+  command = ["make", "test"]             # for `ateam run --profile myproject`
 }
 ```
 
 | Attribute | Meaning |
 |-----------|---------|
 | `use` | Profiles merged into this one, in order. |
-| `read` | Paths readable. An entry equal to an inherited `exclude` reopens it; inside a writable folder it stays read-only. |
-| `write` | Paths writable, beside the working folder. |
-| `exclude` | Paths neither readable nor writable. |
+| `read_filter` | Rules, one per line: an include is readable, an exclude is neither readable nor writable. See [Filters](#filters). |
+| `write_filter` | Rules, one per line: an include is writable (and readable), an exclude is not writable. It says nothing about reading. |
 | `domains` | What is reachable: hosts, `localhost` or `localhost:PORT`. With none, a sandbox backend closes the network. See [Network rules](#network-rules). |
 | `deny_domains` | Hosts refused even when a `domains` entry covers them. |
 | `listen` | Ports the command serves on, for others to reach: `"3000"` or `"127.0.0.1:3000"` (this machine only), `"0.0.0.0:3000"` (other machines too). |
@@ -702,12 +708,14 @@ profile "myproject" {
 | `ateam_files` | `"open"`: the command may read and write ateam's own files (its user directory and the project's `.ateam/`). For a command that runs ateam itself. Default: closed. |
 
 - Lists add up across `use`, in order, then the profile's own entries. For `agent`, `container`, `model`, `effort`, `max_budget_usd` and `command`, the profile's own value wins, then the later `use` entry.
+- Filters are not lists: a profile that uses another uses its filters, see [Filters](#filters).
 - A profile without an agent or a container runs with the `default` profile's.
 - The command line comes last, on every command that takes a profile: several `--profile` (or `a,b`) compose in order, then `--agent` and `--model` replace what they give. A `model` the profiles set for another agent than `--agent` is dropped: `--profile cheap --agent codex` does not send `sonnet` to codex.
 - An unknown name or a cycle in `use` is a load error.
-- Paths start with `~` or `/`. Reading is open below the home, except what is excluded.
+- Reading is open below the home, except what is excluded. The folder granted to the launch is writable.
 - The rules need a sandbox backend. Any run, attended or not, on a container that cannot enforce them is refused. `nono` enforces all of them. `fence` enforces them too (as built into ateam; the upstream `fence` command keeps a folder closed as a whole).
 - Each layer also loads `profiles/*.hcl` after its `ateam.hcl`: where `ateam profile save` writes.
+- A profile redeclared in a later layer replaces only the attributes it writes. Its `read_filter` replaces the earlier one as a whole. An empty string is a value: `read_filter = ""` in a project's `ateam.hcl` clears the list an earlier layer set (the built-in one, or the user's), for that project.
 
 ##### Network rules
 
@@ -721,7 +729,7 @@ profile "net/webapp" {
 }
 
 profile "web" {
-  use = ["sandbox/fence", "dev/node", "net/webapp"]
+  use = ["sandbox/fence/open", "dev/node", "net/webapp"]
 }
 ```
 
@@ -744,41 +752,159 @@ Localhost differs per system, so a rule may be refused on one of them:
 
 ##### Filters
 
-A `filter` block names a set of paths in the shared filter syntax (the one of autoversion and targy). Profiles name filters in `read`, `write` and `exclude`, beside literal paths: an entry starting with `~` or `/` is a path, anything else a filter name.
+`read_filter` and `write_filter` are texts in version 2 of the shared filter syntax (the one of autoversion and targy), one rule per line. A block has no version line and no `root` line.
+
+| Line | Meaning |
+|---|---|
+| `include PATH`, or `PATH` alone | Readable (`read_filter`), writable (`write_filter`) |
+| `exclude PATH` | Not readable and not writable (`read_filter`); not writable (`write_filter`) |
+| `override include PATH`, `override exclude PATH` | Replaces the opposite rule on exactly that path |
+| `use NAME` | The rules of the named filter `NAME` (below). Before the rules |
+| `# text` | A comment: at the start of a line, or after a space |
+
+A path starts with one of three anchors:
+
+| Form | Meaning | Alone |
+|---|---|---|
+| `./x` | Under the folder granted to the launch: the project root inside a project, else the current folder | `.` that folder |
+| `~/x` | Under the home | `~` the home |
+| `/x` | From the filesystem root | `/` the whole filesystem |
+
+- A rule covers the path and everything below it. `{a,b}` names several paths on one line: `~/.config/{gh,gcloud}`.
+- The closest rule decides: with `exclude ~/.ssh` and `include ~/.ssh/config`, the file is readable and the rest of the folder is not. A path no rule covers gets what the sandbox gives on its own.
+- An include and an exclude on one path are an error (`contradiction`), wherever the two are written. A longer path, or an `override` line, adjusts what another profile does.
+- An exclude of `write_filter` leaves reading as it is. Inside a writable folder the path is read-only: it cannot be written, renamed or removed.
+- A path that the read filter excludes and the write filter includes, on exactly the same path, is an error. A longer write include inside a read exclude needs nothing: it is a carve-out.
+- To open such a path, the write filter says `override include PATH`. That line counts as the same line in the `read_filter` of the same profile, so it follows the rules of every override (below): it replaces the exclude only in its own profile and in the profiles that one uses. Beside the profile that excludes, or below it, it is a `contradiction`, never a silent opening.
+- A `write_filter` that includes the home or `/` is refused.
+
+`use` has two meanings, by where it is written:
+
+| Where | What it names | Effect |
+|---|---|---|
+| `use = [...]`, an attribute of a profile | Profiles | The profile takes their attributes, and its filters use theirs: its `read_filter` uses their read filters, its `write_filter` their write filters |
+| `use NAME`, a line inside a filter | A named filter | The rules of that filter are part of this one |
+
+No filter has the name of a profile: that is a load error.
+
+The order of use for one launch, from the top:
+
+1. The launch's own rules: the command line's `--read`, `--write`, `--exclude`, and the paths of ateam's configuration (below).
+2. The agent's own profile, `agent/<type>`, for the agent the launch runs. ateam adds it for an attended agent (`ateam chat`) and for every unattended run. Its filters use the filters of the profiles selected.
+3. The profiles selected (`--profile a,b`, a role's or the project's profile), each with the profiles it uses.
+
+- An override reaches down this order. The command line reaches everything; `agent/claude`'s `override include ~/Library/Keychains` reaches the exclude of `sandbox/secrets`, and an exclude a selected profile wrote on that path too.
+- When a profile selected is the launch's agent profile, or uses it, it is still used once, at level 2, not beside the others: `ateam shell --profile sandbox/nono/open,agent/claude` works.
+- The agent profile of another agent than the launch's is a profile like any other.
+- When the configuration loads, each profile is checked alone, with no launch and so no level 2: a profile that uses `sandbox/secrets` and `agent/claude` side by side and excludes `~/Library/Keychains` itself is a load error.
+
+An `override` line only reaches down. It replaces rules of its own filter and of the filters that one uses, here the profiles its profile uses:
 
 ```hcl
-filter "my/secrets" {
-  file = "filters/secrets.filter"     # relative to this file
+profile "specs" {
+  use         = ["sandbox/nono/open"]     # which uses sandbox/private-files
+  read_filter = "override include ~/Documents/specs-archive"
+}
+```
+
+- Same path only: `override include ~/Documents` leaves an `exclude ~/Documents/taxes` in place.
+- An override against a plain rule of a profile that its own does not use (a profile beside it, or one that uses it) is a `contradiction`: both rules stay.
+- An override also replaces an opposite override written below it: `override exclude ~/.ssh` in a profile replaces the `override include ~/.ssh` of a profile it uses. Two opposite overrides in one filter, or in profiles where neither uses the other, are a `contradiction`.
+- An override that replaces nothing is a warning (`overrides-nothing`), decided for each line. One of a write filter warns when it replaced nothing in the write filter and nothing in the read filter. It shows when a default changed under it.
+- Every rule an override replaced is listed in the launch summary and in `ateam profile show`, with the override: `override   override include ~/Library/Keychains (write_filter of profile agent/claude, line 8, ...): replaces exclude ~/Library/Keychains (read filter, sandbox/secrets, line 29)`.
+
+What a sandbox filter may hold:
+
+| In a filter | What ateam does |
+|---|---|
+| A literal path | Always holds, also for a path created later |
+| A wildcard (`*`, `**`), an exception (`!`) | Refused for now |
+| `f:` or `d:` on a literal path | Refused: the rule would give nothing when the entry is absent at launch |
+| `marker:` rule | Ignored, with a warning: it has no path, so it needs a walk of the whole tree; a command can delete a marker in a folder it can write; the marker file itself needs one more rule per folder |
+| `xattr:` rule | Ignored, with a warning: the same walk, and the attribute in use means "not backed up" |
+| `max-file-size`, `types` lines | Ignored, with a warning: settings for backups |
+| `root` line | Refused |
+| `version 1` | Refused. Convert the file: `autoversion filter convert --anchor '~' FILE` (`--anchor /` for a filter that had `root /`) |
+
+- An error shows when the configuration loads. Warnings show in the launch summary (`--dry-run`), on stderr at a launch, and in `ateam profile show`. A filter shared with a backup still loads.
+- `ateam profile show NAME` prints the combined read and write filters of a profile: each rule as written, with the profile it is written in.
+
+The command line adds to the filters of a launch:
+
+| Flag | Line it adds |
+|---|---|
+| `--read PATH` | `override include PATH` in the read filter |
+| `--write PATH` | `override include PATH` in the write filter, which counts in the read filter too: it opens a path the read filter excludes |
+| `--exclude PATH` | `override exclude PATH` in both filters |
+
+- The lines belong to the launch's own filters, at the top of the order of use: a flag reaches every profile of the launch, the agent's included.
+- `--exclude PATH` also replaces an `override include PATH` of a profile: `ateam chat --profile sandbox/nono/open --exclude ~/Library/Keychains` closes the keychains that `agent/claude` opens. The flag wins.
+- The paths ateam's configuration gives an unattended run act the same way, as override lines of the launch: an agent's `rw_paths` and `config_dir`, the run's output folder and `sandbox_extra.allow_write` as `--write`; `ro_paths` and `sandbox_extra.allow_read` as `--read`. One that replaces a rule is listed with what set it (`write ~/.gnupg (agent claude, rw_paths): replaces exclude ~/.gnupg (...)`): in the summary, and on stderr at each run. One that replaces nothing draws no warning.
+- On the command line a relative path is under the current folder, as in a shell. In a profile's filter `./x` is under the folder granted to the launch.
+- The launch summary prints the absolute path each flag resolved to and the rules it replaced. A flag that replaces nothing draws no warning.
+- Two flags on one path (`--read X --exclude X`) are an error.
+- A path of a flag or of ateam's configuration is one literal path. The filter syntax has no way to write `? [ ] \ $ !` in a name, and reads `{ }` and `*` as several paths: a path with one of them is refused, with the reason.
+
+A named filter is for rules several filters share. No built-in profile uses one.
+
+```hcl
+filter "my/caches" {
+  file = "filters/caches.filter"     # relative to this file
 }
 
-filter "my/go-write" {
+filter "my/tools" {
   rules = <<-EOT
-    version 1
-    /go/pkg
-    /{Library/Caches,.cache}/go-build
+    version 2
+    ~/tools/bin
+    ~/{Library/Caches,.cache}/tools
   EOT
 }
 
 profile "myproject" {
-  use   = ["sandbox/nono"]
-  read  = ["my/secrets"]
-  write = ["my/go-write", "~/SyncDatabox/dotfiles"]
+  use = ["sandbox/nono/open"]
+  write_filter = <<-EOF
+    use my/caches
+    ~/SyncDatabox/dotfiles
+  EOF
+  read_filter = "use my/tools"
 }
 ```
 
-- Rules apply under the filter's `root` line, or the home without one.
-- In `read`: the filter's excludes become unreadable, its includes reopen a path. In `write`: its includes are writable, its excludes unreadable. In `exclude`: every path it names is excluded.
-- A filter may `use` another filter by name. A used filter carries no `root`.
-- A sandbox takes paths, not patterns: a rule with a wildcard, a type prefix or a marker is a load error. So are an unknown name, a cycle and a file that cannot be read.
+- A named filter starts with `version 2`.
+- A named filter may `use` another named filter. It carries no `root`.
+- An unknown name, a cycle and a file that cannot be read are load errors. The built-in groups of autoversion's backup filters are not sandbox filters and are refused.
 - A later layer replaces a filter of the same name whole.
-- Filters also come from files: `filters/NAME.filter` in a layer directory (`~/.ateam/filters/dev/go-write.filter` is the filter `dev/go-write`). The built-in filters are such files, embedded in the binary; a file or block of the same name replaces one. Order: built-in, then each layer's files, then that layer's `filter` blocks.
-- `ateam filter list` shows every filter and its source; `ateam filter show NAME` prints it, `--paths` the paths it resolves to.
+- Filters also come from files: `filters/NAME.filter` in a layer directory (`~/.ateam/filters/my/caches.filter` is the filter `my/caches`). Order: each layer's files, then that layer's `filter` blocks.
+- `ateam filter list` shows every named filter and its source; `ateam filter show NAME` prints it, `--paths` the paths it resolves to.
 
-The path lists of the built-in profiles are filters (`agent/secrets`, `dev/go-write`, ...): to change what a built-in profile grants, put a filter file of the same name in `~/.ateam/filters/`.
+Built-in composable profiles (`ateam profile list`):
 
-Built-in composable profiles (`ateam profile list`): `sandbox/nono` (the nono container plus `agent/secrets`), `sandbox/fence` (the same with the built-in fence container), `agent/secrets` (keys, credentials, app data and personal folders unreadable; also the filters `system/removable`, `system/sockets` and `system/multiplexers`: external volumes, on Linux the sockets that control the machine, and the folders of terminal multiplexers, see [ISOLATION.md](ISOLATION.md#terminal-multiplexers)), `agent/claude` and `agent/codex` (the agent's own files and API hosts), `agent/ateam` (ateam's own files open, to run ateam inside the sandbox), `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all`.
+| Profile | What it holds |
+|---|---|
+| `sandbox/nono/open` | The nono container, with `sandbox/secrets` and `sandbox/private-files`: the home readable except those, the granted folder writable |
+| `sandbox/fence/open` | The same with the built-in fence container |
+| `sandbox/secrets` | Unreadable: keys and credentials, shell histories, app data that holds logins (browsers, password managers, on macOS `~/Library/{Application Support,Containers,Group Containers,Preferences,Cookies,Safari,Accounts,Keychains}`), external volumes, on Linux the sockets that control the machine, and the folders of terminal multiplexers (see [ISOLATION.md](ISOLATION.md#terminal-multiplexers)) |
+| `sandbox/private-files` | Unreadable: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders (`~/Dropbox`, `~/.dropbox`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`), `~/Library/{Mail,Messages,Calendars}` and Thunderbird's folders |
+| `agent/claude`, `agent/codex` | The agent's own files and API hosts |
+| `agent/ateam` | ateam's own files open, to run ateam inside the sandbox |
+| `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes and the hosts it reaches |
 
-Every sandboxed launch also closes ateam's own files: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. An explicit `read` or `write` of one of them, or of the `.ateam/` directory itself, reopens it; `ateam_files = "open"` opens all of them. A `read` or `write` below the user's ateam directory opens that path only.
+To set your own list of private files, declare the profile in `~/.ateam/ateam.hcl`. Its `read_filter` replaces the built-in list as a whole, for every launch through the sandbox profiles:
+
+```hcl
+profile "sandbox/private-files" {
+  read_filter = <<-EOF
+    exclude ~/Documents
+    exclude ~/Private
+  EOF
+}
+```
+
+- A project that lives under one of these folders still works: the folder granted to the launch is a longer path than the exclude.
+- A project's `.ateam/ateam.hcl` may redeclare `sandbox/secrets` or `sandbox/private-files` the same way, for that project: the nearer layer wins per attribute.
+- For one exception, write an `override include` in a profile that uses the sandbox profile, or pass `--read`.
+
+Every sandboxed launch also closes ateam's own files: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. These rules are ateam's, not a filter's: an include or a flag on exactly one of them, or on the `.ateam/` directory itself, reopens it, with no `override`; `ateam_files = "open"` opens all of them. An include below the user's ateam directory opens that path only.
 
 #### Running the supervisor inside Docker
 

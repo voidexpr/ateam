@@ -21,8 +21,8 @@ type Env struct {
 	TmpDir     string
 	AteamHome  string
 	ProjectDir string // the project's .ateam directory; "" for <WorkDir>/.ateam
-	// Secrets are the paths nothing should read: the embedded agent/secrets
-	// filter, resolved by the caller.
+	// Secrets are the paths nothing should read: the excludes of the built-in
+	// profiles sandbox/secrets and sandbox/private-files, under the home.
 	Secrets []string
 	// Names are the names of the environment variables, without values.
 	Names  []string

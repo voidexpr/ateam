@@ -87,12 +87,25 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		return slices.ContainsFunc(p.Exclude, func(ex Rule) bool { return Within(path, ex.Path) })
 	}
 	// The profile decides what is unreadable, not nono's required groups:
-	// every path they block that the policy leaves readable is lifted (the
-	// home grant covers it). What the policy excludes stays blocked.
+	// every path they block that the policy makes readable is lifted (the
+	// home grant covers it). What the policy excludes stays blocked, and so
+	// does a path no rule of the policy covers.
 	var bypass []string
 	for _, b := range info.Blocked {
-		if Within(b, p.Home) && !excluded(b) {
+		if Within(b, p.Home) && p.Readable(b) {
 			bypass = append(bypass, b)
+		}
+	}
+	// A read-only path is a raw Seatbelt deny, and what a write grant
+	// inside one does against it was not checked.
+	for _, r := range p.ReadOnly {
+		if r.Reason != writeExcluded {
+			continue
+		}
+		for _, g := range p.Write {
+			if g.Path != r.Path && Within(g.Path, r.Path) {
+				return nil, fmt.Errorf("the nono backend has no checked rule for a writable path inside one the write filter excludes (%s inside %s): use the fence backend, or drop one", g.Path, r.Path)
+			}
 		}
 	}
 	// A grant inside an excluded path keeps the exclude and reopens the

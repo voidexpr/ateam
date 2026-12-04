@@ -21,8 +21,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// secretsFilter is the built-in filter whose paths nothing should read.
-const secretsFilter = "agent/secrets"
+// secretsProfiles are the built-in profiles whose excludes are what
+// nothing should read.
+var secretsProfiles = []string{"sandbox/secrets", "sandbox/private-files"}
 
 type probeOptions struct {
 	launch       launchFlags
@@ -70,7 +71,7 @@ Example:
   ateam probe ~/.ssh ./secrets.env --only paths
   ateam probe --skip network,programs
   ateam probe --profile dev/go
-  ateam probe --start-sandbox --profile sandbox/nono,dev/go
+  ateam probe --start-sandbox --profile sandbox/nono/open,dev/go
   ateam probe --with playwright-launch,docker-build
   ateam probe --json > here.json`,
 	Args: cobra.ArbitraryArgs,
@@ -213,8 +214,9 @@ func runProbe(o *probeOptions, args []string) error {
 	return probeInSandbox(plan, payload)
 }
 
-// builtinSecrets returns the paths of the embedded agent/secrets filter.
-// Only the binary is read: the command must work where ~/.ateam is closed.
+// builtinSecrets returns the paths of the home that the built-in profiles
+// sandbox/secrets and sandbox/private-files close. Only the binary is
+// read: the command must work where ~/.ateam is closed.
 func builtinSecrets() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -224,11 +226,19 @@ func builtinSecrets() []string {
 	if err != nil {
 		return nil
 	}
-	include, exclude, err := sandboxpolicy.FilterSet(cfg.Filters).Paths(secretsFilter, home)
+	// The built-in filters have no rule under the granted folder: the home
+	// stands for it.
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: secretsProfiles}, home, home)
 	if err != nil {
 		return nil
 	}
-	return append(include, exclude...)
+	var paths []string
+	for _, rule := range filters.Read {
+		if sandboxpolicy.Within(rule.Path, home) {
+			paths = append(paths, rule.Path)
+		}
+	}
+	return paths
 }
 
 // readableLayers drops the config layers that cannot be read, saying
@@ -271,7 +281,7 @@ func probePolicy(f *launchFlags) (*sandboxpolicy.Policy, error) {
 // command is set later, once the check list is known.
 func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 	if !o.hasPolicyFlags() {
-		return nil, fmt.Errorf("--start-sandbox needs a sandbox to start: add --profile sandbox/nono or sandbox/fence")
+		return nil, fmt.Errorf("--start-sandbox needs a sandbox to start: add --profile sandbox/nono/open or sandbox/fence/open")
 	}
 	plan, err := planLaunch(&o.launch, modeRun, []string{"probe"})
 	if err != nil {
@@ -281,7 +291,7 @@ func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 		if source := container.IsolationSource(); source != "" {
 			return nil, fmt.Errorf("--start-sandbox: already inside a sandbox or a container (%s), where one cannot be started; without the flag the profile is compared with this environment", source)
 		}
-		return nil, fmt.Errorf("--start-sandbox: container %q starts no sandbox; add --profile sandbox/nono or sandbox/fence", plan.container.Name)
+		return nil, fmt.Errorf("--start-sandbox: container %q starts no sandbox; add --profile sandbox/nono/open or sandbox/fence/open", plan.container.Name)
 	}
 	// Detection of an outer sandbox is off by default (it has false
 	// positives), so a launch is still tried: say why it may fail.

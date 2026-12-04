@@ -15,23 +15,29 @@ var filterShowPaths bool
 
 var filterCmd = &cobra.Command{
 	Use:   "filter",
-	Short: "List and inspect the filters profiles name in read, write and exclude",
+	Short: "List and inspect the named filters a `use NAME` line of a profile's filter names",
+	Long: `A profile holds its rules itself, in read_filter and write_filter: see
+` + "`ateam profile show NAME`" + ` for the combined filters of a profile. A named
+filter (a filter block of ateam.hcl, a file under filters/ of ~/.ateam or
+of a project's .ateam) is for rules several filters share: a line
+` + "`use NAME`" + ` inside a filter names one. ateam has no built-in one.`,
 }
 
-func loadFilters() (*runtime.Config, error) {
-	_, _, layers, err := launchPlaces()
+func loadFilters() (*runtime.Config, string, error) {
+	grantDir, _, layers, err := launchPlaces()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return runtime.Load(layers)
+	cfg, err := runtime.Load(layers)
+	return cfg, grantDir, err
 }
 
 var filterListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List every filter and where it is defined",
+	Short: "List every named filter and where it is defined",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := loadFilters()
+		cfg, _, err := loadFilters()
 		if err != nil {
 			return err
 		}
@@ -46,17 +52,17 @@ var filterListCmd = &cobra.Command{
 
 var filterShowCmd = &cobra.Command{
 	Use:   "show NAME",
-	Short: "Print a filter as written, or with --paths the paths it resolves to",
-	Long: `Print a filter in the shared filter syntax, as written. With --paths,
-print the absolute paths it includes and excludes on this machine, the
-filters it uses included: what a profile naming it gets.
+	Short: "Print a named filter as written, or with --paths the paths it resolves to",
+	Long: `Print a named filter in the shared filter syntax, as written. With
+--paths, print the absolute paths it includes and excludes here, the
+filters it uses included: what a filter using it gets.
 
 Example:
-  ateam filter show agent/secrets
-  ateam filter show dev/go-write --paths`,
+  ateam filter show shared/caches
+  ateam filter show shared/caches --paths`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := loadFilters()
+		cfg, grantDir, err := loadFilters()
 		if err != nil {
 			return err
 		}
@@ -76,17 +82,23 @@ Example:
 		if err != nil {
 			return err
 		}
-		include, exclude, err := filters.Paths(args[0], home)
+		rules, err := cfg.FilterSource().NamedRules(args[0], grantDir, home)
 		if err != nil {
 			return err
 		}
-		sort.Strings(include)
-		sort.Strings(exclude)
-		for _, path := range include {
-			fmt.Printf("include  %s\n", path)
-		}
-		for _, path := range exclude {
-			fmt.Printf("exclude  %s\n", path)
+		// Includes first, each kind sorted.
+		for _, include := range []bool{true, false} {
+			keyword := map[bool]string{true: "include", false: "exclude"}[include]
+			var paths []string
+			for _, rule := range rules {
+				if rule.Include == include {
+					paths = append(paths, rule.Path)
+				}
+			}
+			sort.Strings(paths)
+			for _, path := range paths {
+				fmt.Printf("%s  %s\n", keyword, path)
+			}
 		}
 		return nil
 	},

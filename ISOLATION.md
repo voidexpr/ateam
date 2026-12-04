@@ -14,7 +14,7 @@ See the [Execution modes diagram in README.md](README.md#execution-modes) for a 
 | ② Docker one-shot | Strong isolation; clean env every time; need build/test tooling | `.ateam/Dockerfile` + `ateam secret` |
 | ③ Docker exec | You already have a long-lived dev container (docker-compose, devcontainer, …) | One config block |
 | ④ ATeam inside Docker | The whole project is Docker-native; you already shell into a container to work | Mount the linux binary |
-| ⑤ nono sandbox | A boundary set from outside the agent, the same for agents, commands and shells; rules saved per project. macOS for now | Install [nono](https://nono.sh); `--profile sandbox/nono`. Or nothing to install: `--profile sandbox/fence` ([fence](#fence-the-built-in-backend), experimental) |
+| ⑤ nono sandbox | A boundary set from outside the agent, the same for agents, commands and shells; rules saved per project. macOS for now | Install [nono](https://nono.sh); `--profile sandbox/nono/open`. Or nothing to install: `--profile sandbox/fence/open` ([fence](#fence-the-built-in-backend), experimental) |
 
 A "no isolation" option also exists (run the agent directly against the host with no sandbox) — covered briefly below; rarely the right choice.
 
@@ -57,10 +57,10 @@ These will change as agents evolve:
 Compared to the built-in sandbox (①): the boundary wraps the whole agent process, not only the commands it runs, and it does not depend on the agent's own settings, which an agent can edit.
 
 ```bash
-ateam chat  --profile sandbox/nono,dev/go                # an attended agent
-ateam run   --profile sandbox/nono,dev/go -- make test   # a command
-ateam shell --profile sandbox/nono,dev/go                # your shell
-ateam exec "review the diff" --profile sandbox/nono      # an unattended agent
+ateam chat  --profile sandbox/nono/open,dev/go                # an attended agent
+ateam run   --profile sandbox/nono/open,dev/go -- make test   # a command
+ateam shell --profile sandbox/nono/open,dev/go                # your shell
+ateam exec "review the diff" --profile sandbox/nono/open      # an unattended agent
 ```
 
 Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backend, fence, is built into ateam and needs nothing installed: see [fence, the built-in backend](#fence-the-built-in-backend).
@@ -69,18 +69,19 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 
 | | Rule |
 |---|---|
-| Writing | The working folder (the project root inside a project, else the current folder) and the profile's `write` paths. Nothing else. Running in the home or `/` is refused. |
-| Reading | The home, except the profile's `exclude` paths. `agent/secrets`, part of `sandbox/nono`, excludes keys, credentials, app data and personal folders. |
+| Writing | The working folder (the project root inside a project, else the current folder) and the includes of the profile's `write_filter`, except what that filter excludes. Nothing else. Running in the home or `/` is refused, and so is a `write_filter` that includes one of them. |
+| Reading | The home, except the excludes of the profile's `read_filter`. `sandbox/secrets` and `sandbox/private-files`, part of `sandbox/nono/open`, exclude keys, credentials, app data and personal folders. |
 | Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. With at least one host the command can use localhost (macOS: this machine's; Linux under fence: one of its own). See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only. A hook planted there would run outside the sandbox later. |
 
 Details:
 
-- **The profile's excludes decide alone what is unreadable.** nono has required deny groups of its own (credentials, keychains, browser data, shell configs and history) that no profile can remove. ateam lifts every path of theirs that the profile does not exclude: `~/.bashrc` and `~/.npmrc` stay readable, `~/.aws` stays closed because `agent/secrets` excludes it.
-- **Read-only inside a writable folder.** A `read` that reopens an excluded path there stays read-only (`--read .ateam/ateam.hcl`); `write` opens it fully. The folders above a read-only path cannot be renamed or removed. nono has no such rule: ateam adds raw Seatbelt rules to the profile.
+- **The profile's excludes decide alone what is unreadable.** nono has required deny groups of its own (credentials, keychains, browser data, shell configs and history) that no profile can remove. ateam lifts every path of theirs that the profile does not exclude: `~/.bashrc` and `~/.npmrc` stay readable, `~/.aws` stays closed because `sandbox/secrets` excludes it.
+- **Read-only inside a writable folder.** A read that reopens an excluded path there stays read-only (`--read .ateam/ateam.hcl`); a write opens it fully. An exclude of the `write_filter` there is read-only too (`exclude ./vendor`): reading is left as it is. The folders above a read-only path cannot be renamed or removed. nono has no such rule: ateam adds raw Seatbelt rules to the profile. Under nono, a write include inside a path the write filter excludes is refused: that combination was not checked.
+- **Between two rules, the closest decides.** With `exclude ~/.ssh` and `include ~/.ssh/config`, the file is readable. An include and an exclude on exactly one path are an error; an `override` line, or `--read`, `--write` and `--exclude` on the command line, replace the opposite rule on that path. See [CONFIG.md → Filters](CONFIG.md#filters).
 - **Git keeps working** (status, add, commit). `git config --local`, `git remote add` and setting an upstream fail inside the sandbox: they write `.git/config`.
-- **Links.** A path is compared by where it really is: `~/projects/x` and the folder that link leads to are one path. An excluded link is excluded at its target too.
+- **Links.** A path is compared by where it really is: `~/projects/x` and the folder that link leads to are one path. An excluded link is excluded at its target too. An include and an exclude that name one place through a link are an error: write both with the same path.
 - **A rule that cannot be enforced is an error.** A profile with rules on a container that enforces none (`none`) is refused, attended or not. One exception, said at every launch: fence on Linux cannot keep a protected path that does not exist yet from being created (see Limits).
 
 ### Profiles
@@ -89,24 +90,25 @@ A launch composes profiles, in order, and adds its own flags. See [CONFIG.md →
 
 ```bash
 ateam profile list                                       # what exists
-ateam run --profile sandbox/nono,dev/go --write ~/tmp/scratch --domain example.com -- make test
+ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain example.com -- make test
 ```
 
 | Built-in profile | Gives |
 |---|---|
-| `sandbox/nono` | The nono container, plus `agent/secrets` |
-| `agent/secrets` | Keys, credentials, app data, personal folders: unreadable. Also external volumes, and on Linux the sockets that control the machine (`/run/user`, Docker, containerd, podman, D-Bus) |
+| `sandbox/nono/open` | The nono container, plus `sandbox/secrets` and `sandbox/private-files` |
+| `sandbox/secrets` | Keys, credentials, shell histories, app data that holds logins: unreadable. Also external volumes, the folders of terminal multiplexers, and on Linux the sockets that control the machine (`/run/user`, Docker, containerd, podman, D-Bus) |
+| `sandbox/private-files` | Personal content: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders, mail, messages and calendars: unreadable. To set your own list, declare this profile in `~/.ateam/ateam.hcl` |
 | `agent/claude`, `agent/codex` | The agent's own files and API hosts. Added automatically for the agent a launch runs |
 | `agent/ateam` | ateam's own files, open: to run ateam inside the sandbox (below) |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/all` | Each toolchain's caches (writable) and registries (reachable) |
 | `dev/github` | github.com hosts |
 
-The path lists behind these profiles are filters, embedded in the binary. `ateam filter list` names them and `ateam filter show agent/secrets --paths` prints what one closes on this machine. A file of the same name in `~/.ateam/filters/` replaces a built-in one.
+The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
 Save how a project runs, then reuse it:
 
 ```bash
-ateam profile save myproject --profile sandbox/nono,dev/go --write ~/SyncDatabox/dotfiles
+ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
 ateam chat --profile myproject
 ateam run  --profile myproject -- make test
 ```
@@ -130,7 +132,7 @@ ateam probe --start-sandbox --profile myproject        # inside the sandbox the 
 ```
 
 - Run it inside any sandbox or container, ateam's or not: it needs no configuration.
-- `RISK` is more open than it should be (an excluded path that is readable); `UNMET` is more closed than the profile asks (a `write` folder that is refused, an allowed host that does not answer).
+- `RISK` is more open than it should be (an excluded path that is readable); `UNMET` is more closed than the profile asks (a writable folder that is refused, an allowed host that does not answer).
 - One limit under fence on Linux: a write into an excluded folder inside a writable one succeeds in a throwaway copy, and from inside that looks like `write`.
 
 `profile export` writes the nono profile (`profile.json`), a script with the command line (`run.sh`) and the list of rules with their origin (`RULES.md`). The files do not reference ateam. Use them to troubleshoot, to reach a nono feature ateam does not expose, or, if you do not trust ateam itself, to run it under rules you edited.
@@ -154,14 +156,15 @@ When something is refused inside the sandbox, nono names the path or host at the
 Any profile whose container is `nono` or `fence` works with the unattended commands, through `--profile` or the project's profile settings.
 
 ```bash
-ateam exec "review the diff" --profile sandbox/nono,dev/go --read ~/.ssh/config --domain example.com
+ateam exec "review the diff" --profile sandbox/nono/open,dev/go --read ~/.ssh/config --domain example.com
 ```
 
 - `exec`, `parallel`, `report`, `review` and `verify` take the profile composition and the rule flags of the attended commands: `--profile a,b`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`. They apply to every run the command starts, on top of each run's profile. `ateam code` and `ateam run-all` do not have the rule flags: their `--profile` names the profile of the sub-runs their supervisor starts.
 - With or without a project: a run outside a project is sandboxed the same way.
 
 - The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped).
-- The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`.
+- The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes, and says so on stderr (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
+- The agent's profile is used above the profiles selected: its `override` lines reach them. See [CONFIG.md → Filters](CONFIG.md#filters), the order of use.
 - When one of those lies inside the user's ateam directory (the agent's config folder, the output of a run without a project), it is opened inside that directory, which stays closed as a whole: its configuration, secrets, state database, logs and the other agents' folders.
 - The agent uses its host login (`ateam login`). Unlike Docker, no secret has to be configured up front.
 - ateam compares `.git/config` and `.git/hooks` after the command, as for an attended launch: once for the whole command, around all its runs, since they share the working folder and may overlap. A change is listed, the versions from before are kept, and the command exits with code 3.
@@ -175,23 +178,23 @@ A sandbox cannot start another one. A command that runs `ateam` itself (a shell 
 - `ATEAM_IN_SANDBOX=1`, which ateam sets for every command it runs under a sandbox. An ateam that sees it starts no second sandbox and runs its agents in place.
 
 ```bash
-ateam shell --profile sandbox/nono,agent/ateam,agent/claude,dev/go
+ateam shell --profile sandbox/nono/open,agent/ateam,agent/claude,dev/go
 $ ateam exec "ping" --model haiku        # runs inside the same sandbox
 ```
 
 The inner runs share the outer sandbox: **the outer profile's rules apply to them, not their own profile's.** ateam prints a line saying so. Add `agent/claude` (or the agent the inner runs use) to the outer launch for its files and API hosts.
 
-For supervised coding (`ateam code`), either run the supervisor without nono and give its sub-runs a nono profile (each sub-run gets its own sandbox), or run the supervisor under `sandbox/nono,agent/ateam` (all of it shares one sandbox).
+For supervised coding (`ateam code`), either run the supervisor without nono and give its sub-runs a nono profile (each sub-run gets its own sandbox), or run the supervisor under `sandbox/nono/open,agent/ateam` (all of it shares one sandbox).
 
 ### fence, the built-in backend
 
-[fence](https://github.com/fencesandbox/fence) is a second sandbox backend, compiled into ateam as a library: `sandbox/fence` needs no other program. ateam builds with [its own fork](https://github.com/voidexpr/fence), which adds carve-outs to fence: a read or a write opened inside an excluded folder. It takes the same profiles and applies the same rules as `sandbox/nono`.
+[fence](https://github.com/fencesandbox/fence) is a second sandbox backend, compiled into ateam as a library: `sandbox/fence/open` needs no other program. ateam builds with [its own fork](https://github.com/voidexpr/fence), which adds carve-outs to fence: a read or a write opened inside an excluded folder. It takes the same profiles and applies the same rules as `sandbox/nono/open`.
 
 ```bash
-ateam run   --profile sandbox/fence,dev/rust -- cargo test
-ateam chat  --profile sandbox/fence
-ateam shell --profile sandbox/fence
-ateam exec "review the diff" --profile sandbox/fence     # an unattended agent
+ateam run   --profile sandbox/fence/open,dev/rust -- cargo test
+ateam chat  --profile sandbox/fence/open
+ateam shell --profile sandbox/fence/open
+ateam exec "review the diff" --profile sandbox/fence/open     # an unattended agent
 ```
 
 Experimental. Checked on macOS by real launches of the file, git and host probes (`make test-sandbox-fence`), not yet by daily use, an interactive session or an agent run.
@@ -208,11 +211,12 @@ Differences from nono (the full table per operating system, with the network rul
 | | nono | fence, as built into ateam (the fork) | fence, upstream |
 |---|---|---|---|
 | Install | `nono` in `PATH` | Nothing | The `fence` command, for an exported profile |
-| A `read` inside a folder that stays excluded (`--read ~/.ssh/config`) | Opened | Opened, read-only. On Linux a listing of the folder shows the opened entries only | Stays closed: a denied folder is denied as a whole |
-| A `write` inside a folder that stays excluded | Opened | Opened | Stays closed |
-| `dev/go` (reads `~/Library/Application Support/go`, inside a folder `agent/secrets` excludes) | Works | Works | Go runs without your `go env -w` settings |
+| A read inside a folder that stays excluded (`--read ~/.ssh/config`) | Opened | Opened, read-only. On Linux a listing of the folder shows the opened entries only | Stays closed: a denied folder is denied as a whole |
+| A write inside a folder that stays excluded | Opened | Opened | Stays closed |
+| A write inside a path the write filter excludes | Refused by ateam: not checked | Opened: the deeper path wins | Not checked |
+| `dev/go` (reads `~/Library/Application Support/go`, inside a folder `sandbox/secrets` excludes) | Works | Works | Go runs without your `go env -w` settings |
 | The backend's own blocked reads | Lifted where the profile does not exclude | None: fence blocks no read on its own | Same as the fork |
-| Writes the backend refuses on its own | None left | In the working folder, at any depth: `.gitmodules`, `.mcp.json`, `.ripgreprc`, `.vscode/`, `.idea/`, shell startup files. In the home: shell startup files and `.gitconfig`. No setting lifts this; a `write` of one of them is an error | Same as the fork |
+| Writes the backend refuses on its own | None left | In the working folder, at any depth: `.gitmodules`, `.mcp.json`, `.ripgreprc`, `.vscode/`, `.idea/`, shell startup files. In the home: shell startup files and `.gitconfig`. No setting lifts this; a write include of one of them is an error | Same as the fork |
 | Writable besides the profile | nono's defaults | `/tmp/fence`, the per-user temporary folder, `~/.npm/_logs` | Same as the fork |
 | Readable besides the home | nono's defaults | The system folders, `/tmp`, `/opt` | Same as the fork |
 | Read-only paths | Raw Seatbelt rules added by ateam | fence's own write-deny rule, which also refuses the rename of the folders above | Same as the fork |
@@ -241,7 +245,7 @@ The Linux rows come from each tool's documentation, not from runs by ateam. Insi
 A profile can list command lines that a sandboxed command may have run with no sandbox, typed as they are or through `ateam outside-command -- COMMAND`: for a test that starts sandboxes itself, which cannot run inside one. Only the listed command lines run, word for word, and each request is logged.
 
 ```bash
-ateam chat --profile sandbox/fence,dev/go --outside-command "make test-sandbox @ unsandboxed"
+ateam chat --profile sandbox/fence/open,dev/go --outside-command "make test-sandbox @ unsandboxed"
 $ make test-sandbox                         # inside the session: runs outside
 $ make build                                # not listed: the real make, inside the sandbox
 $ ateam outside-command -- make test-sandbox        # the same request, asked for by name
@@ -255,21 +259,21 @@ A terminal multiplexer (tmux, Herdr, Rex) serves a control socket. A sandboxed c
 
 | What | How |
 |---|---|
-| The known folders: `~/.local/state/herdr-core`, `~/.config/herdr`, `~/.local/state/rex` (Rex on macOS is under `~/Library/Application Support`, closed already) | Excluded by the filter `system/multiplexers`, part of `agent/secrets` |
+| The known folders: `~/.local/state/herdr-core`, `~/.config/herdr`, `~/.local/state/rex` (Rex on macOS is under `~/Library/Application Support`, closed already) | Excluded by the profile `sandbox/secrets` |
 | tmux's folder, `/tmp/tmux-UID` | Excluded for every launch |
 | What the launch's environment names: the socket in `TMUX`, the folder under `TMUX_TMPDIR`, `HC_TERMINAL_SOCKET`, `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH`, `REX_SERVER`, `REX_RUNTIME_DIR` | Excluded for that launch |
 | Those variables, with `TMUX_PANE`, `HC_SCOPE`, `HC_TERMINAL_ID` and Rex's token `OSC7577_TOKEN` | Removed from the sandboxed command's environment |
 
 `--dry-run` and `ateam profile show` list the excluded places and the removed variables.
 
-To let a command drive a multiplexer, reopen it: name the excluded place, exactly, in `read`.
+To let a command drive a multiplexer, reopen it: name the excluded place, exactly, with `--read`, or in a profile's `read_filter`. For a place `sandbox/secrets` excludes that is an `override include` line; for a place ateam excludes itself (tmux's folder, what the environment names) a plain include is enough.
 
 ```bash
-ateam chat --profile sandbox/fence --read ~/.local/state/herdr-core
+ateam chat --profile sandbox/fence/open --read ~/.local/state/herdr-core
 ```
 
 - Its variables then stay, and the socket they name can be connected to (on macOS a socket needs a rule of its own; ateam writes it).
-- A wider `read` (`~/.local/state`) does not reopen it.
+- A wider read (`~/.local/state`) does not reopen it.
 - The other multiplexers stay closed.
 
 Limits:
@@ -284,9 +288,9 @@ Limits:
 - fence on Linux is experimental (checked by the probes on a desktop as a plain user and in a Debian container, 2026-11-23; an interactive shell only through a pseudo-terminal in the container; not yet with an agent run):
   - Needs `bwrap` and `socat`. When `bwrap` cannot create a network namespace (a Docker container without `NET_ADMIN`, a CI runner, AppArmor on Ubuntu 24.04), the launch is refused: fence would otherwise go on with the proxy variables as the only network rule.
   - The sandbox has a localhost of its own, as in a Docker container (Claude's built-in sandbox does the same on Linux). This machine's localhost is reached one listed port at a time (`--domain localhost:PORT`); plain `localhost` is refused there. A server started inside is reached from outside only when its port is listed (`--listen PORT`).
-  - **Unix sockets are not filtered.** A command can connect to any socket whose file it can see. `agent/secrets` hides the ones that control the machine: the per-user runtime folder `/run/user` (session bus, agents' sockets) and the sockets of Docker, containerd, podman, libvirt, snapd and the system D-Bus. Another socket in a readable place stays reachable: exclude its path. On macOS both backends refuse every socket connection.
+  - **Unix sockets are not filtered.** A command can connect to any socket whose file it can see. `sandbox/secrets` hides the ones that control the machine: the per-user runtime folder `/run/user` (session bus, agents' sockets) and the sockets of Docker, containerd, podman, libvirt, snapd and the system D-Bus. Another socket in a readable place stays reachable: exclude its path. On macOS both backends refuse every socket connection.
   - The project's `.ateam` is sealed: mounted read-only as a whole, with only its open entries writable (`runtime/`, `shared/`, `cache/`, created before the launch when missing). Nothing new can be created in it, so a command cannot plant `.ateam/profiles/x.hcl` or `.ateam/secrets.env`.
-  - **Elsewhere, a protected path that does not exist yet can be created.** fence closes a path with a mount, which needs the path to exist. This concerns a repository without a `.git/hooks` folder, and an `exclude` of a path in the working folder that is not there yet. ateam lists these paths on stderr at every launch (`NOT ENFORCED`) and in `--dry-run`. With `strict = true` on the container, the launch is refused instead.
+  - **Elsewhere, a protected path that does not exist yet can be created.** fence closes a path with a mount, which needs the path to exist. This concerns a repository without a `.git/hooks` folder, and an exclude (of either filter) of a path in the working folder that is not there yet. ateam lists these paths on stderr at every launch (`NOT ENFORCED`) and in `--dry-run`. With `strict = true` on the container, the launch is refused instead.
   - An excluded folder is seen as an empty one. Inside a writable folder a write into it succeeds and is thrown away at the end; the real folder is untouched.
 - macOS only. On Linux nono refuses a deny inside a grant; the launch is refused until ateam lists the home around the excluded paths.
 - The read-only rules use a nono profile key (`unsafe_macos_seatbelt_rules`) that nono's profile guide does not document.

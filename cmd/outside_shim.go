@@ -59,14 +59,17 @@ func checkShimTarget(policy *sandboxpolicy.Policy, outside *outsideBroker) error
 	if err != nil {
 		return err
 	}
-	rule, excluded := policy.Excluded(ateam)
-	if !excluded {
+	if policy.Readable(ateam) {
 		return nil
 	}
+	why := "no rule of the profile makes it readable"
+	if rule, excluded := policy.Excluded(ateam); excluded {
+		why = fmt.Sprintf("it is excluded by %s (%s)", rule.Path, rule.Source)
+	}
 	return fmt.Errorf("the outside commands of this launch (%s) are started through ateam, at %s,\n"+
-		"which the sandbox cannot read: it is excluded by %s (%s).\n"+
-		"Add `read = [%q]` to the profile (or --read), or install ateam outside that folder",
-		strings.Join(outside.names, ", "), ateam, rule.Path, rule.Source, ateam)
+		"which the sandbox cannot read: %s.\n"+
+		"Add the line %q to the profile's read_filter (or --read), or install ateam outside that folder",
+		strings.Join(outside.names, ", "), ateam, why, "include "+ateam)
 }
 
 // RunShim acts as a shim when this process was started under the name of

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/sandboxprobe"
 )
 
@@ -33,9 +34,15 @@ func TestBuiltinSecretsComeFromTheBinary(t *testing.T) {
 	launchFixture(t)
 	home, _ := os.UserHomeDir()
 	secrets := builtinSecrets()
-	for _, want := range []string{".ssh", ".aws", filepath.Join(".config", "gh")} {
+	for _, want := range []string{".ssh", ".aws", filepath.Join(".config", "gh"), "Documents", "Pictures", filepath.Join(".local", "state", "herdr-core")} {
 		if !slices.Contains(secrets, filepath.Join(home, want)) {
-			t.Errorf("the embedded %s filter misses ~/%s: %v", secretsFilter, want, secrets)
+			t.Errorf("the built-in profiles %v miss ~/%s: %v", secretsProfiles, want, secrets)
+		}
+	}
+	// Only the paths of the home: the others are no file of the user's.
+	for _, path := range secrets {
+		if !sandboxpolicy.Within(path, home) {
+			t.Errorf("%s is outside the home", path)
 		}
 	}
 }
@@ -141,7 +148,7 @@ func TestProbeStartSandboxRefusals(t *testing.T) {
 		t.Error("--start-sandbox with a profile that names no sandbox backend must be refused")
 	}
 	t.Setenv("ATEAM_IN_SANDBOX", "1")
-	_, err := probeLaunchPlan(&probeOptions{launch: launchFlags{profiles: []string{"sandbox/nono", "dev/go"}}})
+	_, err := probeLaunchPlan(&probeOptions{launch: launchFlags{profiles: []string{"sandbox/nono/open", "dev/go"}}})
 	if err == nil || !strings.Contains(err.Error(), "already inside") {
 		t.Errorf("--start-sandbox inside a sandbox: %v", err)
 	}

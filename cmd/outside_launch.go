@@ -160,7 +160,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 			o.places[entry.Where] = &outsidePlace{container: cc, docker: docker, workDir: o.workDir}
 			continue
 		default:
-			return fail("profile %s gives no sandbox and no container (container %q); name one that does (sandbox/nono, sandbox/fence), or write %q to run it with none",
+			return fail("profile %s gives no sandbox and no container (container %q); name one that does (sandbox/nono/open, sandbox/fence/open), or write %q to run it with none",
 				entry.Where, cc.Name, "@ "+broker.Unsandboxed)
 		}
 		policy, err := buildSandboxPolicy(cfg, prof, o.workDir, projectDir, ateamHome, nil, nil)

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 func loadLayer(t *testing.T, hcl string) (*Config, error) {
@@ -18,18 +20,24 @@ func loadLayer(t *testing.T, hcl string) (*Config, error) {
 func TestProfileUseAddsListsAndNearestScalarWins(t *testing.T) {
 	cfg, err := loadLayer(t, `
 profile "go" {
-  write = ["~/go/pkg"]
-  model = "sonnet"
+  write_filter = "~/go/pkg"
+  domains      = ["proxy.golang.org"]
+  model        = "sonnet"
 }
 profile "node" {
-  write = ["~/.npm", "~/go/pkg"]
-  model = "haiku"
+  write_filter = <<-EOF
+    ~/.npm
+    ~/go/pkg
+  EOF
+  domains = ["registry.npmjs.org", "proxy.golang.org"]
+  model   = "haiku"
 }
 profile "proj" {
-  use     = ["go", "node"]
-  write   = ["~/dotfiles"]
-  exclude = ["~/other"]
-  command = ["make", "test"]
+  use          = ["go", "node"]
+  write_filter = "~/dotfiles"
+  read_filter  = "exclude ~/other"
+  domains      = ["example.com"]
+  command      = ["make", "test"]
 }
 profile "pinned" {
   use   = ["proj"]
@@ -40,14 +48,33 @@ profile "pinned" {
 		t.Fatal(err)
 	}
 	proj := cfg.Profiles["proj"]
-	if want := []string{"~/go/pkg", "~/.npm", "~/dotfiles"}; !slices.Equal(proj.Write, want) {
-		t.Errorf("write = %v, want %v", proj.Write, want)
+	if want := []string{"proxy.golang.org", "registry.npmjs.org", "example.com"}; !slices.Equal(proj.Domains, want) {
+		t.Errorf("domains = %v, want %v", proj.Domains, want)
+	}
+	// A profile keeps its own filters: the library combines them with the
+	// filters of the profiles it uses.
+	if proj.WriteFilter != "~/dotfiles" || proj.ReadFilter != "exclude ~/other" || !slices.Equal(proj.FilterUses, []string{"proj"}) {
+		t.Errorf("filters: write %q, read %q, uses %v", proj.WriteFilter, proj.ReadFilter, proj.FilterUses)
+	}
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: proj.FilterUses}, "/work", "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var write []string
+	for _, r := range filters.Write {
+		write = append(write, r.Path+" "+r.Source)
+	}
+	if want := []string{"/home/u/dotfiles proj", "/home/u/go/pkg go", "/home/u/.npm node"}; !slices.Equal(write, want) {
+		t.Errorf("combined write filter = %v, want %v", write, want)
+	}
+	if len(filters.Read) != 1 || filters.Read[0].Include || filters.Read[0].Path != "/home/u/other" {
+		t.Errorf("combined read filter = %+v", filters.Read)
 	}
 	if proj.Model != "haiku" {
 		t.Errorf("model = %q, want the later use (haiku)", proj.Model)
 	}
-	if got := proj.EntryOrigin("write", "~/go/pkg"); got != "go" {
-		t.Errorf("origin of ~/go/pkg = %q, want go", got)
+	if got := proj.EntryOrigin("domains", "proxy.golang.org"); got != "go" {
+		t.Errorf("origin of proxy.golang.org = %q, want go", got)
 	}
 	if got := proj.Origin("model"); got != "node" {
 		t.Errorf("origin of model = %q, want node", got)
@@ -61,6 +88,60 @@ profile "pinned" {
 	}
 	if !pinned.HasPolicy() {
 		t.Error("pinned inherits a policy")
+	}
+}
+
+// A profile whose only rules are the filters of a profile it uses still
+// has a policy; one with empty filters has none.
+func TestHasPolicyFromFilters(t *testing.T) {
+	cfg, err := loadLayer(t, `
+profile "rules" { read_filter = "exclude ~/x" }
+profile "user"  { use = ["rules"] }
+profile "blank" {
+  read_filter  = "# nothing yet"
+  write_filter = ""
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"rules": true, "user": true, "blank": false} {
+		p := cfg.Profiles[name]
+		if p.HasPolicy() != want {
+			t.Errorf("%s: HasPolicy = %v, want %v", name, p.HasPolicy(), want)
+		}
+	}
+	composed, err := cfg.ComposeProfiles([]string{"blank", "user"}, ProfileConfig{})
+	if err != nil || !composed.HasPolicy() || !slices.Equal(composed.FilterUses, []string{"blank", "user"}) {
+		t.Errorf("composed: HasPolicy %v, uses %v, %v", composed.HasPolicy(), composed.FilterUses, err)
+	}
+}
+
+// The filters of every profile are checked when the configuration loads.
+func TestProfileFilterErrorsAtLoad(t *testing.T) {
+	for name, tc := range map[string]struct{ hcl, want string }{
+		"the old lists":             {`profile "a" { read = ["~/x"] }`, "read"},
+		"a root line":               {"profile \"a\" { read_filter = \"root ~\\nexclude ./x\" }", "no root line"},
+		"version 1":                 {"profile \"a\" { write_filter = \"version 1\\n/x\" }", "autoversion filter convert"},
+		"a type":                    {`profile "a" { read_filter = "exclude f:./.env" }`, "no f: or d: on a literal path"},
+		"a wildcard":                {`profile "a" { read_filter = "exclude ./**/.env" }`, "wildcard"},
+		"a contradiction":           {"profile \"a\" { read_filter = \"exclude ~/x\" }\nprofile \"b\" {\n  use = [\"a\"]\n  read_filter = \"~/x\"\n}", "contradiction"},
+		"read and write":            {"profile \"a\" {\n  read_filter = \"exclude ~/x\"\n  write_filter = \"~/x\"\n}", "the read filter excludes a path that the write filter includes"},
+		"a profile on use":          {"profile \"a\" {}\nprofile \"b\" { read_filter = \"use a\" }", "a is a profile"},
+		"a sibling's override":      {"profile \"a\" { write_filter = \"override include ~/.ssh\" }\nprofile \"b\" { use = [\"sandbox/secrets\", \"a\"] }", "contradiction"},
+		"over the agent's override": {"profile \"t/top\" {\n  use = [\"sandbox/nono/open\", \"agent/claude\"]\n  read_filter = \"exclude ~/Library/Keychains\"\n}", "contradiction"},
+		"a filter's name":           {"profile \"a\" {}\nfilter \"a\" { rules = \"version 2\\n~/x\" }", "name of a profile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadLayer(t, tc.hcl)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("want a load error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+	// Warnings do not stop the load.
+	if _, err := loadLayer(t, "profile \"a\" { read_filter = \"max-file-size 1M\\nexclude marker:x\\noverride include ~/y\" }"); err != nil {
+		t.Errorf("a filter with what a sandbox ignores must load: %v", err)
 	}
 }
 
@@ -80,7 +161,7 @@ func TestProfileUseErrors(t *testing.T) {
 }
 
 func TestFragmentProfileTakesDefaultAgentAndContainer(t *testing.T) {
-	cfg, err := loadLayer(t, `profile "go" { write = ["~/go/pkg"] }`)
+	cfg, err := loadLayer(t, `profile "go" { write_filter = "~/go/pkg" }`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +183,10 @@ func TestFragmentProfileTakesDefaultAgentAndContainer(t *testing.T) {
 
 func TestComposeProfilesFromFlags(t *testing.T) {
 	cfg, err := loadLayer(t, `
-profile "go" { write = ["~/go/pkg"] }
+profile "go" {
+  write_filter = "~/go/pkg"
+  domains      = ["proxy.golang.org"]
+}
 profile "docker2" {
   agent     = "claude"
   container = "docker"
@@ -111,15 +195,39 @@ profile "docker2" {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := cfg.ComposeProfiles([]string{"docker2", "go"}, ProfileConfig{Write: []string{"/tmp/x"}})
+	flag := sandboxpolicy.LaunchRule{Kind: sandboxpolicy.LaunchWrite, Path: "/tmp/x", Source: "command line", Flag: "--write /tmp/x"}
+	p, err := cfg.ComposeProfiles([]string{"docker2", "go"}, ProfileConfig{Extra: []sandboxpolicy.LaunchRule{flag}, Domains: []string{"example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Container != "docker" || !slices.Equal(p.Write, []string{"~/go/pkg", "/tmp/x"}) {
-		t.Errorf("got container %q write %v", p.Container, p.Write)
+	if p.Container != "docker" || !slices.Equal(p.Domains, []string{"proxy.golang.org", "example.com"}) {
+		t.Errorf("got container %q domains %v", p.Container, p.Domains)
 	}
-	if p.EntryOrigin("write", "/tmp/x") != "command line" {
-		t.Errorf("origin = %q", p.EntryOrigin("write", "/tmp/x"))
+	// The launch uses the filters of its profiles, and keeps its own
+	// rules beside them.
+	if !slices.Equal(p.FilterUses, []string{"docker2", "go"}) || !slices.Equal(p.Extra, []sandboxpolicy.LaunchRule{flag}) || p.ReadFilter+p.WriteFilter != "" {
+		t.Errorf("filter uses %v, extra %v, own filters %q %q", p.FilterUses, p.Extra, p.ReadFilter, p.WriteFilter)
+	}
+	if p.EntryOrigin("domains", "example.com") != "command line" {
+		t.Errorf("origin = %q", p.EntryOrigin("domains", "example.com"))
+	}
+	// The agent's own profile is used beneath the launch's.
+	withAgent := cfg.WithAgentProfile(p, "claude")
+	if !slices.Equal(withAgent.FilterUses, []string{"docker2", "go"}) || withAgent.FilterAgent != "agent/claude" || !withAgent.FilterAgentAdded || len(withAgent.Extra) != 1 {
+		t.Errorf("with the agent profile: uses %v, agent %q, extra %v", withAgent.FilterUses, withAgent.FilterAgent, withAgent.Extra)
+	}
+	// Listed by the user too: once, at the agent's level.
+	listed, err := cfg.ComposeProfiles([]string{"agent/claude", "go"}, ProfileConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withAgent = cfg.WithAgentProfile(listed, "claude"); !slices.Equal(withAgent.FilterUses, []string{"go"}) || withAgent.FilterAgent != "agent/claude" {
+		t.Errorf("listed and added: uses %v, agent %q", withAgent.FilterUses, withAgent.FilterAgent)
+	}
+	// A resolved profile knows its agent's profile without adding it.
+	resolved, _, _, err := cfg.ResolveComposed(listed)
+	if err != nil || resolved.FilterAgent != "agent/claude" || resolved.FilterAgentAdded {
+		t.Errorf("resolved: agent %q added %v, %v", resolved.FilterAgent, resolved.FilterAgentAdded, err)
 	}
 	if _, err := cfg.ComposeProfiles([]string{"nope"}, ProfileConfig{}); err == nil {
 		t.Error("an unknown profile must be an error")
@@ -149,65 +257,191 @@ func TestBuiltinSandboxProfilesCompose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := cfg.ComposeProfiles([]string{"sandbox/nono", "agent/claude", "dev/all"}, ProfileConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prof, _, cc, err := cfg.ResolveComposed(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cc.Type != ContainerTypeNono {
-		t.Errorf("container type = %q", cc.Type)
-	}
-	// The path lists are filters: the profiles name them.
-	for attr, want := range map[string]string{"read": "agent/secrets", "write": "dev/go-write", "domains": "api.anthropic.com"} {
-		list := map[string][]string{"read": prof.Read, "write": prof.Write, "domains": prof.Domains}[attr]
-		if !slices.Contains(list, want) {
-			t.Errorf("%s lacks %s", attr, want)
+	home, work := "/home/u", "/work/proj"
+	for _, backend := range []string{ContainerTypeNono, ContainerTypeFence} {
+		p, err := cfg.ComposeProfiles([]string{"sandbox/" + backend + "/open", "agent/claude", "dev/all"}, ProfileConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prof, _, cc, err := cfg.ResolveComposed(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cc.Type != backend {
+			t.Errorf("container type = %q", cc.Type)
+		}
+		if !slices.Contains(prof.Domains, "api.anthropic.com") {
+			t.Errorf("domains lack api.anthropic.com: %v", prof.Domains)
+		}
+		filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: prof.FilterUses, Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded}, work, home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		excluded, readable, writable := map[string]string{}, map[string]string{}, map[string]string{}
+		for _, r := range filters.Read {
+			if r.Include {
+				readable[r.Path] = r.Source
+			} else {
+				excluded[r.Path] = r.Source
+			}
+		}
+		for _, r := range filters.Write {
+			if !r.Include {
+				t.Errorf("no built-in write filter excludes: %+v", r)
+			}
+			writable[r.Path] = r.Source
+		}
+		for path, source := range map[string]string{
+			"/home/u/.ssh": "sandbox/secrets", "/home/u/.zsh_history": "sandbox/secrets",
+			"/home/u/Library/Application Support": "sandbox/secrets", "/home/u/.config/gh": "sandbox/secrets",
+			"/Volumes": "sandbox/secrets", "/run/user": "sandbox/secrets", "/var/run/docker.sock": "sandbox/secrets",
+			"/home/u/.local/state/herdr-core": "sandbox/secrets",
+			"/home/u/Documents":               "sandbox/private-files", "/home/u/Pictures": "sandbox/private-files",
+			"/home/u/Movies": "sandbox/private-files", "/home/u/Music": "sandbox/private-files",
+			"/home/u/Library/Mobile Documents": "sandbox/private-files", "/home/u/Library/Mail": "sandbox/private-files",
+			"/home/u/.thunderbird": "sandbox/private-files",
+		} {
+			if excluded[path] != source {
+				t.Errorf("%s: excluded by %q, want %q", path, excluded[path], source)
+			}
+		}
+		if readable["/home/u/Library/Application Support/go"] != "dev/go" {
+			t.Errorf("readable = %v", readable)
+		}
+		for path, source := range map[string]string{
+			"/home/u/.claude": "agent/claude", "/home/u/go/pkg": "dev/go", "/home/u/.npm": "dev/node",
+			"/home/u/.cargo/registry": "dev/rust", "/home/u/.cache/uv": "dev/python", "/home/u/.cache/deno": "dev/deno",
+			// Claude's override opens the login keychain, which
+			// sandbox/secrets excludes by the same path.
+			"/home/u/Library/Keychains": "agent/claude",
+		} {
+			if writable[path] != source {
+				t.Errorf("%s: writable by %q, want %q", path, writable[path], source)
+			}
+		}
+		if _, closed := excluded["/home/u/Library/Keychains"]; closed {
+			t.Error("the keychain folder is still excluded with agent/claude")
+		}
+		if len(filters.Warnings) != 0 {
+			t.Errorf("the built-in profiles draw warnings: %v", filters.Warnings)
 		}
 	}
-	if got := prof.EntryOrigin("read", "agent/secrets"); got != "agent/secrets" {
-		t.Errorf("origin of the agent/secrets filter = %q", got)
+	// Without Claude's profile the keychains stay closed, and the built-in
+	// profiles use no named filter.
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/nono/open"}}, work, home)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range []string{"agent/secrets", "system/removable", "system/sockets", "agent/claude-write", "dev/go-write", "dev/node-write"} {
-		if cfg.Filters[name] == "" {
-			t.Errorf("embedded filter %q is missing", name)
+	if !slices.ContainsFunc(filters.Read, func(r sandboxpolicy.FilterRule) bool { return !r.Include && r.Path == "/home/u/Library/Keychains" }) {
+		t.Error("sandbox/secrets must exclude the keychains")
+	}
+	if len(cfg.Filters) != 0 {
+		t.Errorf("built-in named filters: %v", cfg.Filters)
+	}
+	for _, gone := range []string{"sandbox/" + ContainerTypeNono, "sandbox/" + ContainerTypeFence, "agent/secrets"} {
+		if _, ok := cfg.Profiles[gone]; ok {
+			t.Errorf("profile %q is still there", gone)
 		}
 	}
 }
 
-// A filter file in a layer replaces an embedded one of the same name, and
-// a filter block in the layer's ateam.hcl replaces the file.
+// A profile redeclared in a later layer replaces the attributes it
+// writes: a user's sandbox/private-files replaces the built-in list as a
+// whole, for every profile that uses it.
+func TestLayerReplacesPrivateFiles(t *testing.T) {
+	cfg, err := loadLayer(t, `profile "sandbox/private-files" { read_filter = "exclude ~/Private" }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}}, "/work", "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var private []string
+	for _, r := range filters.Read {
+		if r.Source == "sandbox/private-files" {
+			private = append(private, r.Path)
+		}
+	}
+	if !slices.Equal(private, []string{"/home/u/Private"}) {
+		t.Errorf("private files = %v", private)
+	}
+	if !slices.ContainsFunc(filters.Read, func(r sandboxpolicy.FilterRule) bool { return r.Path == "/home/u/.ssh" }) {
+		t.Error("sandbox/secrets is left as it is")
+	}
+}
+
+// The nearer layer wins per attribute, and an empty string is a set value:
+// a project layer redeclares the secrets, and clears the private files.
+func TestProjectLayerRedeclaresBuiltinLists(t *testing.T) {
+	user, project := t.TempDir(), t.TempDir()
+	writeLayer(t, user, `profile "sandbox/private-files" { read_filter = "exclude ~/Private" }`)
+	writeLayer(t, project, `
+profile "sandbox/secrets" {
+  read_filter = <<-EOF
+    exclude ~/.ssh
+    exclude ./.env
+  EOF
+}
+profile "sandbox/private-files" { read_filter = "" }
+`)
+	cfg, err := Load([]string{user, project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.Profiles["sandbox/private-files"]; p.ReadFilter != "" || p.HasPolicy() {
+		t.Errorf("an empty read_filter in the nearer layer clears the list: %q", p.ReadFilter)
+	}
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}}, "/work", "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range filters.Read {
+		got = append(got, r.Written+" "+r.Source)
+	}
+	if want := []string{"exclude ~/.ssh sandbox/secrets", "exclude ./.env sandbox/secrets"}; !slices.Equal(got, want) {
+		t.Errorf("read filter = %v, want %v", got, want)
+	}
+	// With the built-in secrets gone, Claude's override of the keychain
+	// folder replaces nothing: it says so.
+	filters, err = cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}, Agent: "agent/claude", AddAgent: true}, "/work", "/home/u")
+	if err != nil || len(filters.Warnings) != 1 || !strings.Contains(filters.Warnings[0], "write_filter of profile agent/claude, line") || !strings.Contains(filters.Warnings[0], "overrides-nothing") {
+		t.Errorf("warnings = %v, %v", filters.Warnings, err)
+	}
+}
+
+// A filter file of a layer is a named filter, and a filter block in the
+// layer's ateam.hcl replaces the file of the same name.
 func TestLayerFilterFilesOverride(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "filters", "dev"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
-		"dev/go-write.filter": "version 1\n/mygo\n",
-		"dev/mine.filter":     "version 1\n/mine\n",
+		"dev/caches.filter": "version 2\n~/mygo\n",
+		"dev/mine.filter":   "version 2\n~/mine\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, "filters", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeLayer(t, dir, "filter \"dev/mine\" {\n  rules = \"version 1\\n/block\\n\"\n}\n")
+	writeLayer(t, dir, "filter \"dev/mine\" {\n  rules = \"version 2\\n~/block\\n\"\n}\n")
 	cfg, err := Load([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(cfg.Filters["dev/go-write"], "/mygo") {
-		t.Errorf("the layer's file must replace the embedded filter: %q", cfg.Filters["dev/go-write"])
+	if !strings.Contains(cfg.Filters["dev/caches"], "~/mygo") {
+		t.Errorf("the layer's file is a named filter: %q", cfg.Filters["dev/caches"])
 	}
-	if !strings.Contains(cfg.Filters["dev/mine"], "/block") {
+	if !strings.Contains(cfg.Filters["dev/mine"], "~/block") {
 		t.Errorf("the filter block must replace the layer's file: %q", cfg.Filters["dev/mine"])
 	}
 }
 
 func TestFilterBlocks(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "secrets.filter"), []byte("version 1\nroot ~\nexclude /.ssh\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "secrets.filter"), []byte("version 2\nexclude ~/.ssh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeLayer(t, dir, `
@@ -216,28 +450,37 @@ filter "my/secrets" {
 }
 filter "my/go-write" {
   rules = <<-EOF
-    version 1
-    /go/pkg
+    version 2
+    ~/go/pkg
   EOF
 }
 profile "p" {
-  read  = ["my/secrets"]
-  write = ["my/go-write", "~/x"]
+  read_filter = "use my/secrets"
+  write_filter = <<-EOF
+    use my/go-write
+    ~/x
+  EOF
 }
 `)
 	cfg, err := Load([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(cfg.Filters["my/secrets"], "exclude /.ssh") || !strings.Contains(cfg.Filters["my/go-write"], "/go/pkg") {
+	if !strings.Contains(cfg.Filters["my/secrets"], "exclude ~/.ssh") || !strings.Contains(cfg.Filters["my/go-write"], "~/go/pkg") {
 		t.Errorf("filters = %v", cfg.Filters)
+	}
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"p"}}, "/work", "/home/u")
+	if err != nil || len(filters.Read) != 1 || filters.Read[0].Source != "filter my/secrets" || len(filters.Write) != 2 {
+		t.Errorf("the profile's filters use the named ones: %+v, %v", filters, err)
 	}
 
 	for name, tc := range map[string]struct{ hcl, want string }{
-		"both":     {"filter \"f\" {\n  file = \"a\"\n  rules = \"version 1\"\n}", "one of file or rules"},
+		"both":     {"filter \"f\" {\n  file = \"a\"\n  rules = \"version 2\"\n}", "one of file or rules"},
 		"neither":  {`filter "f" {}`, "one of file or rules"},
 		"missing":  {`filter "f" { file = "nope.filter" }`, "nope.filter"},
-		"wildcard": {`filter "f" { rules = "version 1\nexclude /**/*.pem\n" }`, "not one path"},
+		"wildcard": {`filter "f" { rules = "version 2\nexclude ./**/*.pem\n" }`, "wildcard"},
+		"version1": {`filter "f" { rules = "version 1\nexclude /x\n" }`, "autoversion filter convert"},
+		"no line":  {`filter "f" { rules = "exclude ~/x\n" }`, "starts with `version 2`"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loadLayer(t, tc.hcl)

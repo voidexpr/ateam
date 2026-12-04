@@ -17,6 +17,7 @@ import (
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
+	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/secret"
 )
 
@@ -209,7 +210,7 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 }
 
 // agentLabelPrefix marks an agent in a runner's stamped profile: "a:codex"
-// for an agent shorthand, "sandbox/fence+a:codex" for an agent the command
+// for an agent shorthand, "sandbox/fence/open+a:codex" for an agent the command
 // line put on top of a profile.
 const agentLabelPrefix = "a:"
 
@@ -621,7 +622,7 @@ func rejectUnenforcedPolicy(prof *runtime.ProfileConfig, cc *runtime.ContainerCo
 	if cc.EnforcesPolicy() {
 		return nil
 	}
-	return fmt.Errorf("profile %q sets read, write, exclude or domains, which its container enforces none of; add a sandbox backend (use = [\"sandbox/nono\"] or [\"sandbox/fence\"])", label)
+	return fmt.Errorf("profile %q sets a read or write filter or domains, which its container enforces none of; add a sandbox backend (use = [\"sandbox/nono/open\"] or [\"sandbox/fence/open\"])", label)
 }
 
 // sandboxProfileSeq numbers the backend profiles one process writes: a
@@ -635,21 +636,39 @@ var sandboxProfileSeq atomic.Int64
 // needs: its config directory, its output folder, the agent's rw_paths
 // and ro_paths, and the project's sandbox_extra.
 func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig) (container.Container, error) {
+	return buildSandboxContainerFrom(env, rtCfg, prof, unattendedProfile(env, rtCfg, prof, ac), cc)
+}
+
+// unattendedProfile is the profile of an unattended run with what the run
+// needs on top: the agent's own profile, used above the others, and the
+// paths ateam's configuration gives. Each path is an override line of the
+// run's own filters, as a command-line flag is: it replaces the opposite
+// rule a profile wrote on exactly that path, and what it replaces is said.
+func unattendedProfile(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig) runtime.ProfileConfig {
 	composed := rtCfg.WithAgentProfile(*prof, ac.TypeName())
-	composed.Write = append(composed.Write, ac.RWPaths...)
-	composed.Read = append(composed.Read, ac.ROPaths...)
+	add := func(kind, source string, paths ...string) {
+		for _, path := range paths {
+			composed.Extra = append(composed.Extra, extraRule(kind, path, source))
+		}
+	}
+	add(sandboxpolicy.LaunchWrite, "agent "+ac.Name+", rw_paths", ac.RWPaths...)
+	add(sandboxpolicy.LaunchRead, "agent "+ac.Name+", ro_paths", ac.ROPaths...)
 	if stateDir := env.StateDir(); stateDir != "" {
-		composed.Write = append(composed.Write, filepath.Join(stateDir, "runtime"))
+		add(sandboxpolicy.LaunchWrite, "the run's output folder", filepath.Join(stateDir, "runtime"))
 		if dir := configDirGrant(ac.ConfigDir, stateDir); dir != "" {
-			composed.Write = append(composed.Write, dir)
+			add(sandboxpolicy.LaunchWrite, "agent "+ac.Name+", config_dir", dir)
 		}
 	}
 	if env.Config != nil {
 		extra := env.Config.SandboxExtra
-		composed.Write = append(composed.Write, extra.AllowWrite...)
-		composed.Read = append(composed.Read, extra.AllowRead...)
+		add(sandboxpolicy.LaunchWrite, "sandbox_extra allow_write", extra.AllowWrite...)
+		add(sandboxpolicy.LaunchRead, "sandbox_extra allow_read", extra.AllowRead...)
 		composed.Domains = append(composed.Domains, extra.AllowDomains...)
 	}
+	return composed
+}
+
+func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, composed runtime.ProfileConfig, cc *runtime.ContainerConfig) (container.Container, error) {
 	list, err := outsideCommands(&composed)
 	if err != nil {
 		return nil, err
@@ -662,6 +681,7 @@ func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	if err != nil {
 		return nil, err
 	}
+	warnFilters(os.Stderr, policy)
 	for _, warning := range outsideWarnings(list, policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}

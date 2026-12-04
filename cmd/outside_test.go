@@ -61,7 +61,7 @@ func TestOutsideCommandsOfALaunch(t *testing.T) {
   outside_commands = ["true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed"]
 }
 profile "dev" {
-  use = ["sandbox/fence", "tests"]
+  use = ["sandbox/fence/open", "tests"]
   outside_commands = ["true @ unsandboxed", "env @ unsandboxed"]
 }
 `
@@ -192,15 +192,15 @@ func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
 	needFence(t)
 	work := launchFixture(t)
 	shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/fence"}, ruleFlags: ruleFlags{
+	f := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{
 		exclude: []string{"/etc/hosts"},
-		outside: []string{"hosts => cat /etc/hosts @ sandbox/fence,dev/go", "env * @ sandbox/fence,dev/go", "true @ unsandboxed"},
+		outside: []string{"hosts => cat /etc/hosts @ sandbox/fence/open,dev/go", "env * @ sandbox/fence/open,dev/go", "true @ unsandboxed"},
 	}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	place := plan.broker.places["sandbox/fence,dev/go"]
+	place := plan.broker.places["sandbox/fence/open,dev/go"]
 	if len(plan.broker.places) != 1 || place == nil {
 		t.Fatalf("places = %v", plan.broker.places)
 	}
@@ -213,7 +213,7 @@ func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
 	}
 	var out bytes.Buffer
 	plan.describe(&out)
-	if !strings.Contains(out.String(), "outside in sandbox/fence,dev/go: a fence sandbox of its own") {
+	if !strings.Contains(out.String(), "outside in sandbox/fence/open,dev/go: a fence sandbox of its own") {
 		t.Errorf("the launch does not show the place:\n%s", out.String())
 	}
 
