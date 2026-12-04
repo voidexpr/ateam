@@ -601,8 +601,6 @@ else of the profile. That is the behaviour wanted.
 - The git option: the last stage. Two needs: reach the `.git` of a
   parent folder or of a worktree's repository; keep hooks from running
   or being written.
-- What `native` gives under each backend, and the other probes listed
-  above (renames, rule and mount limits).
 - targy: how it compares its copy of the agent read rules with ateam's.
 
 ## Sandbox profiles: native and open (decided 2026-12-03)
@@ -653,3 +651,25 @@ To do before the docs can say what `native` gives:
 - Measure what each backend grants with nothing added (the probes
   listed above). What fence does without the deny-reads setting was not
   checked.
+
+## When the probes run (decided 2026-12-03)
+
+They are measurements on real backends, run from a normal terminal with
+ateam's probe commands. Each is added to the probe suite, so it can be
+repeated after a nono or fence upgrade, and its result goes into
+`SANDBOX_DIFFERENCES.md`.
+
+At the start of the stage that introduces `native` and `open`, before
+its code is written:
+- what nono and fence grant with nothing added by ateam. It decides what
+  the docs of `native` say and what `open` has to add;
+- whether Claude starts from `native` plus `agent/claude`, and what else
+  it needs readable (its binary, toolchains, `~/.gitconfig`).
+
+At the start of the wildcard stage:
+- how many rules (macOS) or mounts (Linux) a backend accepts: runs with
+  500 and 5,000 paths. The result limits (100, 500) are below that; the
+  run confirms they are safe;
+- whether renaming a folder above a closed path moves it out from under
+  its rule, on nono macOS. If it does, ateam pins the folders above each
+  expanded exclude, as it does for read-only paths.
