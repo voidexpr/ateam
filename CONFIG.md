@@ -1074,7 +1074,15 @@ profile "mine" {
 ```
 
 - Under `open` these read rules change nothing, since the home is readable: a built-in profile's include inside a wider include of the launch is listed by `ateam profile show` and not sent to the backend.
+- **The files the global git configuration includes.** git stops on an included file it cannot reach. So when the rules of a launch make `~/.gitconfig` or `~/.config/git/config` readable, ateam reads their `include.path` and `includeIf.*.path` lines at launch (every `includeIf`, whatever its condition) and makes each named file readable, as an exact path. The launch lists each one: `readable PATH (git: included by ~/.gitconfig, line 13)`.
+  - Followed: `~/` and paths relative to the including file; a link, as for any grant; nested includes, three levels, no cycle.
+  - Not followed: a repository's `.git/config`, the system configuration, the `GIT_CONFIG_*` variables. Never a write grant, never the folder of an included file. ateam reads the files itself and runs nothing.
+  - A file an exclude covers (under `~/.ssh`, a private folder), or one nono blocks on its own, stays closed: a WARNING names it and the line. A file that does not exist is skipped.
+  - A configuration file the launch makes writable is not followed, with a WARNING: a command could have written its include lines.
+  - Under `open` nothing is added: the home is readable already.
+  - A stopgap until git is a capability ([plans/feature_capability_git.md](plans/feature_capability_git.md)).
 - **A path written through a symbolic link** (`~/.claude` a link into a synced folder, `~/.gitconfig` a link into `~/dotfiles`). A grant is held where the path really is. With the home closed the link itself could not be read, so nothing could follow the name. The launch therefore lets a command read each link on the way, as an entry only (`link` lines of the summary), never the folder that holds it; one an exclude covers stays closed. On macOS under both backends. ateam-fence on Linux cannot: fence mounts a path where it really is, so the path is reachable by its real name only, and the launch says so.
+- Run on macOS, 2026-12-04 (suites `project` and `project-agent`): under both backends the working folder is readable and writable, the home is closed, `~/.claude` is writable through its link, Claude starts (`2.1.337`), `claude doctor` exits 0 and Codex starts. One failure, under nono: git stopped on a file `~/.gitconfig` includes (`unable to access '~/.gitconfig-...'`), which the rule above now opens; that fix is not run on macOS yet.
 - To find what is still missing: `make test-sandbox` runs the suite `project-agent`, which starts the agent and prints the paths the sandbox refused (nono's own summary and its `Fix flags` line; under ateam-fence on macOS, from the system log).
 
 A tuned profile starts from the closed starting point and adds what it needs:

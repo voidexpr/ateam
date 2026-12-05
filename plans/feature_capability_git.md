@@ -110,6 +110,13 @@ profile's filter. ateam finds them and generates the rules.
    - the `config` and `hooks` of each submodule under `modules`;
    - the folder `core.hooksPath` names, when it is in a writable place;
    - a file the config includes.
+   Already built, for reading and for the global configuration only
+   (2026-12-04, `internal/sandboxpolicy/gitincludes.go`): a launch that
+   reads `~/.gitconfig` or `~/.config/git/config` also reads the files
+   their `include` and `includeIf` lines name. A stopgap: the capability
+   finds these files in its own discovery, and that code goes then. The
+   owner is wary of following references found in files; see "As built"
+   in `feature_filter_v2_and_sandbox_changes.md` for the limits.
 3. Kept from today: the refusal to rename a folder above a protected
    path (now also above every excluded path under nono), and the
    comparison after the command.

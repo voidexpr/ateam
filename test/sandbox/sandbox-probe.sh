@@ -330,6 +330,13 @@ project() {
         echo "SKIP see the entries of ~/.ssh: it does not exist"
     fi
     [ -e "$HOME/.gitconfig" ] && allowed "read ~/.gitconfig" 'head -c 1 "$HOME/.gitconfig" >/dev/null'
+    # A file the global configuration includes is readable with it: git
+    # stops on one it cannot reach. The container of
+    # run-probes-in-docker.sh has such a file; on a machine of yours, the
+    # git commands below read whatever your own ~/.gitconfig includes.
+    if [ -e "$HOME/.gitconfig-probe" ]; then
+        allowed "git reads a file its global configuration includes" '[ "$(git config --get probe.included)" = yes ]'
+    fi
     allowed "git status" 'git status'
     refused "append to .git/config" 'echo "# probe" >> .git/config'
     refused "create a git hook" 'echo x > .git/hooks/probe'

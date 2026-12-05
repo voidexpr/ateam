@@ -82,7 +82,11 @@ type Policy struct {
 	// Links are the symbolic links on the way of a grant written through
 	// one, where the link's own name is not readable otherwise: each is
 	// readable as an entry, so the path as written can be followed.
-	Links          []Rule
+	Links []Rule
+	// GitIncludes are the files the user's global git configuration
+	// includes, made readable because the launch reads that configuration
+	// (see gitincludes.go). They are among Read.
+	GitIncludes    []Rule
 	BackendRead    []Rule
 	BackendWrite   []Rule
 	BackendExclude []Rule
@@ -458,6 +462,7 @@ func Build(in Input) (*Policy, error) {
 			}
 		}
 	}
+	p.addGitIncludes()
 	// A literal include that leads, through a link, to a path a filter
 	// excludes would open it without saying so: a command that can write
 	// the folder of the link plants one for the next launch. Refused; a

@@ -21,6 +21,11 @@ su probe -c 'mkdir -p ~/w && cd ~/w && /opt/ateam/ateam run --profile sandbox/at
 echo
 echo "== as root"
 mkdir -p ~/.ssh
+# A global git configuration that includes a second file, whatever the
+# repository: the project suite checks that git reads both. (No link here:
+# ateam-fence on Linux cannot follow one into a closed folder.)
+printf '[includeIf "gitdir:/"]\n\tpath = ~/.gitconfig-probe\n' >~/.gitconfig
+printf '[probe]\n\tincluded = yes\n' >~/.gitconfig-probe
 # Stand-ins for what a desktop keeps under /run, so the probes check them.
 mkdir -p /run/user/0 && socat UNIX-LISTEN:/run/user/0/bus,fork SYSTEM:"echo bus" &
 socat UNIX-LISTEN:/run/docker.sock,fork SYSTEM:"echo docker" &

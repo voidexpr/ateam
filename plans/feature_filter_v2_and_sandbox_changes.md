@@ -584,9 +584,37 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
 - Probes: `project` (judged) and `project-agent` (not judged; prints the
   refused paths).
 
+### Fourth macOS run (2026-12-04, at `a344d1c`) and git's includes
+
+- `project` and `project-agent`, both backends: the link fix works
+  (`~/.claude` writable through its link, the linked `--read` and
+  `--write` checks pass), Claude starts (2.1.337), `claude doctor` exits
+  0, Codex starts.
+- One failure: nono `project`, 22 passed and 3 failed, all git:
+  `unable to access '~/.gitconfig-...'`. The owner's `~/.gitconfig` has
+  `includeIf` lines naming two files, each a link. Under ateam-fence git
+  passed: metadata reads are allowed everywhere there.
+- Built for it, as a stopgap until git is a capability
+  (`feature_capability_git.md`): when a launch reads the global git
+  configuration, ateam reads its `include.path` and `includeIf.*.path`
+  lines and makes each named file readable, as an exact path, listed at
+  launch.
+  - The owner's concern: following references found in files, like
+    following links, is a cheap way out of a sandbox when a sandboxed
+    command can choose the reference. Here it cannot: no built-in
+    profile makes `~/.gitconfig` or `~/.config/git` writable, fence
+    refuses writes to `~/.gitconfig` on its own, and a configuration
+    file a launch does make writable is not followed, with a warning.
+    The limit that stays: a file made writable in one launch is followed
+    in a later launch that does not make it writable.
+  - Kept narrow: reading only; only `~/.gitconfig` and
+    `~/.config/git/config`; three levels; a plain grant, so an exclude
+    (or a block of nono's own) keeps the file closed, with a warning;
+    ateam parses the files itself and runs nothing.
+
 ### Not run
 
-- `project` and `project-agent` on macOS.
+- The git include rule on macOS.
 
 - A profile tuned from `sandbox/nono` or `sandbox/ateam-fence` with an
   agent.
