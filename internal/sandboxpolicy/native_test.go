@@ -92,12 +92,11 @@ func TestNativeGrantsNothing(t *testing.T) {
 	}
 }
 
-// A profile that grants only the working folder: with a read include,
-// ateam decides what is readable, and the rest of the home is closed
-// under both backends.
+// A profile that grants only the working folder over the closed starting
+// point: the rest of the home is closed under both backends.
 func TestGrantsOnlyTheWorkingFolder(t *testing.T) {
 	in := testInput(t)
-	in.native = true
+	in.closed = true
 	if err := os.MkdirAll(filepath.Join(in.WorkDir, ".git", "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +157,8 @@ func TestGrantsOnlyTheWorkingFolder(t *testing.T) {
 	if cfg, err = RenderFence(p, "darwin"); err != nil || len(cfg.Filesystem.AllowWrite) != 0 || !cfg.Filesystem.DefaultDenyRead {
 		t.Errorf("fence, read only: %+v, %v", cfg, err)
 	}
-	// Writable with no read include: reading stays the backend's.
+	// Writable with no "exclude /": reading stays the backend's.
+	in.closed, in.native = false, true
 	in.Read, in.Write = nil, []string{"."}
 	if p, err = in.build(); err != nil || p.DecidesRead || !p.Readable(filepath.Join(in.WorkDir, "x")) {
 		t.Errorf("write only: %+v, %v", p, err)

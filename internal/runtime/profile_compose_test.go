@@ -338,7 +338,7 @@ func TestBuiltinSandboxProfilesCompose(t *testing.T) {
 	if len(cfg.Filters) != 0 {
 		t.Errorf("built-in named filters: %v", cfg.Filters)
 	}
-	for _, gone := range []string{"sandbox/" + ContainerTypeNono, "sandbox/" + ContainerTypeFence, "agent/secrets"} {
+	for _, gone := range []string{"sandbox/fence", "sandbox/fence/open", "agent/secrets"} {
 		if _, ok := cfg.Profiles[gone]; ok {
 			t.Errorf("profile %q is still there", gone)
 		}
@@ -353,7 +353,7 @@ func TestLayerReplacesPrivateFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}}, "/work", "/home/u")
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/ateam-fence/open"}}, "/work", "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ profile "sandbox/private-files" { read_filter = "" }
 	if p := cfg.Profiles["sandbox/private-files"]; p.ReadFilter != "" || p.HasPolicy() {
 		t.Errorf("an empty read_filter in the nearer layer clears the list: %q", p.ReadFilter)
 	}
-	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}}, "/work", "/home/u")
+	filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/ateam-fence/open"}}, "/work", "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,12 +400,12 @@ profile "sandbox/private-files" { read_filter = "" }
 	for _, r := range filters.Read {
 		got = append(got, r.Written+" "+r.Source)
 	}
-	if want := []string{"include ~ sandbox/fence/open", "exclude ~/.ssh sandbox/secrets", "exclude ./.env sandbox/secrets"}; !slices.Equal(got, want) {
+	if want := []string{"include ~ sandbox/ateam-fence/open", "exclude ~/.ssh sandbox/secrets", "exclude ./.env sandbox/secrets"}; !slices.Equal(got, want) {
 		t.Errorf("read filter = %v, want %v", got, want)
 	}
 	// With the built-in secrets gone, Claude's override of the keychain
 	// folder replaces nothing: it says so.
-	filters, err = cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/fence/open"}, Agent: "agent/claude", AddAgent: true}, "/work", "/home/u")
+	filters, err = cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/ateam-fence/open"}, Agent: "agent/claude", AddAgent: true}, "/work", "/home/u")
 	if err != nil || len(filters.Warnings) != 1 || !strings.Contains(filters.Warnings[0], "write_filter of profile agent/claude, line") || !strings.Contains(filters.Warnings[0], "overrides-nothing") {
 		t.Errorf("warnings = %v, %v", filters.Warnings, err)
 	}

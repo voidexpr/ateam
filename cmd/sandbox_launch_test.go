@@ -233,7 +233,7 @@ func TestPlanLaunchFence(t *testing.T) {
 	}
 	work := launchFixture(t)
 	home := os.Getenv("HOME")
-	f := &launchFlags{profiles: []string{"sandbox/fence/open", "dev/rust"}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "dev/rust"}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -242,11 +242,20 @@ func TestPlanLaunchFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same rules, each backend's open profile naming its own.
+	// The same rules, each backend's open profile naming its own; what
+	// each backend does on its own is not the same, and is no rule sent.
 	nono.policy.Name, nono.policy.Backend = plan.policy.Name, plan.policy.Backend
+	if plan.policy.ReadRootBy != "sandbox/ateam-fence" || nono.policy.ReadRootBy != "sandbox/nono" || len(plan.policy.BackendRead) == 0 || len(nono.policy.BackendExclude) == 0 {
+		t.Errorf("the rule on / and the backends' own rules: %q %q", plan.policy.ReadRootBy, nono.policy.ReadRootBy)
+	}
+	for _, p := range []*sandboxpolicy.Policy{plan.policy, nono.policy} {
+		p.ReadRootBy, p.BackendRead, p.BackendWrite, p.BackendExclude, p.Stamps, p.Replaced = "", nil, nil, nil, nil, nil
+		// A rule nono's native profile holds too keeps its place there.
+		slices.SortFunc(p.Exclude, func(a, b sandboxpolicy.Rule) int { return strings.Compare(a.Path, b.Path) })
+	}
 	for _, rules := range [][]sandboxpolicy.Rule{nono.policy.Read, nono.policy.Write} {
 		for i := range rules {
-			rules[i].Source = strings.Replace(rules[i].Source, "sandbox/nono/open", "sandbox/fence/open", 1)
+			rules[i].Source = strings.Replace(rules[i].Source, "sandbox/nono/open", "sandbox/ateam-fence/open", 1)
 		}
 	}
 	if plan.container.Type != runtime.ContainerTypeFence || !reflect.DeepEqual(plan.policy, nono.policy) {
@@ -275,7 +284,7 @@ func TestPlanLaunchFence(t *testing.T) {
 	// dev/go reads the Go settings inside the excluded
 	// ~/Library/Application Support: a read carve-out, which the fork of
 	// fence ateam builds with expresses and confirms.
-	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence/open", "dev/go"}}, modeRun, []string{"true"})
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open", "dev/go"}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +294,7 @@ func TestPlanLaunchFence(t *testing.T) {
 
 	// A write inside a folder that stays excluded: a write carve-out,
 	// which fence confirms too (macOS).
-	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{write: []string{"~/.ssh/known_hosts"}}}, modeRun, []string{"true"})
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{write: []string{"~/.ssh/known_hosts"}}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +311,7 @@ func TestCheckFenceConfigRefusesWhatFenceNeverWrites(t *testing.T) {
 	}
 	launchFixture(t)
 	home := os.Getenv("HOME")
-	f := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{write: []string{"~/.gitconfig"}}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{write: []string{"~/.gitconfig"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +347,7 @@ func TestBuildFenceContainerForUnattendedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, err := cfg.ComposeProfiles([]string{"sandbox/fence/open", "dev/rust"}, runtime.ProfileConfig{})
+	composed, err := cfg.ComposeProfiles([]string{"sandbox/ateam-fence/open", "dev/rust"}, runtime.ProfileConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +466,7 @@ profile "net/db" {
   deny_domains = ["telemetry.example.com"]
 }
 profile "withdb" {
-  use = ["sandbox/fence/open", "net/db"]
+  use = ["sandbox/ateam-fence/open", "net/db"]
 }
 `
 	if err := os.WriteFile(file, []byte(hcl), 0o600); err != nil {
@@ -470,7 +479,7 @@ profile "withdb" {
 	if prof := cfg.Profiles["withdb"]; prof.EntryOrigin("deny_domains", "telemetry.example.com") != "net/db" || !prof.HasPolicy() {
 		t.Errorf("deny_domains composes through use, with its origin: %+v", prof)
 	}
-	f := &launchFlags{profiles: []string{"sandbox/fence/open", "net/db", file}, ruleFlags: ruleFlags{domains: []string{"example.com"}, denied: []string{"ads.example.com"}}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "net/db", file}, ruleFlags: ruleFlags{domains: []string{"example.com"}, denied: []string{"ads.example.com"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -498,12 +507,12 @@ func TestScratchRunKeepsSandboxBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prof, ac, cc, err := cfg.ResolveProfile("sandbox/fence/open")
+	prof, ac, cc, err := cfg.ResolveProfile("sandbox/ateam-fence/open")
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := &root.ResolvedEnv{HomeDir: os.Getenv(runtime.HomeEnv), WorkDir: work}
-	r, _, err := buildRunnerFromBlocks(env, cfg, prof, ac, cc, "sandbox/fence/open", "", true, "", false)
+	r, _, err := buildRunnerFromBlocks(env, cfg, prof, ac, cc, "sandbox/ateam-fence/open", "", true, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,38 +568,38 @@ func TestResolveRunProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prof, _, cc, label, err := resolveRunProfile(cfg, "sandbox/fence/open", noRules)
-	if err != nil || label != "sandbox/fence/open" || prof.Name != "sandbox/fence/open" || !cc.EnforcesPolicy() {
+	prof, _, cc, label, err := resolveRunProfile(cfg, "sandbox/ateam-fence/open", noRules)
+	if err != nil || label != "sandbox/ateam-fence/open" || prof.Name != "sandbox/ateam-fence/open" || !cc.EnforcesPolicy() {
 		t.Fatalf("one profile: label %q, err %v", label, err)
 	}
 	rules := (&ruleFlags{read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}).profile()
-	for _, spelling := range []string{"sandbox/fence/open,dev/go", "sandbox/fence/open+dev/go"} {
+	for _, spelling := range []string{"sandbox/ateam-fence/open,dev/go", "sandbox/ateam-fence/open+dev/go"} {
 		prof, _, cc, label, err = resolveRunProfile(cfg, spelling, rules)
 		if err != nil {
 			t.Fatalf("%s: %v", spelling, err)
 		}
-		if label != "sandbox/fence/open+dev/go" || cc.Type != runtime.ContainerTypeFence {
+		if label != "sandbox/ateam-fence/open+dev/go" || cc.Type != runtime.ContainerTypeFence {
 			t.Errorf("%s: label %q, container %q", spelling, label, cc.Type)
 		}
 		want := sandboxpolicy.LaunchRule{Kind: sandboxpolicy.LaunchRead, Path: filepath.Join(os.Getenv("HOME"), ".ssh/config"), Source: "command line", Flag: "--read ~/.ssh/config"}
 		if !slices.Equal(prof.Extra, []sandboxpolicy.LaunchRule{want}) || !slices.Contains(prof.Domains, "example.com") {
 			t.Errorf("%s: the command line's rules are missing: extra %+v, domains %v", spelling, prof.Extra, prof.Domains)
 		}
-		if !slices.Equal(prof.FilterUses, []string{"sandbox/fence/open", "dev/go"}) {
+		if !slices.Equal(prof.FilterUses, []string{"sandbox/ateam-fence/open", "dev/go"}) {
 			t.Errorf("%s: the run uses the filters of %v", spelling, prof.FilterUses)
 		}
 	}
 	// An agent on top of profiles: it replaces theirs, and their model,
 	// which is a model of their agent, does not follow.
-	onTop, _, err := agentOnProfile("cheap,sandbox/fence/open", "codex", noRules)
+	onTop, _, err := agentOnProfile("cheap,sandbox/ateam-fence/open", "codex", noRules)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prof, ac, cc, label, err := resolveRunProfile(cfg, "cheap,sandbox/fence/open", onTop)
+	prof, ac, cc, label, err := resolveRunProfile(cfg, "cheap,sandbox/ateam-fence/open", onTop)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ac.Name != "codex" || prof.Model != "" || cc.Type != runtime.ContainerTypeFence || label != "cheap+sandbox/fence/open+a:codex" {
+	if ac.Name != "codex" || prof.Model != "" || cc.Type != runtime.ContainerTypeFence || label != "cheap+sandbox/ateam-fence/open+a:codex" {
 		t.Errorf("agent on profiles: agent %q, model %q, container %q, label %q", ac.Name, prof.Model, cc.Type, label)
 	}
 	// The broker finds the runner's runs under the profile's name.
@@ -604,7 +613,7 @@ func TestResolveRunProfile(t *testing.T) {
 	if prof, _, _, _, err = resolveRunProfile(cfg, "cheap+a:claude", noRules); err != nil || prof.Model != "sonnet" {
 		t.Errorf("same agent: model %q, err %v", prof.Model, err)
 	}
-	if _, _, _, _, err := resolveRunProfile(cfg, "sandbox/fence/open,nope", noRules); err == nil {
+	if _, _, _, _, err := resolveRunProfile(cfg, "sandbox/ateam-fence/open,nope", noRules); err == nil {
 		t.Error("an unknown profile in a composition must be refused")
 	}
 	// Rules on top of a profile whose container enforces none are refused

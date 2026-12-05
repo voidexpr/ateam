@@ -13,7 +13,7 @@
 //
 // Options, as environment variables:
 //
-//	LIVE_BACKENDS      backends to run (default: nono and fence on macOS, fence on Linux)
+//	LIVE_BACKENDS      backends to run (default: nono and ateam-fence on macOS, ateam-fence on Linux)
 //	LIVE_AGENTS        agents to run (default: claude; "claude codex" adds Codex)
 //	LIVE_CLAUDE_MODEL  Claude's model (default: claude-haiku-5-5)
 //	LIVE_CODEX_MODEL   Codex's model (default: gpt-6-luna)
@@ -273,9 +273,9 @@ func backends() []string {
 		return list
 	}
 	if runtime.GOOS == "darwin" {
-		return []string{"nono", "fence"}
+		return []string{"nono", "ateam-fence"}
 	}
-	return []string{"fence"}
+	return []string{"ateam-fence"}
 }
 
 // run starts one agent turn in work under backend, asking the agent to

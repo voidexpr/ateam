@@ -421,18 +421,59 @@ decided while building because the plan was silent.
 - Configuration paths (`rw_paths`, `ro_paths`, `config_dir`,
   `sandbox_extra`, the run folder) are override lines, like flags. Every
   replaced rule is listed in the launch summary and in `profile show`.
-- Who decides what is readable. No attribute chooses between `native`
-  and the rest: ateam decides reads when the combined read filter holds
-  at least one include as written, counted before overrides. Then fence
-  denies reads by default and nono's own blocks are lifted where a grant
-  covers them. With no read include, reading is left to the backend.
-  - `native` plus `--read X`: ateam decides, only X is readable.
-  - `native` plus `--exclude X`: the backend's reading, minus X.
-  - This is implicit. If it proves too subtle in use, the alternative is
-    an explicit profile setting. To revisit with the owner.
-- Under fence, a launch with no read include prints a warning: every
-  file is readable except what the profile and ateam close. On Linux a
-  second one when the control sockets are not closed.
+- Who decides what is readable (decided with the owner on 2026-12-04,
+  in place of the first build, which read it from the presence of a read
+  include):
+  - "Closed by default" is a rule: `exclude /` in the read filter. With
+    it, only what a rule includes is readable. Under nono that is nono's
+    own default; ateam-fence is told to deny reading by default. Without
+    it, reading is as the backend leaves it.
+  - It is a rule like another: `override include /` above it reopens
+    reading, `--exclude /` adds it, and both are listed.
+  - Nothing is inferred from the presence of an include any more. The
+    working folder under nono still follows from the rules that name `.`.
+  - An include that changes nothing, because nothing above it is
+    excluded, draws the library's "changes nothing" warning in the launch
+    summary. For a user's rule: not for the built-in profiles, nor for
+    the rules that describe a backend.
+  - Three profiles per backend. `sandbox/BACKEND/native`: the sandbox as
+    it comes. `sandbox/BACKEND`: the same closed starting point under
+    both (native plus `exclude /`; under ateam-fence an
+    `override exclude /` over native's `include /`). `sandbox/BACKEND/open`
+    is built on it. The backend's profile and the command line of the two
+    `open` profiles are the same bytes as before, in the 36 macOS and 18
+    Linux cases compared, the backend's new name apart.
+  - `native` describes its backend with real rules (`backend_defaults =
+    "SOFTWARE VERSION SYSTEM"`, in `sandbox/BACKEND/native/SYSTEM`):
+    whether reading is open or closed, the system paths, the temporary
+    folders, the blocked paths. They are in the combined filters, an
+    override replaces one, `profile show` prints them, and they are never
+    sent to the backend: the rendering of `native` is the same with them
+    and with no rule. A rule of the launch wins over them (nono's blocks
+    are lifted under a grant, as before); a rule a user's profile writes
+    too is the user's.
+  - The lists: nono 0.82.0 from its own commands (`nono profile show
+    default --json`, `nono profile groups NAME --json`); the fence fork
+    from its source. Upstream fence v0.1.67 has the same defaults. Not
+    established: where nono's "138 sensitive paths" comes from (its
+    groups list 58 for macOS).
+  - A drift warning, never an error, when the installed backend is not
+    the version the rules were taken from: both versions and the profile,
+    and for nono the first differences of its lists.
+  - The fence backend is named `ateam-fence` wherever a user sees it:
+    container and type, `sandbox/ateam-fence/...`, `--backend`, messages,
+    probes. The upstream project and the fork are still called fence. No
+    backward compatibility. Kept: the hidden command `ateam fence-exec`,
+    the exported `fence.json`, and `fence` as the name of a detected
+    outer sandbox (`FENCE_SANDBOX`).
+  - A filter that is `exclude /` and nothing else is refused by the
+    library (`whole-root`); ateam's message says what to add. The
+    built-in profiles never hit it, because `native` holds includes. An
+    option of the library to allow it would let a user's profile be
+    fully closed without naming a backend's paths.
+- Under ateam-fence, a launch whose reading is open prints a warning:
+  every file is readable except what the profile and ateam close. On
+  Linux a second one when the control sockets are not closed.
 - A wildcard include never grants through a symbolic link: the entry is
   skipped with a warning. A literal include that leads through a link
   into the home, `/` or an excluded path is refused.
@@ -510,6 +551,11 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
   fence: a refusal no longer waits for them.
 
 ### Not run
+
+- The suite `closed` (the closed starting point `sandbox/BACKEND`) on
+  macOS, under nono and under ateam-fence. Run on Linux in a container.
+- A profile tuned from `sandbox/nono` or `sandbox/ateam-fence` with an
+  agent.
 
 - Whether a profile built on `sandbox/nono/native` with the working
   folder, `~/.claude` and the Claude binary lets Claude start.

@@ -27,7 +27,7 @@ func TestShimNames(t *testing.T) {
 func TestShimsOfALaunch(t *testing.T) {
 	launchFixture(t)
 	layer := shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{outside: []string{"true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed", "./run.sh @ unsandboxed"}}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{outside: []string{"true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed", "./run.sh @ unsandboxed"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)

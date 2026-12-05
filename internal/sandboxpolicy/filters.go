@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -38,6 +39,37 @@ type ProfileFilters struct {
 	Read  string
 	Write string
 	Use   []string
+	// Backend is the profile's backend_defaults: "SOFTWARE VERSION SYSTEM"
+	// ("nono 0.82.0 darwin"). Its filters then describe what that sandbox
+	// does on its own, on that system: see BackendStamp.
+	Backend string
+	// Builtin: the filters are ateam's own, not a user's: an include of
+	// theirs that changes nothing under one profile and not under another
+	// draws no warning.
+	Builtin bool
+}
+
+// BackendStamp says where the rules of a profile that describes a backend
+// were taken from. Such rules repeat what the sandbox does with no rule of
+// ateam's: its system paths, the paths it blocks, whether reading is open
+// or closed by default. They are part of the combined filters (an override
+// above them replaces one, visibly) and of what ateam answers about a path,
+// and they are never sent to the backend, which does all of it already.
+// They apply on System only.
+type BackendStamp struct {
+	Profile  string
+	Software string // "nono", "fence"
+	Version  string
+	System   string // "darwin", "linux"
+}
+
+// ParseBackendStamp reads a profile's backend_defaults.
+func ParseBackendStamp(profile, text string) (BackendStamp, error) {
+	fields := strings.Fields(text)
+	if len(fields) != 3 || fields[2] != "darwin" && fields[2] != "linux" {
+		return BackendStamp{}, fmt.Errorf("profile %q: backend_defaults = %q; want \"SOFTWARE VERSION SYSTEM\", SYSTEM being darwin or linux, as in \"nono 0.82.0 darwin\"", profile, text)
+	}
+	return BackendStamp{Profile: profile, Software: fields[0], Version: fields[1], System: fields[2]}, nil
 }
 
 // Filters is every filter of a configuration.
@@ -100,6 +132,9 @@ type Launch struct {
 	MaxPaths   int
 	MaxEntries int
 	NoExpand   bool
+	// GOOS is the system the launch is for: the rules of a profile that
+	// describes a backend apply on their own system only. "": this one.
+	GOOS string
 }
 
 // FilterRule is one rule of a combined filter, bound to the folders of a
@@ -120,6 +155,11 @@ type FilterRule struct {
 	By     string
 	Launch bool
 	Flag   bool
+	// Backend: the rule describes what the sandbox does on its own (see
+	// BackendStamp). Pattern: it is a wildcard rule, not expanded: Path is
+	// empty.
+	Backend bool
+	Pattern bool
 }
 
 // Replacement is a rule an override replaced.
@@ -166,13 +206,19 @@ type ResolvedFilters struct {
 	Replaced []Replacement
 	Flags    []AppliedFlag
 	Warnings []string
-	// ReadIncludes: the read filter holds an include as written, literal
-	// or wildcard: counted before the overrides are resolved, and whatever
-	// a wildcard matches now. So an override that replaces the only
-	// include (--exclude ~ on an open profile) does not change who decides
-	// what is readable. An override include of a write filter (--write) is
-	// not a read include.
-	ReadIncludes bool
+	// ReadRoot is the rule on "/" of the read filter, nil without one:
+	// "exclude /" closes reading by default, and ateam then decides what is
+	// readable; "include /" leaves it open. It is a rule like another: an
+	// override above it replaces it, and that is listed. It is not among
+	// Read. WriteRoot is the same for the write filter.
+	ReadRoot  *FilterRule
+	WriteRoot *FilterRule
+	// BackendRead and BackendWrite hold the rules that describe what the
+	// sandbox does on its own: not among Read and Write, never sent to the
+	// backend. Stamps says where they were taken from.
+	BackendRead  []FilterRule
+	BackendWrite []FilterRule
+	Stamps       []BackendStamp
 	// RootRead and RootWritten: an include as written names the folder
 	// granted to the launch, in the read filter or in the write filter.
 	// Counted before the overrides too.
@@ -215,6 +261,16 @@ type filterResolver struct {
 	// agent is the profile used once, above the selected ones; "" for none.
 	agent    string
 	selected []string
+	// goos is the system of the launch; backend holds the filters, as the
+	// library names them, that describe a backend, and stamps what they
+	// say of themselves.
+	goos    string
+	backend map[string]bool
+	stamps  *[]BackendStamp
+	// root and home bind a rule as written; user holds, by what a rule
+	// says, the first rule of a filter that describes no backend.
+	root, home string
+	user       map[writtenRule]filterrules.RuleSource
 	// injected holds the override includes of write filters that count in
 	// the read filter too, with their line in the write filter.
 	injected map[ruleKey]int
@@ -249,6 +305,7 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 		if err != nil {
 			return nil, err
 		}
+		r.recordUser(name, file)
 		return file, nil
 	}
 	profile, ok := strings.CutPrefix(name, profileGroup)
@@ -260,9 +317,27 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 	if r.side == writeSide {
 		text = p.Write
 	}
+	if p.Backend != "" {
+		stamp, err := ParseBackendStamp(profile, p.Backend)
+		if err != nil {
+			return nil, &filterError{err.Error()}
+		}
+		// The rules of another system are not this launch's.
+		if stamp.System != r.goos {
+			text = ""
+		} else {
+			r.backend[name] = true
+			if r.stamps != nil && !slices.Contains(*r.stamps, stamp) {
+				*r.stamps = append(*r.stamps, stamp)
+			}
+		}
+	}
 	file, err := r.parse(text, r.side+" of profile "+profile)
 	if err != nil {
 		return nil, err
+	}
+	if !r.backend[name] {
+		r.recordUser(name, file)
 	}
 	if r.side == readSide {
 		// An override include of the profile's write filter counts as the
@@ -409,11 +484,13 @@ type side struct {
 	replaced []Replacement
 	// launch holds the rules of the launch by their text as written.
 	launch map[string]LaunchRule
-	// includes: the side holds an include rule of its own, literal or
-	// wildcard. expansions and walk: see expand.
-	includes   bool
-	expansions []Expansion
-	walk       *WalkStats
+	// root is the rule on "/", nil without one; backendRules the rules
+	// that describe the backend. expansions and walk: see expand.
+	root         *FilterRule
+	backendRules []FilterRule
+	notes        []string // warnings of ateam's about the side
+	expansions   []Expansion
+	walk         *WalkStats
 }
 
 // injected reports whether a rule is the copy, in the read filter, of an
@@ -460,9 +537,14 @@ func (s *side) where(src filterrules.RuleSource) string {
 
 // bindSide combines the filters named in groups (as the library names
 // them) under a filter made of the launch rules, and binds the result.
-func (f Filters) bindSide(name string, groups []string, l Launch, agent string, root, home string, warns *[]string, walk *WalkStats) (*side, error) {
+func (f Filters) bindSide(name string, groups []string, l Launch, agent string, root, home string, warns *[]string, walk *WalkStats, stamps *[]BackendStamp) (*side, error) {
+	goos := l.GOOS
+	if goos == "" {
+		goos = goruntime.GOOS
+	}
 	resolver := &filterResolver{src: f, side: name, warns: warns, agent: agent, selected: l.Profiles,
-		injected: map[ruleKey]int{}}
+		injected: map[ruleKey]int{}, goos: goos, backend: map[string]bool{}, stamps: stamps,
+		root: root, home: home, user: map[writtenRule]filterrules.RuleSource{}}
 	s := &side{name: name, resolver: resolver, launch: map[string]LaunchRule{}, walk: walk}
 	file := &filterrules.File{Version: 2, NoGroups: true}
 	for _, rule := range l.Extra {
@@ -500,6 +582,7 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 		}
 		s.launch[written] = rule
 	}
+	resolver.recordUser("", file)
 	for _, group := range groups {
 		if err := file.UseWith(group, resolver); err != nil {
 			return nil, fmt.Errorf("unknown %s: %w", group, err)
@@ -517,17 +600,26 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 	var wild []*filterrules.Rule
 	for _, rule := range rules.List() {
 		src := rule.Source()
-		if !rule.Literal() {
-			wild = append(wild, rule)
-		}
 		// A write that counts in the read filter is a rule of the write
 		// filter: it is not listed as a read.
 		if s.injected(src) {
+			if !rule.Literal() {
+				wild = append(wild, rule)
+			}
 			continue
 		}
-		s.includes = s.includes || rule.Kind == filterrules.Include
-		if !rule.Literal() {
-			continue
+		// Of equal rules the library keeps the first: one that a filter
+		// which describes no backend writes too is that filter's, and it
+		// reaches the backend.
+		if resolver.backend[src.Group] {
+			key := writtenRule{rule.Kind == filterrules.Include, src.Rule}
+			if rule.Literal() {
+				key.place = filepath.Clean(src.Path)
+			}
+			if user, held := resolver.user[key]; held {
+				user.Path = src.Path
+				src = user
+			}
 		}
 		launch, isLaunch := s.launch[src.Rule]
 		isLaunch = isLaunch && src.Group == ""
@@ -535,9 +627,30 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 		if src.Group != "" {
 			by = src.Rule + " (" + by + ")"
 		}
-		s.rules = append(s.rules, FilterRule{Include: rule.Kind == filterrules.Include, Path: filepath.Clean(src.Path), Written: src.Rule,
+		out := FilterRule{Include: rule.Kind == filterrules.Include, Path: filepath.Clean(src.Path), Written: src.Rule,
 			Source: sourceOf(src.Group, launch.Source), Line: src.Line, Where: s.where(src),
-			By: by, Launch: src.Group == "", Flag: isLaunch && launch.Flag != ""})
+			By: by, Launch: src.Group == "", Flag: isLaunch && launch.Flag != ""}
+		if !rule.Literal() {
+			out.Path, out.Pattern = "", true
+		}
+		out.Backend = resolver.backend[src.Group]
+		switch {
+		case rule.Literal() && out.Path == "/" && (name == readSide || !out.Include):
+			// The rule on the whole filesystem: who decides by default. An
+			// include of "/" in a write filter stays a rule, to be refused.
+			s.root = &out
+		case out.Backend:
+			// Kept as it is written, a pattern too: it is what the sandbox
+			// does, not a list for it.
+			s.backendRules = append(s.backendRules, out)
+		case !rule.Literal():
+			wild = append(wild, rule)
+		default:
+			s.rules = append(s.rules, out)
+		}
+	}
+	if name == readSide && s.root != nil {
+		s.changesNothing(rules)
 	}
 	s.findReplaced(rules.Replacements())
 	if len(wild) > 0 && !l.NoExpand {
@@ -588,6 +701,71 @@ func (s *side) findReplaced(replacements []filterrules.Replacement) {
 	}
 }
 
+// changesNothing adds the library's warning for a read include that
+// changes nothing: nothing above it is excluded, so its path is readable
+// without it. Only where the read filter has a rule on "/": without one
+// the backend's own default decides, which the rules do not hold. Not for
+// a rule that describes the backend, nor for a rule of the launch (a flag
+// is not a line someone keeps).
+func (s *side) changesNothing(rules *filterrules.Rules) {
+	unknown := func(string) ([]string, error) { return nil, errors.New("not listed") }
+	useless := map[string]bool{}
+	all := false
+	for _, p := range rules.Check(unknown) {
+		if p.Code != "changes-nothing" {
+			continue
+		}
+		if path, ok := strings.CutSuffix(strings.TrimPrefix(p.Message, "include "), " changes nothing"); ok {
+			useless[filepath.Clean(path)] = true
+		} else {
+			all = true // the library's one line for "no include changes anything"
+		}
+	}
+	for _, rule := range s.rules {
+		// An override that replaces nothing has the library's own warning.
+		if rule.Include && !rule.Launch && !rule.Expanded && (all || useless[rule.Path]) && !strings.HasPrefix(rule.Written, "override ") &&
+			!s.resolver.src.Profiles[rule.Source].Builtin {
+			s.notes = append(s.notes, fmt.Sprintf("%s: changes-nothing: %s: nothing above it is excluded, so the path is readable without it", rule.Where, rule.Written))
+		}
+	}
+}
+
+// writtenRule is what a rule says: its kind and its place, a pattern by
+// the rule as written.
+type writtenRule struct {
+	include bool
+	place   string
+}
+
+func (r *filterResolver) written(rule *filterrules.Rule) writtenRule {
+	place := rule.Written()
+	if rule.Literal() {
+		place = rule.Text
+		switch rule.Anchor {
+		case filterrules.AnchorRoot:
+			place = r.root + rule.Text[1:]
+		case filterrules.AnchorHome:
+			place = r.home + rule.Text[1:]
+		}
+		place = filepath.Clean(place)
+	}
+	return writtenRule{rule.Kind == filterrules.Include, place}
+}
+
+// recordUser notes the rules of a filter that describes no backend, under
+// the name the library gives the filter.
+func (r *filterResolver) recordUser(group string, file *filterrules.File) {
+	for i := range file.Rules {
+		rule := &file.Rules[i]
+		key := r.written(rule)
+		if _, held := r.user[key]; !held && r.user != nil {
+			src := rule.Source()
+			src.Group = group
+			r.user[key] = src
+		}
+	}
+}
+
 // describe says an error of the library in ateam's words: the filter of a
 // profile by its attribute and its profile, each rule as written with its
 // line. The path a rule is bound to is left out: when the configuration
@@ -610,7 +788,11 @@ func (s *side) describe(err error) error {
 				e.Sides[0].Rule, s.where(e.Sides[0]), e.Sides[1].Rule, s.where(e.Sides[1]), what, advice))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s: %s: %q: %s", s.where(filterrules.RuleSource{Rule: e.Rule, Group: e.File, Line: e.Line}), e.Code, e.Rule, launchWords(e.Reason)))
+		advice := ""
+		if e.Code == "whole-root" {
+			advice = ": \"exclude /\" closes everything, and a filter with no include would leave nothing to the command. Add what it may read or write, or use sandbox/nono or sandbox/ateam-fence, which hold this rule with the paths a program needs to run"
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s: %q: %s%s", s.where(filterrules.RuleSource{Rule: e.Rule, Group: e.File, Line: e.Line}), e.Code, e.Rule, launchWords(e.Reason), advice))
 	}
 	if len(lines) == 0 {
 		return err
@@ -700,7 +882,7 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 	}
 	sides := map[string]*side{}
 	for _, name := range []string{readSide, writeSide} {
-		s, err := f.bindSide(name, groups, l, agent, root, home, &out.Warnings, &out.Walk)
+		s, err := f.bindSide(name, groups, l, agent, root, home, &out.Warnings, &out.Walk, &out.Stamps)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", strings.ReplaceAll(name, "_", " "), err)
 		}
@@ -715,7 +897,9 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 	names := func(s *side, path string) bool {
 		return slices.ContainsFunc(s.rules, func(r FilterRule) bool { return r.Include && !r.Expanded && r.Path == path }) || replacedInclude(s, path)
 	}
-	out.ReadIncludes = read.includes || replacedInclude(read, "")
+	out.ReadRoot, out.WriteRoot = read.root, write.root
+	out.BackendRead, out.BackendWrite = read.backendRules, write.backendRules
+	out.Warnings = append(out.Warnings, read.notes...)
 	out.RootRead, out.RootWritten = names(read, filepath.Clean(root)), names(write, filepath.Clean(root))
 
 	// Between the two filters. A rule written for a path wins over what a
@@ -907,7 +1091,7 @@ func (f Filters) NamedRules(name, root, home string) ([]FilterRule, error) {
 		return nil, fmt.Errorf("unknown filter %q (known: %s)", name, strings.Join(f.Named.Names(), ", "))
 	}
 	var warns []string
-	s, err := f.bindSide(readSide, []string{name}, Launch{NoExpand: root == checkRoot}, "", root, home, &warns, &WalkStats{})
+	s, err := f.bindSide(readSide, []string{name}, Launch{NoExpand: root == checkRoot}, "", root, home, &warns, &WalkStats{}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("filter %q: %w", name, err)
 	}

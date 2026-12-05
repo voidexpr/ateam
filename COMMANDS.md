@@ -485,9 +485,9 @@ ateam shell [flags]                          # $SHELL
 - `run`: the profile's `command` with the arguments after `--` appended. Without a saved command, the command is what follows `--`.
 - `chat`: starts the profile's agent, or the default agent, with your own agent configuration. Under a sandbox backend it adds the `agent/<type>` profile and turns Claude's own sandbox off for the launch.
 - `shell`: ignores the profile's `command` and agent.
-- The folder granted to the launch is the project root inside a project, else the current folder. It is writable when a rule says so: `sandbox/BACKEND/open` has `write_filter = "."`, `sandbox/BACKEND/native` grants nothing. Running in the home or `/` is refused under every profile.
+- The folder granted to the launch is the project root inside a project, else the current folder. It is writable when a rule says so: `sandbox/BACKEND/open` has `write_filter = "."`; `sandbox/BACKEND` (the closed starting point) and `sandbox/BACKEND/native` (the sandbox as it comes) grant nothing. BACKEND is `nono` or `ateam-fence`. Running in the home or `/` is refused under every profile.
 - Under a sandbox backend, ateam waits for the command and compares `.git/config` and `.git/hooks` afterwards: a change is listed and the launch exits with code 3.
-- A profile whose rules its container cannot enforce is refused. `none` enforces nothing, `nono` enforces all of them, and so does `fence`; `docker` and `docker-exec` are not supported by these commands yet.
+- A profile whose rules its container cannot enforce is refused. `none` enforces nothing, `nono` enforces all of them, and so does `ateam-fence`; `docker` and `docker-exec` are not supported by these commands yet.
 - Flags come before the command: everything after the first argument belongs to it.
 
 ```bash
@@ -581,16 +581,16 @@ On a remote host or in a container, copy the Linux binary (`build/ateam-linux-<a
 ateam profile list
 ateam profile show [NAME|FILE]... [launch flags]
 ateam profile save NAME [launch flags] [--command "CMD"] [--in-project] [--force]
-ateam profile export [NAME|FILE]... --out DIR [--backend nono|fence]
+ateam profile export [NAME|FILE]... --out DIR [--backend nono|ateam-fence]
 ```
 
 - `list`: every profile with its agent, container, `use` and rule count.
 - `show`: the composed result, each value with the profile it comes from; the read and the write filter combined from every profile used, each rule as written with the profile it is written in (the lines are filter syntax, `./` being the folder printed in the heading); then the launch summary: the rules as the sandbox backend gets them, each wildcard rule with the paths it matched now, the path flags, the rules an override replaced and the warnings of the filters. Takes the same flags as a launch. The filters are also printed for a profile no sandbox runs.
 - `save`: writes `profiles/NAME.hcl` in the user's ateam directory, which a sandboxed command cannot reach (`--in-project`: the project's `.ateam/profiles/`). The profile uses the `--profile` names and adds the paths, domains and command given. A path flag becomes a line of `read_filter` or `write_filter`, with its absolute path (`~/` under the home): an `override` line when it replaces a rule of the profiles used, a plain rule otherwise. Nothing is launched; an existing file needs `--force`.
-- `export`: writes the backend's own config (`profile.json` for nono, `fence.json` for fence; `--backend` picks another backend than the profile's), `run.sh` with the command line, and `RULES.md` listing every rule and its origin, and prints the command line. The files do not reference ateam: use them to troubleshoot, to reach a backend feature ateam does not expose, or to run ateam itself under rules you edited. A wildcard rule is written as the paths it matched at that moment (`RULES.md` and the command's output say so): export again after the tree changes.
+- `export`: writes the backend's own config (`profile.json` for nono, `fence.json` for ateam-fence; `--backend` picks another backend than the profile's), `run.sh` with the command line, and `RULES.md` listing every rule and its origin, and prints the command line. The files do not reference ateam: use them to troubleshoot, to reach a backend feature ateam does not expose, or to run ateam itself under rules you edited. A wildcard rule is written as the paths it matched at that moment (`RULES.md` and the command's output say so): export again after the tree changes.
 
 ```bash
-ateam profile show sandbox/fence/open                    # the built-in rules, combined
+ateam profile show sandbox/ateam-fence/open                    # the built-in rules, combined
 ateam profile show sandbox/nono/open dev/go --read ~/.ssh/config
 ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
 ateam chat --profile myproject

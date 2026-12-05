@@ -61,15 +61,30 @@ type Policy struct {
 	Read    []Rule // readable
 	Write   []Rule // writable
 	Exclude []Rule // neither readable nor writable
-	// DecidesRead: the read filter of the launch includes at least one
-	// path, so ateam decides what is readable: a backend that reads
-	// everything on its own (fence) is told to deny by default, and one
-	// that blocks paths on its own (nono) has the ones a rule makes
-	// readable lifted. Without any read include, reading is left to the
-	// backend, and only the excludes are added.
+	// ReadRoot says what the rule on "/" of the read filter is: "closed"
+	// (exclude /), "open" (include /) or "" without one, where the
+	// backend's own default applies and no rule states it. rootOwn: that
+	// rule describes the backend, it is not one to send it.
+	// DecidesRead: reading is closed by default by a rule of the launch,
+	// so ateam decides what is readable: fence, which reads everything on
+	// its own, is told to deny by default; under nono it is nono's own
+	// default.
 	DecidesRead bool
+	ReadRoot    string
+	ReadRootBy  string // the profile or flag that wrote the rule on "/"
+	rootOwn     bool
+	// BackendRead, BackendWrite and BackendExclude are what the sandbox
+	// does on its own, as the profiles that describe it say (BackendStamp):
+	// its system paths, its own temporary folders, the paths it blocks.
+	// They answer what a path no rule of the launch covers gets, and are
+	// never rendered: the backend does it already. Stamps says which
+	// version of the backend they were taken from.
+	BackendRead    []Rule
+	BackendWrite   []Rule
+	BackendExclude []Rule
+	Stamps         []BackendStamp
 	// Backend is the sandbox backend the policy is built for ("nono",
-	// "fence"), "" when none is chosen: it says what a path no rule covers
+	// "ateam-fence"), "" when none is chosen: it says what a path no rule covers
 	// gets, see Readable.
 	Backend string
 	// workDirAccess is what the rules as written give on the working
@@ -139,7 +154,7 @@ type Input struct {
 	Name    string
 	Home    string // the user's home directory
 	WorkDir string // the command's working folder
-	Backend string // the sandbox backend: "nono", "fence", or "" for none chosen
+	Backend string // the sandbox backend: "nono", "ateam-fence", or "" for none chosen
 	GOOS    string // the system the policy is for; "" for this one
 	// Filters holds the filters of the configuration; Profiles names the
 	// profiles whose read and write filters the launch uses, Agent the
@@ -219,15 +234,34 @@ func Build(in Input) (*Policy, error) {
 		return nil, err
 	}
 	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra,
-		MaxPaths: in.MaxPaths, MaxEntries: in.MaxEntries}, workDir, home)
+		MaxPaths: in.MaxPaths, MaxEntries: in.MaxEntries, GOOS: in.GOOS}, workDir, home)
 	if err != nil {
 		return nil, err
 	}
 	p.Flags, p.Warnings, p.Replaced = filters.Flags, filters.Warnings, filters.Replaced
 	p.Expansions, p.Walk = filters.Expansions, filters.Walk
-	// An include of the read filter, whatever a wildcard matches now: a
-	// pattern that matches nothing must not leave reading to the backend.
-	p.DecidesRead = filters.ReadIncludes
+	if root := filters.ReadRoot; root != nil {
+		p.ReadRoot, p.ReadRootBy, p.rootOwn = "closed", root.Source, root.Backend
+		if root.Include {
+			p.ReadRoot = "open"
+		}
+	}
+	p.DecidesRead = p.ReadRoot == "closed" && !p.rootOwn
+	p.Stamps = filters.Stamps
+	for _, rule := range filters.BackendRead {
+		switch {
+		case rule.Pattern:
+		case rule.Include:
+			p.BackendRead = append(p.BackendRead, Rule{Path: rule.Path, Source: rule.Source})
+		default:
+			p.BackendExclude = append(p.BackendExclude, Rule{Path: rule.Path, Source: rule.Source})
+		}
+	}
+	for _, rule := range filters.BackendWrite {
+		if rule.Include && !rule.Pattern {
+			p.BackendWrite = append(p.BackendWrite, Rule{Path: rule.Path, Source: rule.Source})
+		}
+	}
 	// A path a wildcard matched says so.
 	from := func(rule FilterRule) string {
 		if rule.Expanded {
@@ -516,7 +550,7 @@ var controlSockets = []string{"/run/user", "/run/docker.sock", "/var/run/docker.
 
 // warnOpenReading says it when reading is left to a backend that reads
 // everything: the meaning of a profile without a read include under fence
-// (sandbox/fence/native), which must not be quiet.
+// (sandbox/ateam-fence/native), which must not be quiet.
 func (p *Policy) warnOpenReading(goos string) {
 	if p.Backend != backendFence || p.DecidesRead {
 		return
@@ -524,7 +558,7 @@ func (p *Policy) warnOpenReading(goos string) {
 	if goos == "" {
 		goos = goruntime.GOOS
 	}
-	p.Warnings = append(p.Warnings, "no read rule: fence leaves every file readable, except what the profile and ateam close (add a read include, or use sandbox/fence/open, for ateam to decide what is readable)")
+	p.Warnings = append(p.Warnings, "reading is open: ateam-fence leaves every file readable, except what the profile and ateam close. The rule \"exclude /\" in the read filter closes it; sandbox/ateam-fence is that starting point")
 	if goos != "linux" {
 		return
 	}
@@ -535,7 +569,7 @@ func (p *Policy) warnOpenReading(goos string) {
 		}
 	}
 	if len(open) > 0 {
-		p.Warnings = append(p.Warnings, fmt.Sprintf("the control sockets are not closed (%s): fence on Linux filters no Unix socket, so a command can reach the Docker socket or the session bus and act outside the sandbox; the profile sandbox/secrets closes them", strings.Join(open, ", ")))
+		p.Warnings = append(p.Warnings, fmt.Sprintf("the control sockets are not closed (%s): ateam-fence on Linux filters no Unix socket, so a command can reach the Docker socket or the session bus and act outside the sandbox; the profile sandbox/secrets closes them", strings.Join(open, ", ")))
 	}
 }
 
@@ -695,15 +729,18 @@ func (p *Policy) Granted(path string) bool {
 }
 
 // Readable reports whether the command can read path under the policy.
-// The nearest rule that covers it decides: a read or a write, yes; an
-// exclude, no. "Not excluded" is not enough: a path no rule covers gets
-// what the backend gives on its own.
-//   - Outside the home: the system folders are readable under nono and
-//     under fence, and the answer is yes.
-//   - Inside the home, under nono: no, nono opens nothing there.
-//   - Inside the home, under fence or with no backend chosen: yes when
-//     the policy has no read include (fence then reads everything), no
-//     when it has one (ateam decides, and nothing granted it).
+// Rules decide, in this order:
+//   - the nearest rule of the launch that covers the path: a read or a
+//     write, yes; an exclude, no;
+//   - else the nearest rule that describes the backend (its system paths,
+//     the paths it blocks), as a profile like sandbox/nono/native holds
+//     them;
+//   - else the rule on "/": "exclude /" no, "include /" yes.
+//
+// Only a policy with no rule on "/" (a profile that names a sandbox
+// container and uses no built-in sandbox profile) falls back on what the
+// backend is known to do: nothing of the home under nono, everything
+// elsewhere.
 func (p *Policy) Readable(path string) bool {
 	for _, at := range withRealPath(path) {
 		if _, granted, ok := p.nearest(at); ok && !granted {
@@ -713,16 +750,48 @@ func (p *Policy) Readable(path string) bool {
 	if p.Granted(path) {
 		return true
 	}
+	// What the sandbox does on its own, as the profile that describes it
+	// says: the nearest of its rules.
+	nearest, readable := "", false
+	for _, at := range withRealPath(path) {
+		for _, r := range slices.Concat(p.BackendRead, p.BackendWrite) {
+			if Within(at, r.Path) && len(r.Path) > len(nearest) {
+				nearest, readable = r.Path, true
+			}
+		}
+		for _, r := range p.BackendExclude {
+			if Within(at, r.Path) && len(r.Path) >= len(nearest) {
+				nearest, readable = r.Path, false
+			}
+		}
+	}
+	switch {
+	case nearest != "":
+		return readable
+	case p.ReadRoot != "":
+		return p.ReadRoot == "open"
+	}
+	// No rule on "/": the backend's own default, which no rule states.
 	if !Within(path, p.Home) && !Within(RealPath(path), p.Home) {
 		return true
 	}
-	return p.Backend != backendNono && !p.DecidesRead
+	return p.Backend != backendNono
+}
+
+// rootGrant adds the whole filesystem to reads when a rule of the launch,
+// not one that describes the backend, includes "/": for a backend that is
+// closed by default (nono), it is a grant like another.
+func (p *Policy) rootGrant(reads []Rule) []Rule {
+	if p.ReadRoot == "open" && !p.rootOwn {
+		return append(slices.Clone(reads), Rule{Path: "/"})
+	}
+	return reads
 }
 
 // The backends a policy is built for, by container type.
 const (
 	backendNono  = "nono"
-	backendFence = "fence"
+	backendFence = "ateam-fence"
 )
 
 // Excluded returns the exclude that keeps path from the command, when one

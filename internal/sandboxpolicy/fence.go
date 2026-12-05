@@ -44,15 +44,15 @@ type fenceCommand struct {
 // it opens a path the policy excludes. Shown at launch and in exports.
 func FenceNotes(goos string) []string {
 	notes := []string{
-		"fence also refuses writes to .gitmodules, .mcp.json, .ripgreprc, .vscode, .idea and shell startup files in the working folder, and to shell startup files and .gitconfig in the home; no setting lifts this",
+		"ateam-fence also refuses writes to .gitmodules, .mcp.json, .ripgreprc, .vscode, .idea and shell startup files in the working folder, and to shell startup files and .gitconfig in the home; no setting lifts this",
 		"a new pseudo-terminal may be opened",
 	}
 	if goos == "linux" {
 		return append(notes,
-			"fence also lets ~/.npm/_logs be written and the system folders be read; /tmp is a private, empty folder",
+			"ateam-fence also lets ~/.npm/_logs be written and the system folders be read; /tmp is a private, empty folder",
 			"the sandbox has a localhost of its own; the host's is closed, but for the ports a profile lists as localhost:PORT")
 	}
-	return append(notes, "fence also lets its own temporary folder (/tmp/fence), the per-user temporary folder and ~/.npm/_logs be written, and the system folders, /tmp and /opt be read")
+	return append(notes, "ateam-fence also lets its own temporary folder (/tmp/fence), the per-user temporary folder and ~/.npm/_logs be written, and the system folders, /tmp and /opt be read")
 }
 
 // FenceGaps lists the rules of a policy fence does not enforce on goos.
@@ -127,7 +127,7 @@ func sealedEntries(p *Policy, dir string) []Rule {
 // enforce.
 func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	if goos != "darwin" && goos != "linux" {
-		return nil, fmt.Errorf("the fence backend supports macOS and Linux (this is %s)", goos)
+		return nil, fmt.Errorf("the ateam-fence backend supports macOS and Linux (this is %s)", goos)
 	}
 	if err := p.checkRenderable(); err != nil {
 		return nil, err
@@ -168,7 +168,7 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	cfg.Network.AllowUnixSockets = sortedPaths(p.Sockets)
 	switch {
 	case goos == "linux" && p.HostLocalhost:
-		return nil, fmt.Errorf("fence on Linux opens the host's localhost one port at a time: write localhost:PORT for each port instead of localhost")
+		return nil, fmt.Errorf("ateam-fence on Linux opens the host's localhost one port at a time: write localhost:PORT for each port instead of localhost")
 	case goos == "linux":
 		// The sandbox has a localhost of its own. Each listed port of the
 		// host's is bridged into it; each served port is bridged out
@@ -181,10 +181,10 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		cfg.Network.AllowLocalBinding = true
 		cfg.Network.AllowLocalOutbound = true
 	case len(p.HostPorts) > 0:
-		return nil, fmt.Errorf("fence on macOS opens all of localhost or none of it, not single ports (localhost:%d): write localhost", p.HostPorts[0])
+		return nil, fmt.Errorf("ateam-fence on macOS opens all of localhost or none of it, not single ports (localhost:%d): write localhost", p.HostPorts[0])
 	}
 	if goos == "darwin" {
-		if err := p.checkListenWithoutPrivateNetwork("fence on macOS"); err != nil {
+		if err := p.checkListenWithoutPrivateNetwork("ateam-fence on macOS"); err != nil {
 			return nil, err
 		}
 	}

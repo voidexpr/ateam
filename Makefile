@@ -5,7 +5,7 @@ GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
 GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
 
-.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-nono test-sandbox-fence test-sandbox-docker test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
+.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
 BUILD_TIME := $(shell python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)
 VERSION := $(shell cat VERSION 2>/dev/null || echo dev)
@@ -89,7 +89,7 @@ test-cli: build-binary
 	./test/cli/test-codex-tmux-dryrun.sh
 	./test/cli/test-detection-flags.sh
 
-# Real-run checks of the sandbox backends (nono, fence): starts a probe
+# Real-run checks of the sandbox backends (nono, ateam-fence): starts a probe
 # under `ateam run --profile sandbox/BACKEND/open` in a scratch project below
 # ~/.cache/ateam-sandbox-probe and reports what was allowed and refused.
 # Same targets on macOS and Linux. Run from a plain terminal: a sandbox
@@ -97,15 +97,15 @@ test-cli: build-binary
 # SANDBOX_PROBE_NET=0 skips the host checks; SANDBOX_PROBE_DRY_RUN=1 only
 # prints each launch.
 test-sandbox: build-binary
-	./test/sandbox/run-probes.sh nono fence
+	./test/sandbox/run-probes.sh nono ateam-fence
 
 test-sandbox-nono: build-binary
 	./test/sandbox/run-probes.sh nono
 
-test-sandbox-fence: build-binary
-	./test/sandbox/run-probes.sh fence
+test-sandbox-ateam-fence: build-binary
+	./test/sandbox/run-probes.sh ateam-fence
 
-# The fence probes on Linux, in a Debian container (as root: see the
+# The ateam-fence probes on Linux, in a Debian container (as root: see the
 # script). Runs from macOS and from an agent's sandbox.
 test-sandbox-docker: companion
 	./test/sandbox/run-probes-in-docker.sh build/ateam-linux-$(HOST_ARCH)
@@ -115,7 +115,7 @@ test-sandbox-docker: companion
 # outside a project, and the tool's processes are found from outside (what
 # the command broker relies on). Run from a plain terminal. Auth as for
 # test-docker-live; the user's own agent login and files are not used.
-# LIVE_BACKENDS="fence" picks backends, LIVE_CLAUDE_MODEL the model. Not
+# LIVE_BACKENDS="ateam-fence" picks backends, LIVE_CLAUDE_MODEL the model. Not
 # part of test-all.
 test-sandbox-live: build-binary
 	@OAUTH=$$(./ateam secret CLAUDE_CODE_OAUTH_TOKEN --get 2>/dev/null || true); \

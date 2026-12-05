@@ -328,8 +328,8 @@ func TestListenPorts(t *testing.T) {
 	}
 	p = build(nil, []string{"3000"})
 	for backend, err := range map[string]error{
-		"fence": func() error { _, err := RenderFence(p, "darwin"); return err }(),
-		"nono":  func() error { _, err := RenderNono(p, NonoInfo{}, "darwin"); return err }(),
+		"ateam-fence": func() error { _, err := RenderFence(p, "darwin"); return err }(),
+		"nono":        func() error { _, err := RenderNono(p, NonoInfo{}, "darwin"); return err }(),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "listen 3000") {
 			t.Errorf("%s: a served port without localhost open must be refused: %v", backend, err)

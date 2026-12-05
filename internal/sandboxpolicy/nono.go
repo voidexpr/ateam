@@ -128,7 +128,7 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		}
 		for _, g := range p.Write {
 			if g.Path != r.Path && Within(g.Path, r.Path) {
-				return nil, fmt.Errorf("the nono backend has no checked rule for a writable path inside one the write filter excludes (%s inside %s): use the fence backend, or drop one", g.Path, r.Path)
+				return nil, fmt.Errorf("the nono backend has no checked rule for a writable path inside one the write filter excludes (%s inside %s): use the ateam-fence backend, or drop one", g.Path, r.Path)
 			}
 		}
 	}
@@ -149,7 +149,7 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		Workdir: nonoWorkdir{Access: p.WorkDirAccess()},
 		Filesystem: nonoFilesystem{
 			// The working folder is given by workdir.access.
-			Read:             sortedPaths(withoutPath(p.Read, p.WorkDir)),
+			Read:             sortedPaths(withoutPath(p.rootGrant(p.Read), p.WorkDir)),
 			Allow:            sortedPaths(withoutPath(p.Write, p.WorkDir)),
 			Deny:             sortedPaths(p.Exclude),
 			BypassProtection: sortedStrings(bypass),
@@ -168,14 +168,14 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 	}
 	switch {
 	case len(p.DeniedDomains) > 0:
-		return nil, fmt.Errorf("the nono backend has no checked rule to deny a host inside the allowed ones (%s): use the fence backend, or drop the deny", strings.Join(p.DeniedDomains, ", "))
+		return nil, fmt.Errorf("the nono backend has no checked rule to deny a host inside the allowed ones (%s): use the ateam-fence backend, or drop the deny", strings.Join(p.DeniedDomains, ", "))
 	case p.NetworkClosed():
 		// nono leaves the network open without a domain list.
 		prof.Network = nonoNetwork{Block: true}
 	case len(p.Domains) == 0:
 		// Without a domain list nono leaves the network open, and whether
 		// a block plus an open port closes the rest was not checked.
-		return nil, fmt.Errorf("the nono backend cannot open localhost alone yet: add at least one host, or use the fence backend")
+		return nil, fmt.Errorf("the nono backend cannot open localhost alone yet: add at least one host, or use the ateam-fence backend")
 	default:
 		// Port 0 is all of localhost: it covers the listed ports.
 		prof.Network = nonoNetwork{AllowDomain: sortedStrings(p.Domains), OpenPort: []int{0}}

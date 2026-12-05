@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the fence probes on Linux inside a Debian container: a way to check
+# Runs the ateam-fence probes on Linux inside a Debian container: a way to check
 # the Linux side from macOS, or from an agent's sandbox, which can reach
 # Docker but cannot start a sandbox of its own.
 #
@@ -23,7 +23,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 BINARY=${1:?usage: $0 LINUX_ATEAM_BINARY [BACKEND...]}
 shift
-BACKENDS=${*:-fence}
+BACKENDS=${*:-ateam-fence}
 IMAGE=${SANDBOX_PROBE_IMAGE:-debian:bookworm-slim}
 
 if [ ! -f "$BINARY" ]; then

@@ -74,6 +74,7 @@ func composeProfile(raw, done map[string]ProfileConfig, name string, stack []str
 	// The profile keeps its own filters: they use the filters of the
 	// profiles it uses, which are not copied into it.
 	out.ReadFilter, out.WriteFilter, out.FilterUses = own.ReadFilter, own.WriteFilter, []string{name}
+	out.BackendDefaults = own.BackendDefaults
 	out.hasFilters = out.hasFilters || out.FilterRules() > 0
 	done[name] = out
 	return out, nil

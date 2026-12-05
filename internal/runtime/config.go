@@ -183,10 +183,10 @@ type ModelPricing struct {
 // OS-level sandbox, with a profile rendered from the ateam profile.
 const ContainerTypeNono = "nono"
 
-// ContainerTypeFence runs the command under fence
+// ContainerTypeFence runs the command under ateam-fence: fence
 // (https://github.com/fencesandbox/fence), an OS-level sandbox embedded in
 // ateam as a library, with a configuration rendered from the ateam profile.
-const ContainerTypeFence = "fence"
+const ContainerTypeFence = "ateam-fence"
 
 // IsSandboxBackend reports whether a container type is an OS-level sandbox
 // on this host, which enforces the file and network rules of a profile.
@@ -226,7 +226,7 @@ func (c *ContainerConfig) RunsOnHost() bool {
 
 type ContainerConfig struct {
 	Name              string
-	Type              string   // "none", "docker", "docker-exec", "nono", "fence"
+	Type              string   // "none", "docker", "docker-exec", "nono", "ateam-fence"
 	Dockerfile        string   // docker: relative to .ateam/ dir
 	DockerContainer   string   // docker-exec: name of user-managed container
 	ExecTemplate      string   // docker-exec: custom exec command (default: "docker exec {{CONTAINER}} {{CMD}}")
@@ -235,7 +235,7 @@ type ContainerConfig struct {
 	Precheck          []string // docker/docker-exec: precheck command, e.g. ["sh", "precheck.sh"] or ["make", "restart"]
 	CopyAteam         bool     // docker-exec: copy ateam binary into container via docker cp
 	MountClaudeConfig bool     // docker: mount host ~/.claude/ read-only into container (needed for OAuth tokens)
-	Strict            bool     // fence: a rule the backend does not enforce here is an error, not a warning
+	Strict            bool     // ateam-fence: a rule the backend does not enforce here is an error, not a warning
 }
 
 type ProfileConfig struct {
@@ -276,6 +276,11 @@ type ProfileConfig struct {
 	// (sandboxpolicy.DefaultMaxPaths, DefaultMaxEntries).
 	WildcardMaxPaths   int
 	WildcardMaxEntries int
+	// BackendDefaults marks the profile's own filters as a description of
+	// what a sandbox does on its own, with where they were taken from:
+	// "SOFTWARE VERSION SYSTEM" ("nono 0.82.0 darwin"). See
+	// sandboxpolicy.BackendStamp. Not merged through `use`.
+	BackendDefaults string
 	// Extra holds the paths a launch adds on top of the filters: the
 	// command line's --read, --write and --exclude, and what an unattended
 	// run needs.
@@ -334,7 +339,13 @@ func (c *Config) UseWalks(walks *sandboxpolicy.Walks) { c.walks = walks }
 func (c *Config) FilterSource() sandboxpolicy.Filters {
 	profiles := make(map[string]sandboxpolicy.ProfileFilters, len(c.Profiles))
 	for name, p := range c.Profiles {
-		profiles[name] = sandboxpolicy.ProfileFilters{Read: p.ReadFilter, Write: p.WriteFilter, Use: p.Use}
+		builtin := true
+		for _, attr := range []string{"read_filter", "write_filter"} {
+			if src, ok := c.Source("profile." + name + "." + attr); ok && src.Layer != BuiltinLayer {
+				builtin = false
+			}
+		}
+		profiles[name] = sandboxpolicy.ProfileFilters{Read: p.ReadFilter, Write: p.WriteFilter, Use: p.Use, Backend: p.BackendDefaults, Builtin: builtin}
 	}
 	return sandboxpolicy.Filters{Named: c.Filters, Profiles: profiles, Walks: c.walks}
 }
@@ -455,6 +466,7 @@ type hclProfile struct {
 	Use                []string  `hcl:"use,optional"`
 	ReadFilter         string    `hcl:"read_filter,optional"`
 	WriteFilter        string    `hcl:"write_filter,optional"`
+	BackendDefaults    string    `hcl:"backend_defaults,optional"`
 	WildcardMaxPaths   int       `hcl:"wildcard_max_paths,optional"`
 	WildcardMaxEntries int       `hcl:"wildcard_max_entries,optional"`
 	Domains            []string  `hcl:"domains,optional"`
@@ -679,7 +691,7 @@ func (c *Config) validateContainerTypes() error {
 			continue
 		}
 		src, _ := c.Source("container." + name + ".type")
-		return fmt.Errorf("container %q: unknown type %q (%s); want none, docker, docker-exec, nono or fence", name, cc.Type, c.Where(src, display.TildeHome))
+		return fmt.Errorf("container %q: unknown type %q (%s); want none, docker, docker-exec, nono or ateam-fence", name, cc.Type, c.Where(src, display.TildeHome))
 	}
 	return nil
 }
@@ -1206,6 +1218,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "write_filter":
 			p.WriteFilter = h.WriteFilter
 			value = h.WriteFilter
+		case "backend_defaults":
+			p.BackendDefaults = h.BackendDefaults
+			value = h.BackendDefaults
 		case "wildcard_max_paths":
 			p.WildcardMaxPaths = h.WildcardMaxPaths
 			value = strconv.Itoa(h.WildcardMaxPaths)

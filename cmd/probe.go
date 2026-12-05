@@ -281,7 +281,7 @@ func probePolicy(f *launchFlags) (*sandboxpolicy.Policy, error) {
 // command is set later, once the check list is known.
 func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 	if !o.hasPolicyFlags() {
-		return nil, fmt.Errorf("--start-sandbox needs a sandbox to start: add --profile sandbox/nono/open or sandbox/fence/open")
+		return nil, fmt.Errorf("--start-sandbox needs a sandbox to start: add --profile sandbox/nono/open or sandbox/ateam-fence/open")
 	}
 	plan, err := planLaunch(&o.launch, modeRun, []string{"probe"})
 	if err != nil {
@@ -291,7 +291,7 @@ func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 		if source := container.IsolationSource(); source != "" {
 			return nil, fmt.Errorf("--start-sandbox: already inside a sandbox or a container (%s), where one cannot be started; without the flag the profile is compared with this environment", source)
 		}
-		return nil, fmt.Errorf("--start-sandbox: container %q starts no sandbox; add --profile sandbox/nono/open or sandbox/fence/open", plan.container.Name)
+		return nil, fmt.Errorf("--start-sandbox: container %q starts no sandbox; add --profile sandbox/nono/open or sandbox/ateam-fence/open", plan.container.Name)
 	}
 	// Detection of an outer sandbox is off by default (it has false
 	// positives), so a launch is still tried: say why it may fail.
@@ -305,11 +305,11 @@ func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 	// The checks are run by ateam itself, inside the sandbox.
 	if real := sandboxpolicy.RealPath(exe); !plan.policy.Readable(real) {
 		return nil, fmt.Errorf("--start-sandbox: profile %s does not let a command read the ateam binary (%s), and the checks are run by ateam inside the sandbox: they could not start.\n"+
-			"Add --read %s (ateam then decides what is readable: only what the rules name), or measure this profile with test/sandbox/run-probes.sh, whose `native` suite needs no file of its own",
+			"Add --read %s, or measure this profile with test/sandbox/run-probes.sh, whose `native` suite needs no file of its own",
 			plan.prof.Name, real, real)
 	}
 	if plan.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux" && sandboxpolicy.Within(sandboxpolicy.RealPath(exe), "/tmp") {
-		return nil, fmt.Errorf("--start-sandbox: the ateam binary %s is under /tmp, which is private inside fence on Linux: the checks could not start there; run ateam from another folder", exe)
+		return nil, fmt.Errorf("--start-sandbox: the ateam binary %s is under /tmp, which is private inside ateam-fence on Linux: the checks could not start there; run ateam from another folder", exe)
 	}
 	return plan, nil
 }

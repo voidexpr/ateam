@@ -35,7 +35,7 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(work, ".git", "hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{write: []string{"~/extra"}, read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{write: []string{"~/extra"}, read: []string{"~/.ssh/config"}, domains: []string{"example.com"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestFenceCheckFollowsLinks(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(home, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/open"}}, modeRun, []string{"true"})
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open"}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestReportFenceGaps(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "strict.hcl")
-	if err := os.WriteFile(file, []byte("container \"fence\" {\n  type   = \"fence\"\n  strict = true\n}\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("container \"ateam-fence\" {\n  type   = \"ateam-fence\"\n  strict = true\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	launchFixture(t)
@@ -177,7 +177,7 @@ func TestReportFenceGaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Containers["fence"].Strict {
+	if !cfg.Containers["ateam-fence"].Strict {
 		t.Error("strict = true must be read from the container block")
 	}
 }
@@ -250,7 +250,7 @@ func TestFenceCommandSizeEstimate(t *testing.T) {
 	}
 	file := writeProfileFile(t, `
 profile "many" {
-  use         = ["sandbox/fence/open", "dev/go"]
+  use         = ["sandbox/ateam-fence/open", "dev/go"]
   read_filter = "exclude ./many/**/item.secret"
 }
 `)

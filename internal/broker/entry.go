@@ -41,7 +41,7 @@ type Entry struct {
 	// follow, and are added to Run.
 	Open bool
 	// Where the command runs: Unsandboxed, or the profiles of its own
-	// sandbox or container ("tools/gh", "sandbox/fence/open,dev/go").
+	// sandbox or container ("tools/gh", "sandbox/ateam-fence/open,dev/go").
 	Where  string
 	Source string // the profile the entry comes from
 }

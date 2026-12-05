@@ -13,12 +13,12 @@ How the sandbox works: [ISOLATION.md](ISOLATION.md#-nono-sandbox). Profiles: [CO
 ```hcl
 # ~/.ateam/profiles/ateam-dev.hcl
 profile "ateam-dev" {
-  use = ["sandbox/fence/open", "dev/go"]
+  use = ["sandbox/ateam-fence/open", "dev/go"]
   outside_commands = [
     "make test-sandbox @ unsandboxed",
     "make test-docker @ unsandboxed",
-    "release-notes => cat /Users/x/private/release-notes.md @ sandbox/fence/open",
-    "gh issue * @ sandbox/fence/open,tools/gh",
+    "release-notes => cat /Users/x/private/release-notes.md @ sandbox/ateam-fence/open",
+    "gh issue * @ sandbox/ateam-fence/open,tools/gh",
   ]
 }
 ```
@@ -55,7 +55,7 @@ ASKED [=> RUN] @ WHERE
 ```
 
 - **`@ WHERE` is required**, last: where the command runs. An entry without it is an error: no sandbox is never the silent default.
-  - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/fence/open,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
+  - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/ateam-fence/open,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
 - **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
@@ -88,7 +88,7 @@ outside_commands = [
 ```hcl
 # ~/.ateam/profiles/tools.hcl
 profile "tools/gh" {
-  use     = ["sandbox/fence/open"]
+  use     = ["sandbox/ateam-fence/open"]
   domains = ["api.github.com"]
   # sandbox/secrets excludes exactly this path: the override reopens it
   read_filter = "override include ~/.config/gh"
@@ -96,13 +96,13 @@ profile "tools/gh" {
 ```
 
 ```bash
-ateam chat --profile sandbox/fence/open,dev/go --outside-command "gh issue * @ tools/gh"
+ateam chat --profile sandbox/ateam-fence/open,dev/go --outside-command "gh issue * @ tools/gh"
 ```
 
-A place's profile says what it reads and writes itself: nothing comes from the code. One that names a sandbox container without `sandbox/BACKEND/open` gets no home and no working folder under nono, and under fence leaves every file readable (ateam says so with a WARNING when the launch is planned).
+A place's profile says what it reads and writes itself: nothing comes from the code. One that names a sandbox container without `sandbox/BACKEND/open` gets no home and no working folder under nono, and under ateam-fence leaves every file readable until its read filter excludes `/` (ateam says so with a WARNING when the launch is planned). `sandbox/BACKEND` is the closed starting point for a place that needs little.
 
 - The command runs under the profile after `@`, in a sandbox ateam starts for it, apart from the session's. The session's own rules do not apply to it, and its rules do not apply to the session: here `gh` reaches GitHub with your token, and the session reaches neither.
-- The profile must give a sandbox or a container: `nono`, `fence`, `docker` or `docker-exec`. A profile that gives none is an error that names the entry.
+- The profile must give a sandbox or a container: `nono`, `ateam-fence`, `docker` or `docker-exec`. A profile that gives none is an error that names the entry.
 - Its working folder is the launch's, writable, as for any launch. The command starts in the folder it was asked from.
 - It has no outside commands of its own.
 - `--dry-run` and `profile show` print one line per such place: the backend, what it may write and its network.
@@ -227,7 +227,7 @@ At the end of an attended launch that used it, ateam prints how many commands ra
 
 - A command with `@ PROFILE` is started by the broker through the backend, with a profile rendered for that place when the launch starts: the code a launch uses for the session itself.
 - The broker is part of the ateam process that started the sandbox, which is itself outside it. It listens on a Unix socket in a folder of its own, `state/PID.N/`, closed to the sandbox except for the socket.
-- The sandboxed command gets the socket's path in `ATEAM_BROKER`, and the profile rendered for the backend lets it connect to that one socket (`unix_socket` for nono, `allowUnixSockets` for fence).
+- The sandboxed command gets the socket's path in `ATEAM_BROKER`, and the profile rendered for the backend lets it connect to that one socket (`unix_socket` for nono, `allowUnixSockets` for ateam-fence).
 - The shims are in `state/PID.N/shims/`, beside the socket: links to the ateam binary, readable by the sandbox, made when the launch starts and removed with it. ateam started under one of those names sends the command line to the broker; told that it is no entry, it replaces itself with the real program. Two launches in one project each have their own folder.
 - One broker per launch. An unattended command that runs several agents has one per profile, shared by the runs of that profile; a request is tied to its run through the process the runner started for it.
 - Nothing is started for `--dry-run`, `profile show` or `profile export`. An exported profile has no broker.

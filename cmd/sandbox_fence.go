@@ -90,15 +90,15 @@ func runFenceExec(settings, workDir string, expose, argv []string, expanded int)
 			return 0, err
 		}
 		if err := manager.SetLinuxHelperPath(self); err != nil {
-			return 0, fmt.Errorf("fence: %w", err)
+			return 0, fmt.Errorf("ateam-fence: %w", err)
 		}
 	}
 	if err := manager.Initialize(); err != nil {
-		return 0, fmt.Errorf("fence: %w", err)
+		return 0, fmt.Errorf("ateam-fence: %w", err)
 	}
 	wrapped, err := manager.WrapCommandInDir(shellJoin(argv), workDir)
 	if err != nil {
-		return 0, fmt.Errorf("fence: %w", err)
+		return 0, fmt.Errorf("ateam-fence: %w", err)
 	}
 	cmd := exec.Command("/bin/sh", "-c", wrapped)
 	cmd.Dir = workDir
@@ -144,7 +144,7 @@ func fenceTooLarge(size, limit, expanded int, about string) error {
 	if expanded > 0 {
 		paths = fmt.Sprintf("the %d paths its wildcard rules match", expanded)
 	}
-	return fmt.Errorf("fence on macOS: the sandbox profile of this launch does not fit on a command line: "+about+"%d bytes with the environment, and this system accepts %d (kern.argmax, with %d kept free).\n"+
+	return fmt.Errorf("ateam-fence on macOS: the sandbox profile of this launch does not fit on a command line: "+about+"%d bytes with the environment, and this system accepts %d (kern.argmax, with %d kept free).\n"+
 		"fence passes the profile as an argument of sandbox-exec, and each path of the policy is several rules of it: %s are too many.\n"+
 		"This limit is the backend's on this system, below wildcard_max_paths: write narrower wildcard rules (a literal folder first, a name instead of a pattern), or use the nono backend",
 		size, limit, argMargin, paths)
@@ -295,7 +295,7 @@ func fencePreflight() error {
 		return err
 	}
 	if out, err := exec.Command("bwrap", "--unshare-net", "--ro-bind", "/", "/", "--", truePath).CombinedOutput(); err != nil {
-		return fmt.Errorf("fence cannot isolate the network here: bwrap cannot create a network namespace (%s). Usual causes: a Docker container without --cap-add=NET_ADMIN, a CI runner, or AppArmor restricting user namespaces (Ubuntu 24.04 and later)", strings.TrimSpace(string(out)))
+		return fmt.Errorf("ateam-fence cannot isolate the network here: bwrap cannot create a network namespace (%s). Usual causes: a Docker container without --cap-add=NET_ADMIN, a CI runner, or AppArmor restricting user namespaces (Ubuntu 24.04 and later)", strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -311,7 +311,7 @@ func fenceRequirements(goos string, lookPath func(string) (string, error)) error
 	case "linux":
 		need, hint = []string{"bwrap", "socat"}, " (install the packages bubblewrap and socat)"
 	default:
-		return fmt.Errorf("the embedded fence sandbox does not run on %s", goos)
+		return fmt.Errorf("the embedded ateam-fence sandbox does not run on %s", goos)
 	}
 	var missing []string
 	for _, name := range need {
@@ -320,7 +320,7 @@ func fenceRequirements(goos string, lookPath func(string) (string, error)) error
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the fence sandbox needs %s on %s: not found in PATH: %s%s", strings.Join(need, " and "), goos, strings.Join(missing, ", "), hint)
+		return fmt.Errorf("the ateam-fence sandbox needs %s on %s: not found in PATH: %s%s", strings.Join(need, " and "), goos, strings.Join(missing, ", "), hint)
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func reportFenceGaps(w io.Writer, gaps []sandboxpolicy.Rule, strict bool) error 
 	for i, r := range gaps {
 		paths[i] = r.Path
 	}
-	msg := fmt.Sprintf("NOT ENFORCED by fence on Linux: these %d paths do not exist yet and the command can create them:\n  %s", len(paths), strings.Join(paths, "\n  "))
+	msg := fmt.Sprintf("NOT ENFORCED by ateam-fence on Linux: these %d paths do not exist yet and the command can create them:\n  %s", len(paths), strings.Join(paths, "\n  "))
 	if strict {
 		return fmt.Errorf("%s\nthe container is strict: create the paths first, or remove `strict`", msg)
 	}
@@ -415,15 +415,15 @@ func checkFenceConfig(cfg *fence.Config, policy *sandboxpolicy.Policy) error {
 			}
 			var blocked *fence.PathBlockedError
 			if errors.As(err, &blocked) {
-				return fmt.Errorf("fence cannot let %s be %s (%s): %s", r.Path, verb, r.Source, blocked.Reason)
+				return fmt.Errorf("ateam-fence cannot let %s be %s (%s): %s", r.Path, verb, r.Source, blocked.Reason)
 			}
-			return fmt.Errorf("fence would let %s be %s, which the profile forbids (%s)", r.Path, verb, r.Source)
+			return fmt.Errorf("ateam-fence would let %s be %s, which the profile forbids (%s)", r.Path, verb, r.Source)
 		}
 		return nil
 	}
 	for _, host := range policy.DeniedDomains {
 		if !strings.Contains(host, "*") && fence.CheckURL(cfg, "https://"+host+"/") == nil {
-			return fmt.Errorf("fence would let %s be reached, which the profile forbids", host)
+			return fmt.Errorf("ateam-fence would let %s be reached, which the profile forbids", host)
 		}
 	}
 	for _, host := range policy.Domains {
@@ -431,7 +431,7 @@ func checkFenceConfig(cfg *fence.Config, policy *sandboxpolicy.Policy) error {
 			continue
 		}
 		if err := fence.CheckURL(cfg, "https://"+host+"/"); err != nil {
-			return fmt.Errorf("fence cannot let %s be reached: %w", host, err)
+			return fmt.Errorf("ateam-fence cannot let %s be reached: %w", host, err)
 		}
 	}
 	writable := policy.Writable()

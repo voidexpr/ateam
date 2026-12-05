@@ -67,8 +67,8 @@ Consequences for ateam:
 - macOS, nono: every rule of a profile.
 - macOS and Linux, fence fork: every rule of a profile. `dev/go` works (it reads one folder inside an excluded one); an unattended run's own folders are opened inside the excluded `~/.ateam`.
 - With upstream fence, a read inside an excluded folder stays closed: a `fence.json` exported by ateam and run with the upstream `fence` command is stricter than the same file under ateam, never looser.
-- A closed home ("read and write the working folder, everything else opt-in") is a profile built on `sandbox/BACKEND/native`: `read_filter = "."`, `write_filter = "."`. The renderers grant nothing on their own: the home is readable when the read filter includes `~`, as `sandbox/BACKEND/open` does. With one read include, fence gets `defaultDenyRead` and the listed paths, with no carve-out of the home; under nono the working folder comes through `workdir.access`, with no deny of the home around it. The `closed-home` suite, **run** 2026-12-04: nono on macOS 9 of 9 (it did not start before, as `--exclude ~`), fence on macOS 9 of 9, fence on Linux 9 of 9. With the home closed, git needs `~/.gitconfig` opened: on macOS a refused read of it is fatal.
-- `native`, what each backend grants with no file rule of ateam's (the suites `native` and `native-agent`; details in [CONFIG.md](CONFIG.md#native-and-open)):
+- A closed home ("read and write the working folder, everything else opt-in") is a profile built on `sandbox/BACKEND`, the closed starting point: `read_filter = "."`, `write_filter = "."`. The renderers grant nothing on their own: the home is readable when the read filter includes `~`, as `sandbox/BACKEND/open` does. Because the read filter excludes `/` (since 2026-12-04 a rule; before, any read include did it), fence gets `defaultDenyRead` and the listed paths, with no carve-out of the home; under nono the working folder comes through `workdir.access`, with no deny of the home around it. The `closed-home` suite, **run** 2026-12-04: nono on macOS 9 of 9 (it did not start before, as `--exclude ~`), fence on macOS 9 of 9, fence on Linux 9 of 9. With the home closed, git needs `~/.gitconfig` opened: on macOS a refused read of it is fatal.
+- `native`, what each backend grants with no file rule of ateam's (the suites `native` and `native-agent`; details in [CONFIG.md](CONFIG.md#native-the-closed-starting-point-and-open)):
 
 | Under `native` | nono (macOS) | fence (macOS) | fence (Linux) |
 |---|---|---|---|
@@ -84,13 +84,51 @@ Consequences for ateam:
 | ateam's own files closed, `.git/config` not writable | Yes, **run** | Yes, **run** | Yes, **run** |
 
 - Under `native` plus `agent/claude` (suite `native-agent`), **run** 2026-12-04:
-  - nono, macOS: `~/.claude` not writable (a link in the home there, and the home is not readable), the ateam binary not readable, `.bashrc` and `.profile` not readable, `~/.local/bin` readable, and `claude` not found in `PATH`. So `agent/claude` alone is not enough under `sandbox/nono/native`: see [CONFIG.md](CONFIG.md#native-and-open).
+  - nono, macOS: `~/.claude` not writable (a link in the home there, and the home is not readable), the ateam binary not readable, `.bashrc` and `.profile` not readable, `~/.local/bin` readable, and `claude` not found in `PATH`. So `agent/claude` alone is not enough under `sandbox/nono/native`: see [CONFIG.md](CONFIG.md#native-the-closed-starting-point-and-open).
   - fence, macOS: `~/.claude` writable; the ateam binary, `~/.local/bin`, `~/.local/share/claude`, `~/.gitconfig` and the shell startup files readable; `git status` works. `claude --version` started in the first run and did not in the second, with nothing printed: the reason is not known. The suite now prints the exit code and the first lines of output of a failed start.
   - fence, Linux, in a container without Claude: `~/.claude` could not be created, since the home is not writable and fence binds only what exists.
 - The judged suites on macOS, **run** 2026-12-04 at `4dceced`, the same counts under nono and under fence: base 27 of 27, carve 8 of 8, carve-write 3 of 3, outside 34 of 34, multiplexers 6 of 6, closed-home 9 of 9, native 5 of 5, wildcard 8 of 8, guards 5 of 5, and a folder the walk cannot read refuses the launch. `make test-probe` ran too; under `sandbox/nono/open,dev/go` it reports 4 RISK and 1 UNMET, the UNMET being `~/.cache/go-build`, which `dev/go` makes writable and that machine does not have.
 - `ateam probe --start-sandbox --profile sandbox/nono/native` cannot work: the checks are run by ateam inside the sandbox, and the profile does not make its binary readable. ateam says so when the launch is planned and exits with code 2 (**run**).
 - Linux, nono: needs the home listed entry by entry around every exclude and around nono's state. The list is taken at launch: an entry created later is not readable. No read-only path inside the working folder.
 - Linux, fence fork: the project's `.ateam` is sealed (read-only, its open entries writable), so nothing can be planted in it. A protected path that does not exist yet elsewhere in a writable folder can still be created, and is said at every launch. With upstream fence the `.ateam` case is open too.
+
+## What each sandbox opens and closes on its own
+
+What a sandbox does with no rule of ateam's. The built-in profiles `sandbox/BACKEND/native/SYSTEM` hold these lists as filter rules, stamped with the version they were taken from (`backend_defaults`); ateam never sends them to the backend. ateam's backend built from the fork of fence is named `ateam-fence`.
+
+Marks: **cmd** printed by the tool's own commands, no sandbox started; src; **run**; **not established**.
+
+### nono 0.82.0
+
+Source: `nono profile show default --json` (the groups of the default profile) and `nono profile groups NAME --json` for each, run on macOS on 2026-12-04. `make test-sandbox-nono` prints the same lists at the start of its log.
+
+| | macOS | Linux |
+|---|---|---|
+| Reading by default | Closed, **run** (suite `native`) | Closed, doc |
+| Readable | **cmd**. `system_read_macos` (35): `/bin` `/sbin` `/usr/bin` `/usr/sbin` `/usr/libexec` `/usr/local/bin` `/usr/lib` `/usr/local/lib` `/usr/share` `/System/Library` `/Library` `/dev` `/var/db` `/etc` `/private/etc` `/var` `/private/var` `/private` `/tmp` `/System/Volumes` `/System/Cryptexes` `/Applications` `/cores` `/opt` `/run` `/nix` and paths inside these. `user_tools` (5): `~/.local/bin`, `~/.local/share/{applications,man,bash-completion,zsh}`. `homebrew_macos` (3): `/opt/homebrew`, `/usr/local/Cellar`, `/usr/local/opt` | **cmd**, read on macOS, not run on Linux. `system_read_linux_core` (70): the library and program folders (`/bin` `/sbin` `/usr/bin` `/usr/sbin` `/usr/local/bin` `/lib` `/lib64` `/usr/lib` `/usr/lib64` `/usr/local/lib`...), single files of `/etc` (`resolv.conf`, `hosts`, `passwd`, `group`, `ssl`, `ld.so.*`...), `/usr/share`, single devices of `/dev`, `/proc/self` and six files of `/proc`. `user_tools` (5). `homebrew_linux`: `/home/linuxbrew/.linuxbrew` |
+| How many at launch | 49 listed; nono keeps those that exist: "+ 38 system/group paths" on the machine of the run, **run**, and 38 of the 49 exist there, **cmd** | ? |
+| Writable | **cmd**. `system_write_macos` (6): `/tmp` `/private/tmp` `/var/folders` `/private/var/folders` `/dev` and `$TMPDIR`. Writing `/tmp`: **run** | **cmd**. `system_write_linux` (11): `/tmp`, eight devices of `/dev`, `/proc/self/fd`, `$TMPDIR` |
+| Blocked whatever a profile grants (required groups) | **cmd**, 58 paths. `deny_credentials` (20): `~/.ssh` `~/.gnupg` `~/.aws` `~/.azure` `~/.config/gcloud` `~/.kube` `~/.docker` `~/.git-credentials` `~/.netrc` `~/.npmrc`... `deny_keychains_macos` (7): `~/Library/Keychains`, `/Library/Keychains`, the 1Password folders. `deny_browser_data_macos` (9). `deny_macos_private` (5): Messages, Mail, Cookies, Safari's container, MobileSync. `deny_shell_configs` (13): `~/.zshrc` `~/.bashrc` `~/.profile` `~/.env`... `deny_shell_history` (4) | **cmd**, 48 paths: `deny_credentials`, `deny_keychains_linux` (4), `deny_browser_data_linux` (7), `deny_shell_configs`, `deny_shell_history` |
+| "138 sensitive paths" in nono's launch line | **not established**. The groups list 58 paths for macOS; where the other 80 come from is not known. Nothing in ateam depends on the number | ? |
+| The working folder | `workdir.access` is `none` in the default profile, **cmd**; not readable, **run** | ? |
+
+- The full lists are the rules of `sandbox/nono/native/darwin` and `sandbox/nono/native/linux` in `defaults/ateam.hcl`: `ateam profile show sandbox/nono/native` prints those of this system.
+- A path nono sets per launch (`$TMPDIR`) is not a rule there.
+- ateam lifts a block for a path its own rules make readable (`bypass_protection`): under `sandbox/nono/open` the shell startup files are readable.
+
+### fence (the fork ateam builds with, `v0.0.0-20261125015527-302a52b40c5b`)
+
+Source: the code of the fork in the module cache, `internal/sandbox/dangerous.go`, `macos.go`, `linux.go`.
+
+| | macOS | Linux |
+|---|---|---|
+| Reading by default | Open: `(allow file-read*)`, src; **run** | Open: the whole filesystem mounted read-only (`--ro-bind / /`), src; **run** |
+| Readable once reading is denied by default (`GetDefaultReadablePaths`, one list for both systems) | src: `/bin` `/sbin` `/usr` `/lib` `/lib64` `/etc` `/proc` `/sys` `/dev` `/System` `/Library` `/Applications` `/private/etc` `/private/var/db` `/private/var/run` `/opt` `/run` `/tmp` `/private/tmp` `/usr/local` `/opt/homebrew` `/nix` `/snap`; in the home `.nvm` `.fnm` `.volta` `.n` `.pyenv` `.local/pipx` `.rbenv` `.rvm` `.cargo/bin` `.rustup` `go/bin` `.go` `.local/bin` `bin` `.bun/bin` `.deno/bin`. File names and sizes stay visible everywhere (`file-read-metadata`), src. A system program runs and `/etc/hosts` is readable: suite `closed`, not run on macOS yet | The same list, each path mounted read-only when it exists, src. Suite `closed`: **run** in a container, 2026-12-04 |
+| Writable (`GetDefaultWritePaths`) | src: `/dev/{stdout,stderr,null,tty,dtracehelper,autofs_nowait}`, `/tmp/fence`, `/private/tmp/fence`, `~/.npm/_logs`, `~/.fence/debug`, and the folder above `TMPDIR` when it is `/var/folders/XX/YYY/T`. Writing `/tmp`: no, **run** | src: a `/tmp` and a `/dev` of the sandbox's own (empty at start), `~/.npm/_logs`, `~/.fence/debug`. A private `/tmp`: **run** |
+| Writes refused whatever a profile grants | src (`GetMandatoryDenyPatterns`): in the home and at any depth of the working folder `.gitconfig` `.gitmodules` `.bashrc` `.bash_profile` `.zshrc` `.zprofile` `.profile` `.ripgreprc` `.mcp.json`; at any depth of the working folder `.vscode`, `.idea`, `.git/hooks` | src: the same names, in the working folder down to three levels (`FindDangerousFiles`) and in the home |
+
+- Upstream fence v0.1.67 (downloaded with `go mod download github.com/fencesandbox/fence@v0.1.67`): `dangerous.go`, which holds all these lists, is the same file as in the fork, and `macos.go` opens reading and the temporary folder with the same lines. The defaults are the same; the fork differs in what reopens a deny (see "The two fences").
+- fence cannot print these lists without its source: the drift warning for ateam-fence compares versions only. The version is the module ateam is built with, so it changes with `make update-fence`, and a test (`TestNativeStamps`) fails until the `native` profiles are stamped again, which is the moment to read the lists again.
 
 ## Path syntax of a file rule
 

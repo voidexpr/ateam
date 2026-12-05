@@ -22,7 +22,7 @@ const sandboxGraceDelay = 30 * time.Second
 // starts its own ateam process, which holds that run's proxies: nothing is
 // shared between runs.
 type SandboxContainer struct {
-	Kind    string   // the container type: "nono" or "fence"
+	Kind    string   // the container type: "nono" or "ateam-fence"
 	Prefix  []string // the backend's command line up to and including "--"
 	WorkDir string   // the folder the profile makes writable; the command's cwd
 	// OnPrepare runs before each run starts, and not for a dry run: what

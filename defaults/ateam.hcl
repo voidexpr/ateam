@@ -871,6 +871,9 @@ role "test.recent" { status = "on" }
 //                  readable nor writable
 //   write_filter = rules: an include is writable, an exclude is not
 //                  writable (reading is left as it is)
+//   backend_defaults = "SOFTWARE VERSION SYSTEM": the filters of the
+//                  profile describe what a sandbox does on its own (see
+//                  sandbox/nono/native/darwin below)
 //   domains = hosts reachable; none closes the network
 //   command = saved command for `ateam run`
 //   ateam_files = "open" lets the command reach ateam's own files
@@ -885,60 +888,548 @@ role "test.recent" { status = "on" }
 // (./**/.env, ./secrets/*.pem) is expanded once at launch: a literal path
 // always holds, a wildcard covers what exists at launch.
 //
-// Two sandbox profiles per backend:
+// Three sandbox profiles per backend (nono, ateam-fence):
 //   sandbox/BACKEND/native  the sandbox as it comes: ateam adds no file
-//                           rule of its own. Not the same under nono and
-//                           under fence: nono opens the system folders and
-//                           nothing of the home; fence reads everything and
-//                           writes nothing. Start a tuned profile from it.
-//   sandbox/BACKEND/open    the home readable except secrets and private
-//                           files, the granted folder writable: the same
-//                           under both backends, written as rules.
-// Nothing is added on the way to a backend: the home is readable because a
-// read filter includes ~, the granted folder writable because a write
-// filter includes ".". With one read include or more, ateam decides what
-// is readable; with none, reading is left to the backend. ateam's own
-// protections stay in every case: its own files, the places of terminal
-// multiplexers, .git/config and .git/hooks where the folder is writable.
+//                           rule of its own. Not the same under the two:
+//                           nono opens its system folders and nothing of
+//                           the home; ateam-fence reads everything and
+//                           writes nothing. Its rules describe that, and
+//                           are not sent to the backend.
+//   sandbox/BACKEND         the closed starting point, the same under
+//                           both: reading closed by default, nothing
+//                           writable, and what a program needs to run.
+//                           Start a tuned profile from it.
+//   sandbox/BACKEND/open    built on it: the home readable except secrets
+//                           and private files, the granted folder
+//                           writable.
+// "Closed by default" is a rule: `exclude /` in the read filter. With it,
+// only what a rule includes is readable, and ateam tells the backend so
+// (nothing to tell nono, which is closed already; ateam-fence is told to
+// deny reading by default). Without it, reading is as the backend leaves
+// it. `override include /` above it reopens reading, and is listed like
+// any override. Nothing else is added on the way to a backend: the home is
+// readable because a read filter includes ~, the granted folder writable
+// because a write filter includes ".". An include that changes nothing,
+// because nothing above it is excluded, draws a warning at launch.
+// ateam's own protections stay in every case: its own files, the places
+// of terminal multiplexers, .git/config and .git/hooks where the folder is
+// writable.
+// When the installed backend is not the version the native rules were
+// taken from, a launch, `ateam profile show` and `ateam probe` print a
+// warning with both versions. It is never an error.
 // ---------------------------------------------------------------------
 
 // nono (https://nono.sh): an OS-level sandbox on the host, no container,
-// for attended and unattended runs. macOS only for now. The excludes of
-// the profile decide what is unreadable: what nono's own required deny
-// groups block and the profile does not exclude is lifted.
+// for attended and unattended runs. macOS only for now.
 container "nono" {
   type = "nono"
 }
 
+// nono as it comes: ateam adds no file rule. The rules of the two profiles
+// it uses describe what nono does with no rule of ateam's.
 profile "sandbox/nono/native" {
   container = "nono"
+  use       = ["sandbox/nono/native/darwin", "sandbox/nono/native/linux"]
+}
+
+// What nono opens and closes on its own, as rules. backend_defaults says
+// where they were taken from; such rules are never sent to the backend,
+// which does all of it already, and they apply on their system only. They
+// are in the combined filters: an override above replaces one, and
+// `ateam profile show` lists them.
+// Source: nono 0.82.0 on macOS, `nono profile show default --json` for the
+// groups and `nono profile groups NAME --json` for each (no sandbox
+// started). 49 paths are granted; nono keeps those that exist ("+ 38
+// system/group paths" at launch on the machine they were read on). The
+// launch also says "138 sensitive paths" blocked: the groups list 58, and
+// where the other 80 come from is not established.
+profile "sandbox/nono/native/darwin" {
+  backend_defaults = "nono 0.82.0 darwin"
+  read_filter      = <<-EOF
+    # closed by default: only what follows is readable
+    exclude /
+
+    # group system_read_macos
+    /bin
+    /sbin
+    /usr/bin
+    /usr/sbin
+    /usr/libexec
+    /usr/local/bin
+    /usr/lib
+    /usr/local/lib
+    /usr/share
+    /System/Library
+    /Library
+    /Library/Frameworks
+    /dev
+    /private/var/db/dyld
+    /var/db/dyld
+    /var/db
+    /private/etc/ssl
+    /etc/ssl
+    /etc
+    /private/etc
+    /usr/share/zoneinfo
+    /usr/share/locale
+    /var/db/timezone
+    /usr/share/terminfo
+    /var
+    /private/var
+    /private
+    /tmp
+    /System/Volumes
+    /System/Cryptexes
+    /Applications
+    /cores
+    /opt
+    /run
+    /nix
+
+    # group user_tools
+    ~/.local/bin
+    ~/.local/share/applications
+    ~/.local/share/man
+    ~/.local/share/bash-completion
+    ~/.local/share/zsh
+
+    # group homebrew_macos
+    /opt/homebrew
+    /usr/local/Cellar
+    /usr/local/opt
+
+    # required groups: blocked whatever a nono profile grants. ateam lifts
+    # a block for a path its own rules make readable.
+    # group deny_credentials
+    exclude ~/.ssh
+    exclude ~/.gnupg
+    exclude ~/.aws
+    exclude ~/.azure
+    exclude ~/.config/gcloud
+    exclude ~/.gcloud
+    exclude ~/.kube
+    exclude ~/.docker
+    exclude ~/.git-credentials
+    exclude ~/.netrc
+    exclude ~/.npmrc
+    exclude ~/.bunfig.toml
+    exclude ~/.config/bun/bunfig.toml
+    exclude ~/.vault-token
+    exclude ~/.credentials
+    exclude ~/.secrets
+    exclude ~/.keys
+    exclude ~/.pki
+    exclude ~/.terraform.d
+    exclude ~/.config/op
+    # group deny_keychains_macos
+    exclude ~/Library/Keychains
+    exclude /Library/Keychains
+    exclude ~/.password-store
+    exclude ~/.1password
+    exclude ~/Library/Group Containers/2BUA8C4S2C.com.1password
+    exclude ~/Library/Application Support/1Password
+    exclude ~/Library/Containers/com.1password.1password
+    # group deny_browser_data_macos
+    exclude ~/Library/Application Support/Google/Chrome
+    exclude ~/Library/Application Support/Chromium
+    exclude ~/Library/Application Support/Firefox
+    exclude ~/Library/Application Support/Microsoft Edge
+    exclude ~/Library/Application Support/Arc
+    exclude ~/Library/Application Support/BraveSoftware
+    exclude ~/Library/Application Support/Vivaldi
+    exclude ~/Library/Application Support/com.operasoftware.Opera
+    exclude ~/Library/Safari
+    # group deny_macos_private
+    exclude ~/Library/Messages
+    exclude ~/Library/Mail
+    exclude ~/Library/Cookies
+    exclude ~/Library/Containers/com.apple.Safari
+    exclude ~/Library/Application Support/MobileSync
+    # group deny_shell_configs
+    exclude ~/.zshrc
+    exclude ~/.zprofile
+    exclude ~/.zshenv
+    exclude ~/.zlogin
+    exclude ~/.zlogout
+    exclude ~/.bashrc
+    exclude ~/.bash_profile
+    exclude ~/.bash_login
+    exclude ~/.bash_logout
+    exclude ~/.profile
+    exclude ~/.config/fish
+    exclude ~/.env
+    exclude ~/.envrc
+    # group deny_shell_history
+    exclude ~/.bash_history
+    exclude ~/.zsh_history
+    exclude ~/.history
+    exclude ~/.python_history
+  EOF
+  write_filter     = <<-EOF
+    # closed by default: only what follows is writable
+    exclude /
+
+    # group system_write_macos
+    /private/tmp
+    /tmp
+    /private/var/folders
+    /var/folders
+    /dev
+    #   $TMPDIR (set per launch: not a rule here)
+  EOF
+}
+
+// The same for Linux, from the same commands run on macOS: nono lists the
+// groups of both systems. Not run on Linux, where ateam does not start
+// nono yet.
+profile "sandbox/nono/native/linux" {
+  backend_defaults = "nono 0.82.0 linux"
+  read_filter      = <<-EOF
+    # closed by default: only what follows is readable
+    exclude /
+
+    # group system_read_linux_core
+    /bin
+    /sbin
+    /usr/bin
+    /usr/sbin
+    /usr/local/bin
+    /lib
+    /lib64
+    /lib/x86_64-linux-gnu
+    /lib/aarch64-linux-gnu
+    /usr/lib
+    /usr/lib64
+    /usr/lib/x86_64-linux-gnu
+    /usr/lib/aarch64-linux-gnu
+    /usr/local/lib
+    /usr/local/lib64
+    /etc/resolv.conf
+    /run/systemd/resolve
+    /etc/hosts
+    /etc/nsswitch.conf
+    /etc/gai.conf
+    /etc/group
+    /etc/ssl
+    /etc/pki
+    /etc/ca-certificates
+    /var/lib/ca-certificates
+    /etc/crypto-policies
+    /etc/fonts
+    /etc/ld.so.cache
+    /etc/ld.so.conf
+    /etc/ld.so.conf.d
+    /etc/localtime
+    /etc/timezone
+    /etc/locale.conf
+    /etc/locale.gen
+    /etc/alternatives
+    /etc/os-release
+    /etc/passwd
+    /etc/services
+    /etc/mime.types
+    /etc/manpath.config
+    /etc/man_db.conf
+    /var/cache/man
+    /run/systemd/userdb
+    /usr/share
+    /usr/share/locale
+    /usr/share/locale-langpack
+    /usr/share/zoneinfo
+    /usr/share/terminfo
+    /usr/share/ca-certificates
+    /lib/terminfo
+    /etc/terminfo
+    /dev/null
+    /dev/zero
+    /dev/random
+    /dev/urandom
+    /dev/full
+    /dev/tty
+    /dev/console
+    /dev/stdin
+    /dev/stdout
+    /dev/stderr
+    /dev/fd
+    /dev/pts
+    /proc/self
+    /proc/cpuinfo
+    /proc/meminfo
+    /proc/stat
+    /proc/loadavg
+    /proc/version
+    /proc/filesystems
+
+    # group user_tools
+    ~/.local/bin
+    ~/.local/share/applications
+    ~/.local/share/man
+    ~/.local/share/bash-completion
+    ~/.local/share/zsh
+
+    # group homebrew_linux
+    /home/linuxbrew/.linuxbrew
+
+    # required groups: blocked whatever a nono profile grants. ateam lifts
+    # a block for a path its own rules make readable.
+    # group deny_credentials
+    exclude ~/.ssh
+    exclude ~/.gnupg
+    exclude ~/.aws
+    exclude ~/.azure
+    exclude ~/.config/gcloud
+    exclude ~/.gcloud
+    exclude ~/.kube
+    exclude ~/.docker
+    exclude ~/.git-credentials
+    exclude ~/.netrc
+    exclude ~/.npmrc
+    exclude ~/.bunfig.toml
+    exclude ~/.config/bun/bunfig.toml
+    exclude ~/.vault-token
+    exclude ~/.credentials
+    exclude ~/.secrets
+    exclude ~/.keys
+    exclude ~/.pki
+    exclude ~/.terraform.d
+    exclude ~/.config/op
+    # group deny_keychains_linux
+    exclude ~/.password-store
+    exclude ~/.1password
+    exclude ~/.op
+    exclude ~/.local/share/keyrings
+    # group deny_browser_data_linux
+    exclude ~/.config/google-chrome
+    exclude ~/.config/chromium
+    exclude ~/.mozilla/firefox
+    exclude ~/.config/microsoft-edge
+    exclude ~/.config/BraveSoftware
+    exclude ~/.config/vivaldi
+    exclude ~/.config/opera
+    # group deny_shell_configs
+    exclude ~/.zshrc
+    exclude ~/.zprofile
+    exclude ~/.zshenv
+    exclude ~/.zlogin
+    exclude ~/.zlogout
+    exclude ~/.bashrc
+    exclude ~/.bash_profile
+    exclude ~/.bash_login
+    exclude ~/.bash_logout
+    exclude ~/.profile
+    exclude ~/.config/fish
+    exclude ~/.env
+    exclude ~/.envrc
+    # group deny_shell_history
+    exclude ~/.bash_history
+    exclude ~/.zsh_history
+    exclude ~/.history
+    exclude ~/.python_history
+  EOF
+  write_filter     = <<-EOF
+    # closed by default: only what follows is writable
+    exclude /
+
+    # group system_write_linux
+    /tmp
+    /dev/null
+    /dev/zero
+    /dev/full
+    /dev/tty
+    /dev/stdout
+    /dev/stderr
+    /dev/fd
+    /dev/pts
+    /proc/self/fd
+    #   $TMPDIR (set per launch: not a rule here)
+  EOF
+}
+
+// The closed starting point: reading closed by default (the rule
+// `exclude /`), nothing writable by a rule of ateam's, and what a program
+// needs to run, which nono opens on its own (sandbox/nono/native: its
+// system paths, and its temporary folders stay writable). nono is closed
+// by default already: the rule says so, and is the same line as in
+// sandbox/ateam-fence.
+profile "sandbox/nono" {
+  use         = ["sandbox/nono/native"]
+  read_filter = "exclude /"
 }
 
 // The home readable except secrets and private files, the granted folder
 // writable.
 profile "sandbox/nono/open" {
-  use          = ["sandbox/nono/native", "sandbox/secrets", "sandbox/private-files"]
+  use          = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files"]
   read_filter  = "~"
   write_filter = "."
 }
 
-// fence (https://github.com/fencesandbox/fence): the same kind of sandbox,
-// built into ateam as a library. macOS: no other program to install.
-// Linux (experimental): needs bwrap and socat, and the sandbox has a
-// localhost of its own. The same profiles apply. ateam builds with its
-// fork of fence, which opens a read or a write inside an excluded folder;
-// fence keeps a few write refusals of its own (see ISOLATION.md).
-// strict = true: what fence does not enforce is an error, not a warning.
-container "fence" {
-  type = "fence"
+// ateam-fence: the same kind of sandbox, built into ateam as a library
+// from fence (https://github.com/fencesandbox/fence). macOS: no other
+// program to install. Linux (experimental): needs bwrap and socat, and the
+// sandbox has a localhost of its own. The same profiles apply. ateam
+// builds with its fork of fence, which opens a read or a write inside an
+// excluded folder; fence keeps a few write refusals of its own (see
+// ISOLATION.md).
+// strict = true: what ateam-fence does not enforce is an error, not a
+// warning.
+container "ateam-fence" {
+  type = "ateam-fence"
 }
 
-profile "sandbox/fence/native" {
-  container = "fence"
+// ateam-fence as it comes: ateam adds no file rule.
+profile "sandbox/ateam-fence/native" {
+  container = "ateam-fence"
+  use       = ["sandbox/ateam-fence/native/darwin", "sandbox/ateam-fence/native/linux"]
 }
 
-profile "sandbox/fence/open" {
-  use          = ["sandbox/fence/native", "sandbox/secrets", "sandbox/private-files"]
+// What the fork of fence opens and closes on its own, as rules (see
+// sandbox/nono/native/darwin for what backend_defaults means). Source: the
+// code of the fork at the version ateam builds with
+// (internal/sandbox/dangerous.go, macos.go). Upstream fence v0.1.67 has
+// the same lists: dangerous.go is the same file, and macos.go opens
+// reading and the temporary folder with the same lines.
+profile "sandbox/ateam-fence/native/darwin" {
+  backend_defaults = "fence v0.0.0-20261125015527-302a52b40c5b darwin"
+  read_filter      = <<-EOF
+    # open by default: every file is readable
+    /
+
+    # What stays readable once reading is closed by default (an
+    # `override exclude /` above this profile, as sandbox/ateam-fence writes):
+    # GetDefaultReadablePaths of fence, one list for both systems.
+    /bin
+    /sbin
+    /usr
+    /lib
+    /lib64
+    /etc
+    /proc
+    /sys
+    /dev
+    /System
+    /Library
+    /Applications
+    /private/etc
+    /private/var/db
+    /private/var/run
+    /opt
+    /run
+    /tmp
+    /private/tmp
+    /usr/local
+    /opt/homebrew
+    /nix
+    /snap
+    # tools installed in the home
+    ~/{.nvm,.fnm,.volta,.n}
+    ~/{.pyenv,.local/pipx}
+    ~/{.rbenv,.rvm}
+    ~/{.cargo/bin,.rustup}
+    ~/{go/bin,.go}
+    ~/{.local/bin,bin}
+    ~/{.bun/bin,.deno/bin}
+  EOF
+  write_filter     = <<-EOF
+    # closed by default: only what follows is writable
+    exclude /
+
+    # GetDefaultWritePaths
+    /dev/{stdout,stderr,null,tty,dtracehelper,autofs_nowait}
+    /{tmp,private/tmp}/fence
+    ~/.npm/_logs
+    ~/.fence/debug
+    # and the folder above TMPDIR when it is /var/folders/XX/YYY/T (set per
+    # launch: not a rule here)
+
+    # refused whatever a profile grants, in the home and at any depth of the
+    # folder of the launch (DangerousFiles, DangerousDirectories)
+    exclude ~/{.gitconfig,.gitmodules,.bashrc,.bash_profile,.zshrc,.zprofile,.profile,.ripgreprc,.mcp.json}
+    exclude ./**/{.gitconfig,.gitmodules,.bashrc,.bash_profile,.zshrc,.zprofile,.profile,.ripgreprc,.mcp.json}
+    exclude ./**/{.vscode,.idea}
+    exclude ./**/.git/hooks
+  EOF
+}
+
+// The same on Linux (internal/sandbox/linux.go): the whole filesystem is
+// mounted read-only, with a /tmp and a /dev of the sandbox's own. The
+// write refusals reach three levels below the folder of the launch there,
+// not any depth.
+profile "sandbox/ateam-fence/native/linux" {
+  backend_defaults = "fence v0.0.0-20261125015527-302a52b40c5b linux"
+  read_filter      = <<-EOF
+    # open by default: every file is readable
+    /
+
+    # What stays readable once reading is closed by default (an
+    # `override exclude /` above this profile, as sandbox/ateam-fence writes):
+    # GetDefaultReadablePaths of fence, one list for both systems.
+    /bin
+    /sbin
+    /usr
+    /lib
+    /lib64
+    /etc
+    /proc
+    /sys
+    /dev
+    /System
+    /Library
+    /Applications
+    /private/etc
+    /private/var/db
+    /private/var/run
+    /opt
+    /run
+    /tmp
+    /private/tmp
+    /usr/local
+    /opt/homebrew
+    /nix
+    /snap
+    # tools installed in the home
+    ~/{.nvm,.fnm,.volta,.n}
+    ~/{.pyenv,.local/pipx}
+    ~/{.rbenv,.rvm}
+    ~/{.cargo/bin,.rustup}
+    ~/{go/bin,.go}
+    ~/{.local/bin,bin}
+    ~/{.bun/bin,.deno/bin}
+  EOF
+  write_filter     = <<-EOF
+    # closed by default: only what follows is writable
+    exclude /
+
+    # a /tmp and a /dev of the sandbox's own: empty at start, gone at the end
+    /tmp
+    /dev
+    # GetDefaultWritePaths, less what /tmp and /dev hold
+    ~/.npm/_logs
+    ~/.fence/debug
+
+    # refused whatever a profile grants, in the home and at any depth of the
+    # folder of the launch (DangerousFiles, DangerousDirectories)
+    exclude ~/{.gitconfig,.gitmodules,.bashrc,.bash_profile,.zshrc,.zprofile,.profile,.ripgreprc,.mcp.json}
+    exclude ./**/{.gitconfig,.gitmodules,.bashrc,.bash_profile,.zshrc,.zprofile,.profile,.ripgreprc,.mcp.json}
+    exclude ./**/{.vscode,.idea}
+    exclude ./**/.git/hooks
+  EOF
+}
+
+// The closed starting point, the same as sandbox/nono: reading closed by
+// default, nothing writable by a rule of ateam's, and what a program needs
+// to run, which fence keeps readable on its own once reading is closed
+// (the system paths of sandbox/ateam-fence/native). fence reads everything
+// as it comes, and its native profile says so with `include /`: the
+// override replaces that rule, and ateam then tells fence to deny reading
+// by default.
+profile "sandbox/ateam-fence" {
+  use         = ["sandbox/ateam-fence/native"]
+  read_filter = "override exclude /"
+}
+
+profile "sandbox/ateam-fence/open" {
+  use          = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
   read_filter  = "~"
   write_filter = "."
 }

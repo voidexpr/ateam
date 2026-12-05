@@ -80,6 +80,12 @@ combined from every profile used (each rule as written, with the profile
 it is written in), then the rules as the sandbox backend gets them, and
 the warnings of the filters.
 
+The rule on / comes first: 'exclude /' closes reading by default. The
+rules that describe what the sandbox does on its own (the native
+profiles) are listed apart: they are not sent to it. When the installed
+backend is not the version they were taken from, a warning names both
+versions.
+
 Example:
   ateam profile show sandbox/nono/open dev/go
   ateam profile show myproject --write ~/tmp/scratch`,
@@ -153,6 +159,18 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("outside_commands", p.OutsideCommands)
 }
 
+// stampsText names the backends the native rules of a launch were taken
+// from: "nono 0.82.0 on darwin".
+func stampsText(stamps []sandboxpolicy.BackendStamp) string {
+	var out []string
+	for _, s := range stamps {
+		if text := s.Software + " " + s.Version + " on " + s.System; !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // printCombinedFilters prints the read and the write filter of a profile,
 // combined from every profile it uses and the launch's own rules: each
 // rule as written, with where it is written. The lines are filter syntax.
@@ -169,14 +187,20 @@ func printCombinedFilters(w io.Writer, cfg *runtime.Config, p *runtime.ProfileCo
 		return nil
 	}
 	for _, side := range []struct {
-		name  string
-		rules []sandboxpolicy.FilterRule
-	}{{"read_filter", filters.Read}, {"write_filter", filters.Write}} {
-		if len(side.rules) == 0 {
+		name    string
+		root    *sandboxpolicy.FilterRule
+		rules   []sandboxpolicy.FilterRule
+		backend []sandboxpolicy.FilterRule
+	}{{"read_filter", filters.ReadRoot, filters.Read, filters.BackendRead}, {"write_filter", filters.WriteRoot, filters.Write, filters.BackendWrite}} {
+		// The rule on "/" first: it says what holds where no other rule does.
+		if side.root != nil {
+			side.rules = append([]sandboxpolicy.FilterRule{*side.root}, side.rules...)
+		}
+		if len(side.rules)+len(side.backend) == 0 {
 			continue
 		}
 		width := 0
-		for _, rule := range side.rules {
+		for _, rule := range slices.Concat(side.rules, side.backend) {
 			width = max(width, len(rule.Written))
 		}
 		fmt.Fprintf(w, "\n%s, combined (./ is %s)\n", side.name, grantDir)
@@ -189,6 +213,12 @@ func printCombinedFilters(w io.Writer, cfg *runtime.Config, p *runtime.ProfileCo
 		for _, e := range filters.Expansions {
 			if e.InRead == (side.name == "read_filter") {
 				fmt.Fprintf(w, "  %-*s  # %s, expanded at launch: %d paths now\n", width, e.Rule, e.Source, len(e.Paths))
+			}
+		}
+		if len(side.backend) > 0 {
+			fmt.Fprintf(w, "  # what the sandbox does on its own (%s): not sent to it\n", stampsText(filters.Stamps))
+			for _, rule := range side.backend {
+				fmt.Fprintf(w, "  %-*s  # %s\n", width, rule.Written, rule.Source)
 			}
 		}
 	}
@@ -356,7 +386,7 @@ ateam: edit them, or run ateam itself under them.
 Example:
   ateam profile export myproject --out ~/sandboxes/myproject
   ~/sandboxes/myproject/run.sh make test
-  ateam profile export myproject --backend fence --out ~/sandboxes/myproject-fence`,
+  ateam profile export myproject --backend ateam-fence --out ~/sandboxes/myproject-fence`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		profileExportFlags.profiles = append(args, profileExportFlags.profiles...)
 		return exportProfile(&profileExportFlags, profileExportOut)
@@ -428,7 +458,7 @@ func init() {
 	profileSaveCmd.Flags().BoolVar(&profileSaveForce, "force", false, "replace an existing file")
 	addLaunchFlags(profileExportCmd, &profileExportFlags)
 	profileExportCmd.Flags().StringVar(&profileExportOut, "out", "", "directory to write into")
-	profileExportCmd.Flags().StringVar(&profileExportFlags.backend, "backend", "", "sandbox backend to export for, instead of the profile's: nono or fence")
+	profileExportCmd.Flags().StringVar(&profileExportFlags.backend, "backend", "", "sandbox backend to export for, instead of the profile's: nono or ateam-fence")
 	profileCmd.AddCommand(profileListCmd, profileShowCmd, profileSaveCmd, profileExportCmd)
 	rootCmd.AddCommand(profileCmd)
 }

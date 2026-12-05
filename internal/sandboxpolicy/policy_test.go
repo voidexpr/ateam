@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,20 +15,28 @@ import (
 // testIn is an Input with the rules of the launch's profile ("mine") as
 // path lists: Read and Exclude are the includes and the excludes of its
 // read filter, Write the includes of its write filter. The profile is an
-// open one, as sandbox/BACKEND/open is: it reads the home and writes the
-// working folder, unless native is set.
+// open one, as sandbox/BACKEND/open is: reading is closed by default, it
+// reads the home and writes the working folder, and it uses a profile that
+// describes a backend ("system": /usr, /bin and /opt readable on its own),
+// unless native is set.
 type testIn struct {
 	Input
 	Read    []string
 	Write   []string
 	Exclude []string
 	native  bool
+	// closed: as sandbox/BACKEND is, reading closed by default and nothing
+	// else of the open profile.
+	closed bool
 }
 
 func (in testIn) build() (*Policy, error) {
 	var read, write []string
-	if !in.native {
-		read, write = []string{"include ~"}, []string{"include ."}
+	switch {
+	case in.closed:
+		read = []string{"exclude /"}
+	case !in.native:
+		read, write = []string{"exclude /", "include ~"}, []string{"include ."}
 	}
 	for _, path := range in.Read {
 		read = append(read, "include "+path)
@@ -39,7 +48,17 @@ func (in testIn) build() (*Policy, error) {
 		write = append(write, "include "+path)
 	}
 	input := in.Input
-	profiles := map[string]ProfileFilters{"mine": {Read: strings.Join(read, "\n"), Write: strings.Join(write, "\n")}}
+	mine := ProfileFilters{Read: strings.Join(read, "\n"), Write: strings.Join(write, "\n")}
+	profiles := map[string]ProfileFilters{}
+	if !in.native || in.closed {
+		goos := in.GOOS
+		if goos == "" {
+			goos = runtime.GOOS
+		}
+		mine.Use = []string{"system"}
+		profiles["system"] = ProfileFilters{Backend: "test 1 " + goos, Read: "/usr\n/bin\n/opt"}
+	}
+	profiles["mine"] = mine
 	for name, p := range in.Filters.Profiles {
 		profiles[name] = p
 	}

@@ -3,10 +3,10 @@
 # `ateam run --profile sandbox/BACKEND/open` in a scratch project and reports
 # what the sandbox allowed and refused. Works on macOS and Linux.
 #
-# Run: make test-sandbox            (nono and fence)
+# Run: make test-sandbox            (nono and ateam-fence)
 #      make test-sandbox-nono
-#      make test-sandbox-fence
-#      make test-sandbox-docker     (fence on Linux, in a container)
+#      make test-sandbox-ateam-fence
+#      make test-sandbox-docker     (ateam-fence on Linux, in a container)
 # or:  test/sandbox/run-probes.sh BACKEND...
 #
 # Run it from a plain terminal: a sandbox cannot start inside another one
@@ -32,7 +32,7 @@ ATEAM=${ATEAM:-"$REPO_ROOT/ateam"}
 MARKER=.ateam-sandbox-probe
 
 if [ $# -eq 0 ]; then
-    echo "usage: $0 BACKEND...   (nono, fence)" >&2
+    echo "usage: $0 BACKEND...   (nono, ateam-fence)" >&2
     exit 2
 fi
 if [ ! -x "$ATEAM" ]; then
@@ -93,7 +93,10 @@ fi
 
 # setup BACKEND: a fresh scratch project, initialised as users do.
 setup() {
-    ROOT="$BASE/$1"
+    # The folder keeps the short name it had ("fence"): the suite "many"
+    # measures how many paths a backend takes, and that depends on their
+    # length.
+    ROOT="$BASE/${1#ateam-}"
     rm -rf "$ROOT"
     mkdir -p "$ROOT/proj/private" "$ROOT/outside" "$ROOT/extra" "$ROOT/secret/rw" "$ROOT/ahome"
     echo readable >"$ROOT/outside/readable.txt"
@@ -315,9 +318,9 @@ not_judged() {
 
 for backend in "$@"; do
     case "$backend" in
-    nono | fence) ;;
+    nono | ateam-fence) ;;
     *)
-        echo "unknown backend: $backend (want nono or fence)" >&2
+        echo "unknown backend: $backend (want nono or ateam-fence)" >&2
         exit 2
         ;;
     esac
@@ -334,6 +337,18 @@ for backend in "$@"; do
         summary+=("$backend: setup failed")
         continue
     }
+
+    if [ "$backend" = nono ]; then
+        # What nono opens and closes on its own, as nono says it: the lists
+        # the profile sandbox/nono/native describes. No sandbox is started.
+        echo
+        echo "== nono: its own lists ($(nono --version 2>&1 | tail -1))"
+        for group in $(NONO_NO_UPDATE_CHECK=1 nono profile show default --json 2>/dev/null | tr -d ' \n' | sed -e 's/.*"groups":{"include":\[\([^]]*\)\].*/\1/' | tr -d '"' | tr ',' ' '); do
+            NONO_NO_UPDATE_CHECK=1 nono profile groups "$group" --json 2>/dev/null | tr -d '{}\n' | tr -s ' ' |
+                sed -e 's/"expanded": *"[^"]*",\{0,1\} *//g' -e 's/"raw": *//g' | grep -o '"\(read\|write\|readwrite\|access\)": *\[[^]]*\]' |
+                sed -e "s/^/INFO $group /" -e 's/, ,/,/g' -e 's/, *\]/]/' -e 's/\[ */[/'
+        done
+    fi
 
     launch "$backend" base \
         --write "$ROOT/extra" \
@@ -374,13 +389,18 @@ for backend in "$@"; do
     )
     judge $? multiplexers
 
-    # A closed home: a profile built on native that reads and writes the
-    # working folder only, with two folders opened beside it. Judged under
-    # fence. Under nono it is reported and does not fail the run, until it
-    # has been run there.
+    # The closed starting point, sandbox/BACKEND, with one folder opened
+    # for reading: the same under both backends.
+    PROBE_INLINE=1 PROBE_PROFILE="sandbox/$backend" launch "$backend" closed --read "$ROOT/outside"
+    judge $? closed
+
+    # A closed home: a profile built on the closed starting point that
+    # reads and writes the working folder only, with two folders opened
+    # beside it. Judged under ateam-fence. Under nono it is reported and
+    # does not fail the run, until it has been run there.
     cat >"$ROOT/closed-home.hcl" <<EOF
 profile "probe/closed-home" {
-  use          = ["sandbox/$backend/native"]
+  use          = ["sandbox/$backend"]
   read_filter  = "."
   write_filter = "."
 }
@@ -388,7 +408,7 @@ EOF
     PROBE_PROFILE="$ROOT/closed-home.hcl" launch "$backend" closed-home \
         --read "$ROOT/outside" --write "$ROOT/extra"
     status=$?
-    if [ "$backend" = fence ]; then
+    if [ "$backend" = ateam-fence ]; then
         judge $status closed-home
     else
         not_judged $status closed-home
@@ -470,7 +490,7 @@ EOF
     many_ok=0
     many_fail=
     for count in 50 100 200 300 500 1000 5000; do
-        # Planning more under fence takes minutes: a dry run stops at 500.
+        # Planning more under ateam-fence takes minutes: a dry run stops at 500.
         if [ ${#dry[@]} -gt 0 ] && [ "$count" -gt 500 ]; then
             break
         fi

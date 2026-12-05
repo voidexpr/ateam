@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs INSIDE the container run-probes-in-docker.sh starts: installs what
-# fence needs on Linux, then runs the probes. See that script.
+# ateam-fence needs on Linux, then runs the probes. See that script.
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null 2>&1
@@ -16,7 +16,7 @@ bwrap --version
 echo
 echo "== as a plain user: ateam must refuse (no network namespace in a container)"
 useradd -m probe
-su probe -c 'mkdir -p ~/w && cd ~/w && /opt/ateam/ateam run --profile sandbox/fence/open -- true' 2>&1 | tail -1 || true
+su probe -c 'mkdir -p ~/w && cd ~/w && /opt/ateam/ateam run --profile sandbox/ateam-fence/open -- true' 2>&1 | tail -1 || true
 
 echo
 echo "== as root"
@@ -27,4 +27,4 @@ socat UNIX-LISTEN:/run/docker.sock,fork SYSTEM:"echo docker" &
 sleep 1
 cd /opt/ateam
 # shellcheck disable=SC2086  # a list of backends
-exec ./test/sandbox/run-probes.sh ${PROBE_BACKENDS:-fence}
+exec ./test/sandbox/run-probes.sh ${PROBE_BACKENDS:-ateam-fence}

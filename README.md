@@ -230,7 +230,7 @@ ateam resume 12 --launch
 
 ```bash
 # an attended agent, a command or a shell under a sandbox profile (macOS, needs nono;
-# sandbox/fence/open instead of sandbox/nono/open uses the built-in sandbox, experimental)
+# sandbox/ateam-fence/open instead of sandbox/nono/open uses the built-in sandbox, experimental)
 ateam chat --profile sandbox/nono/open,dev/go
 ateam run --profile sandbox/nono/open,dev/go -- make test
 ateam shell --profile sandbox/nono/open,dev/go
@@ -322,7 +322,7 @@ Isolation is configuration-driven, so any of the above can be tuned per project.
 | **nono sandbox** | The whole agent process, or any command or shell, under an OS sandbox set from outside it ([nono](https://nono.sh)); file and network rules come from composable profiles | A boundary the agent cannot edit; the same rules for attended and unattended work. macOS for now |
 | **None** | No isolation (agent runs directly on host) | Debugging only |
 
-By default ATeam uses the agent's built-in sandbox. Use `--profile docker` for one-shot container isolation, `--profile docker-exec` to exec into an existing container, `--profile sandbox/nono/open` for the nono sandbox, or `--profile sandbox/fence/open` for the built-in fence sandbox (experimental). See `ateam cat --defaults` (the built-in `ateam.hcl`) for all profiles.
+By default ATeam uses the agent's built-in sandbox. Use `--profile docker` for one-shot container isolation, `--profile docker-exec` to exec into an existing container, `--profile sandbox/nono/open` for the nono sandbox, or `--profile sandbox/ateam-fence/open` for the built-in ateam-fence sandbox (experimental). See `ateam cat --defaults` (the built-in `ateam.hcl`) for all profiles.
 
 ## Commands
 

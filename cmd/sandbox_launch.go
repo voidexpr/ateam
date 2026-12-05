@@ -285,10 +285,10 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	case "inside":
 	case "", "none":
 		if prof.HasPolicy() {
-			return nil, fmt.Errorf("profile %q sets a read or write filter or domains, but its container %q enforces none of them; add a sandbox backend (--profile sandbox/nono/open or sandbox/fence/open)", prof.Name, cc.Name)
+			return nil, fmt.Errorf("profile %q sets a read or write filter or domains, but its container %q enforces none of them; add a sandbox backend (--profile sandbox/nono/open or sandbox/ateam-fence/open)", prof.Name, cc.Name)
 		}
 	default:
-		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, fence or none container", cc.Type, cc.Name)
+		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, ateam-fence or none container", cc.Type, cc.Name)
 	}
 	return plan, nil
 }
@@ -358,7 +358,17 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	if err != nil {
 		return nil, err
 	}
+	if drift := policy.Drift(installedBackend(policy.Backend), cfg.FilterSource(), goruntime.GOOS); drift != "" {
+		policy.Warnings = append(policy.Warnings, drift)
+	}
 	return policy, checkShimTarget(policy, outside)
+}
+
+// installedBackend says which version of a backend a launch would start;
+// a variable, so tests do not depend on the nono of the machine.
+var installedBackend = func(backend string) sandboxpolicy.Installed {
+	nono, _ := exec.LookPath("nono")
+	return sandboxpolicy.InstalledBackend(backend, nono)
 }
 
 // sandboxStateDir holds the backend profiles of launches.
@@ -493,8 +503,16 @@ func (p *launchPlan) describe(w io.Writer) {
 	printRules(w, "writable  ", p.policy.Write)
 	printRules(w, "readable  ", p.policy.Read)
 	printRules(w, "excluded  ", p.policy.Exclude)
-	if !p.policy.DecidesRead {
-		fmt.Fprintf(w, "reading    left to %s: the profile has no read include, only the excludes are added\n", p.container.Type)
+	switch p.policy.ReadRoot {
+	case "closed":
+		fmt.Fprintf(w, "reading    closed by default: exclude / (%s)\n", p.policy.ReadRootBy)
+	case "open":
+		fmt.Fprintf(w, "reading    open by default: include / (%s)\n", p.policy.ReadRootBy)
+	default:
+		fmt.Fprintf(w, "reading    left to %s: the read filter has no rule on /\n", p.container.Type)
+	}
+	if len(p.policy.Stamps) > 0 {
+		fmt.Fprintf(w, "backend    %s: what it opens and closes on its own is no rule sent to it (`ateam profile show` lists it)\n", stampsText(p.policy.Stamps))
 	}
 	printWildcards(w, p.policy.Expansions, p.policy.Walk, p.showPaths)
 	printFilterNotes(w, p.policy.Flags, p.policy.Replaced, p.policy.Warnings)
@@ -516,7 +534,7 @@ func (p *launchPlan) describe(w io.Writer) {
 				fmt.Fprintf(w, "outside in %s: a %s container; the project is in it as that container mounts it\n", where, place.container.Type)
 				continue
 			}
-			fmt.Fprintf(w, "outside in %s: a %s sandbox of its own; writable %s; network %s\n", where, place.container.Type,
+			fmt.Fprintf(w, "outside in %s: its own %s sandbox; writable %s; network %s\n", where, place.container.Type,
 				strings.Join(pathsOfRules(place.policy.Write), ", "),
 				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))
 			for _, warning := range place.policy.Warnings {

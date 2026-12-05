@@ -158,23 +158,22 @@ func TestWildcardTypes(t *testing.T) {
 }
 
 // A wildcard that matches nothing is not an error: it covers what exists
-// at launch. It is listed, and an include still means ateam decides what
-// is readable.
+// at launch. It is listed.
 func TestWildcardMatchesNothing(t *testing.T) {
 	root := scratchTree(t, "work/main.go")
 	out, err := wildProfile(t, root, "./**/*.md\nexclude ./**/.env", "", Launch{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Read) != 0 || len(out.Expansions) != 2 || len(expansionOf(t, out, "include ./**/*.md").Paths) != 0 || !out.ReadIncludes {
-		t.Errorf("read %v, expansions %+v, includes %v", out.Read, out.Expansions, out.ReadIncludes)
+	if len(out.Read) != 0 || len(out.Expansions) != 2 || len(expansionOf(t, out, "include ./**/*.md").Paths) != 0 {
+		t.Errorf("read %v, expansions %+v", out.Read, out.Expansions)
 	}
 	in := testInput(t)
-	in.native = true
+	in.closed = true
 	in.Read = []string{"./**/*.md"}
 	p, err := in.build()
 	if err != nil || !p.DecidesRead || len(p.Expansions) != 1 {
-		t.Errorf("a pattern that matches nothing must not leave reading to the backend: %+v, %v", p, err)
+		t.Errorf("a pattern that matches nothing changes nothing to who decides: %+v, %v", p, err)
 	}
 	if cfg, err := RenderFence(p, "darwin"); err != nil || !cfg.Filesystem.DefaultDenyRead {
 		t.Errorf("fence: %+v, %v", cfg, err)

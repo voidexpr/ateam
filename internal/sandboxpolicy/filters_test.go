@@ -445,7 +445,8 @@ func TestBuildFromFilters(t *testing.T) {
 	if !p.Readable(filepath.Join(in.Home, "out/keep/file")) {
 		t.Error("a path the write filter excludes stays readable")
 	}
-	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "marker:x") {
+	// The home is readable: an include inside it changes nothing.
+	if len(p.Warnings) != 2 || !strings.Contains(p.Warnings[0], "marker:x") || !strings.Contains(p.Warnings[1], "changes-nothing: include ~/Library/go") {
 		t.Errorf("Warnings = %v", p.Warnings)
 	}
 	if len(p.Flags) != 1 || p.Flags[0].Path != filepath.Join(in.Home, "Documents") || len(p.Flags[0].Replaced) != 1 {
@@ -746,8 +747,8 @@ func TestLaunchPathsWithSpecialCharacters(t *testing.T) {
 	}
 	// The whole filesystem and the home, as bare forms.
 	out = resolve(t, f, nil, flag(LaunchRead, "/"), flag(LaunchExclude, "/home/u"))
-	if got := rulePaths(out.Read, true); !slices.Equal(got, []string{"/"}) || !excluded(out, "/home/u") {
-		t.Errorf("read %v", out.Read)
+	if out.ReadRoot == nil || !out.ReadRoot.Include || len(rulePaths(out.Read, true)) != 0 || !excluded(out, "/home/u") {
+		t.Errorf("root %+v, read %v", out.ReadRoot, out.Read)
 	}
 }
 

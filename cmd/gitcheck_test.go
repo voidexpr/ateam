@@ -31,7 +31,7 @@ func TestGitChecksAroundUnattendedRuns(t *testing.T) {
 	work, state := gitCheckRepo(t), t.TempDir()
 	checks := &gitChecks{}
 	sc := &container.SandboxContainer{
-		Kind: "fence", WorkDir: work,
+		Kind: "ateam-fence", WorkDir: work,
 		OnPrepare: func(context.Context) error { return checks.start(work, state) },
 	}
 

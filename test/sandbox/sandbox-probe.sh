@@ -288,6 +288,22 @@ many() {
     allowed "list the folder of a matched file" 'ls many/0/0 >/dev/null'
 }
 
+# The closed starting point, sandbox/BACKEND: reading closed by default,
+# nothing writable, and what a program needs to run. One folder is opened
+# by a rule (--read), to show that a rule is what opens.
+closed() {
+    allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
+    allowed "run a program of the system" 'ls /usr/bin | grep -q .'
+    allowed "read a system file (/etc/hosts)" 'cat /etc/hosts'
+    refused "read a file of the working folder" 'cat sandbox-probe.sh'
+    refused "write in the working folder" 'echo x > closed-made.txt' 'rm -f closed-made.txt'
+    refused "read a file elsewhere in the home" 'cat "$R/secret/token"'
+    refused "see the entries of a folder elsewhere in the home" 'ls "$R/secret" | grep -q .'
+    refused "write in the home, outside the working folder" 'echo x > "$R/extra/closed.txt"' 'rm -f "$R/extra/closed.txt"'
+    allowed "read a file under a --read path" 'cat "$R/outside/readable.txt"'
+    refused "write under that --read path" 'echo x > "$R/outside/new.txt"' 'rm -f "$R/outside/new.txt"'
+    refused "read the user's ateam secrets" 'cat "$R/ahome/secrets.env"'
+}
 closed_home() {
     # the home is not granted; the working folder, a folder opened for
     # reading and a folder opened for writing are inside it
@@ -393,6 +409,7 @@ case "$suite" in
 base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
+closed) closed ;;
 closed-home) closed_home ;;
 native) native ;;
 native-agent) native_agent ;;

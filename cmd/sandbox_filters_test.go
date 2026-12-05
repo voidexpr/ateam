@@ -50,7 +50,7 @@ func TestRelativePathsOfFlagsAndProfiles(t *testing.T) {
 
 	file := writeProfileFile(t, `
 profile "rel" {
-  use          = ["sandbox/fence/open"]
+  use          = ["sandbox/ateam-fence/open"]
   read_filter  = "exclude ./secret"
   write_filter = "exclude ./vendor"
 }
@@ -96,7 +96,7 @@ func TestLaunchSummaryFlagsAndWarnings(t *testing.T) {
 	home := os.Getenv("HOME")
 	file := writeProfileFile(t, `
 profile "noisy" {
-  use = ["sandbox/fence/open", "dev/go"]
+  use = ["sandbox/ateam-fence/open", "dev/go"]
   read_filter = <<-EOF
     max-file-size 10M
     types decay
@@ -177,7 +177,8 @@ func TestProfileShowCombinedFilters(t *testing.T) {
 	if strings.Contains(text, "exclude ~/.ssh ") {
 		t.Errorf("the replaced rule is still listed:\n%s", text)
 	}
-	if len(filters.Flags) != 1 || len(filters.Flags[0].Replaced) != 1 {
+	// The rule of sandbox/secrets, and nono's own block of the same path.
+	if len(filters.Flags) != 1 || len(filters.Flags[0].Replaced) != 2 {
 		t.Errorf("Flags = %+v", filters.Flags)
 	}
 
@@ -198,7 +199,7 @@ func TestProfileShowCombinedFilters(t *testing.T) {
 func TestSaveProfileWritesFilters(t *testing.T) {
 	launchFixture(t)
 	home := os.Getenv("HOME")
-	f := &launchFlags{profiles: []string{"sandbox/fence/open", "dev/go"}, ruleFlags: ruleFlags{
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "dev/go"}, ruleFlags: ruleFlags{
 		write: []string{"~/dotfiles", "~/Documents/specs", "~/.ssh"}, read: []string{"~/Pictures", "/opt/data"}, exclude: []string{"~/go/pkg", "~/private"}}}
 	if err := saveProfile("mine", f); err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ func TestSaveProfileWritesFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `  use     = ["sandbox/fence/open", "dev/go"]
+	want := `  use     = ["sandbox/ateam-fence/open", "dev/go"]
   read_filter = <<-EOF
     override include ~/Pictures
     include /opt/data
@@ -229,7 +230,8 @@ func TestSaveProfileWritesFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := plan.policy
-	if len(p.Warnings) != 0 {
+	// /opt is readable under ateam-fence on its own: the rule is the user's.
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "read_filter of profile mine, line 2: changes-nothing: include /opt/data") {
 		t.Errorf("the saved profile draws warnings: %v", p.Warnings)
 	}
 	ex, w := rulePaths(p.Exclude), rulePaths(p.Write)
@@ -248,7 +250,7 @@ func TestSaveProfileWritesFilters(t *testing.T) {
 	}
 
 	// Flags that contradict each other save nothing.
-	bad := &launchFlags{profiles: []string{"sandbox/fence/open"}, ruleFlags: ruleFlags{read: []string{"~/x"}, exclude: []string{"~/x"}}}
+	bad := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{read: []string{"~/x"}, exclude: []string{"~/x"}}}
 	if err := saveProfile("bad", bad); err == nil || !strings.Contains(err.Error(), "contradiction") {
 		t.Errorf("contradicting flags: %v", err)
 	}
@@ -260,7 +262,7 @@ func TestSaveProfileWritesFilters(t *testing.T) {
 func TestClaudeReopensKeychains(t *testing.T) {
 	launchFixture(t)
 	keychains := filepath.Join(os.Getenv("HOME"), "Library", "Keychains")
-	for _, backend := range []string{"sandbox/nono/open", "sandbox/fence/open"} {
+	for _, backend := range []string{"sandbox/nono/open", "sandbox/ateam-fence/open"} {
 		f := &launchFlags{profiles: []string{backend}}
 		run, err := planLaunch(f, modeRun, []string{"true"})
 		if err != nil {
@@ -293,7 +295,7 @@ profile "sandbox/private-files" {
   read_filter = "exclude ~/Private"
 }
 profile "specs" {
-  use         = ["sandbox/fence/open"]
+  use         = ["sandbox/ateam-fence/open"]
   read_filter = "override include ~/.config/gh"
 }
 `)
@@ -319,7 +321,7 @@ profile "specs" {
 func TestChatSummaryListsTheAgentsOverride(t *testing.T) {
 	launchFixture(t)
 	keychains := filepath.Join(os.Getenv("HOME"), "Library", "Keychains")
-	for _, profiles := range [][]string{{"sandbox/nono/open"}, {"sandbox/nono/open", "agent/claude"}, {"agent/claude", "sandbox/fence/open"}} {
+	for _, profiles := range [][]string{{"sandbox/nono/open"}, {"sandbox/nono/open", "agent/claude"}, {"agent/claude", "sandbox/ateam-fence/open"}} {
 		chat, err := planLaunch(&launchFlags{profiles: profiles}, modeChat, nil)
 		if err != nil {
 			t.Fatalf("%v: %v", profiles, err)
@@ -330,8 +332,14 @@ func TestChatSummaryListsTheAgentsOverride(t *testing.T) {
 			!strings.Contains(out.String(), "replaces exclude ~/Library/Keychains (read filter, sandbox/secrets, line ") {
 			t.Errorf("%v: the summary does not list the override:\n%s", profiles, out.String())
 		}
-		if n := strings.Count(out.String(), "override   "); n != 1 {
-			t.Errorf("%v: %d override lines, want 1", profiles, n)
+		// One line per rule replaced: the rule of sandbox/secrets, and
+		// under nono its own block of the keychains.
+		want := 1
+		if chat.container.Type == "nono" {
+			want = 2
+		}
+		if n := strings.Count(out.String(), "override   override include ~/Library/Keychains"); n != want {
+			t.Errorf("%v: %d override lines, want %d", profiles, n, want)
 		}
 		if slices.Contains(rulePaths(chat.policy.Exclude), keychains) || len(chat.policy.Warnings) != 0 {
 			t.Errorf("%v: exclude %v, warnings %v", profiles, rulePaths(chat.policy.Exclude), chat.policy.Warnings)
@@ -374,7 +382,7 @@ func TestUnattendedConfigurationPathsAreListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	composed, err := cfg.ComposeProfiles([]string{"sandbox/fence/open"}, runtime.ProfileConfig{})
+	composed, err := cfg.ComposeProfiles([]string{"sandbox/ateam-fence/open"}, runtime.ProfileConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,21 +446,24 @@ func TestUnattendedConfigurationPathsAreListed(t *testing.T) {
 func TestNativeAndOpenProfiles(t *testing.T) {
 	work := launchFixture(t)
 	home := os.Getenv("HOME")
-	for _, backend := range []string{"nono", "fence"} {
+	for _, backend := range []string{"nono", "ateam-fence"} {
 		native, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/native"}}, modeRun, []string{"true"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		p := native.policy
-		if len(p.Write)+len(p.Read) != 0 || p.DecidesRead || p.Backend != backend || p.WorkDirAccess() != "none" {
-			t.Errorf("%s native: read %v, write %v, decides %v", backend, rulePaths(p.Read), rulePaths(p.Write), p.DecidesRead)
+		// What the backend does by default is a rule of its native profile:
+		// nono is closed, ateam-fence open.
+		reading := map[string]string{"nono": "closed", "ateam-fence": "open"}[backend]
+		if len(p.Write)+len(p.Read) != 0 || p.ReadRoot != reading || p.Backend != backend || p.WorkDirAccess() != "none" {
+			t.Errorf("%s native: read %v, write %v, root %q", backend, rulePaths(p.Read), rulePaths(p.Write), p.ReadRoot)
 		}
 		if !slices.Contains(rulePaths(p.Exclude), os.Getenv(runtime.HomeEnv)) || slices.Contains(rulePaths(p.Exclude), filepath.Join(home, ".ssh")) {
 			t.Errorf("%s native: ateam's own excludes and no other: %v", backend, rulePaths(p.Exclude))
 		}
 		var out bytes.Buffer
 		native.describe(&out)
-		if !strings.Contains(out.String(), "reading    left to "+backend) || strings.Contains(out.String(), "writable  ") {
+		if !strings.Contains(out.String(), "reading    "+reading+" by default: ") || !strings.Contains(out.String(), "(sandbox/"+backend+"/native/"+goruntime.GOOS+")") || strings.Contains(out.String(), "writable  ") {
 			t.Errorf("%s native summary:\n%s", backend, out.String())
 		}
 
@@ -468,10 +479,11 @@ func TestNativeAndOpenProfiles(t *testing.T) {
 			t.Errorf("%s open: the home is readable but for the secrets", backend)
 		}
 	}
-	// A tuned profile: native, the working folder, one tool folder.
+	// A tuned profile: the closed starting point, the working folder, one
+	// tool folder.
 	file := writeProfileFile(t, `
 profile "tuned" {
-  use          = ["sandbox/fence/native", "sandbox/secrets"]
+  use          = ["sandbox/ateam-fence", "sandbox/secrets"]
   read_filter  = <<-EOF
     .
     ~/tools
@@ -487,14 +499,14 @@ profile "tuned" {
 	if !p.DecidesRead || p.WorkDirAccess() != "read" || !slices.Equal(rulePaths(p.Write), []string{filepath.Join(work, "out")}) {
 		t.Errorf("tuned: read %v, write %v", rulePaths(p.Read), rulePaths(p.Write))
 	}
-	for path, want := range map[string]bool{filepath.Join(work, "main.go"): true, filepath.Join(home, "tools", "bin"): true, filepath.Join(home, "notes"): false, filepath.Join(home, ".ssh"): false} {
+	for path, want := range map[string]bool{filepath.Join(work, "main.go"): true, filepath.Join(home, "tools", "bin"): true, "/Users/nobody/notes": false, "/usr/bin/true": true, filepath.Join(home, ".ssh"): false} {
 		if p.Readable(path) != want {
 			t.Errorf("tuned: Readable(%s) = %v", path, !want)
 		}
 	}
 	// The home or / as working folder is refused under native too.
 	t.Chdir(home)
-	if _, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "refusing to run") {
+	if _, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "refusing to run") {
 		t.Errorf("native in the home: %v", err)
 	}
 }
@@ -516,7 +528,7 @@ func TestWildcardRulesOfALaunch(t *testing.T) {
 	}
 	hcl := `
 profile "wild" {
-  use = ["sandbox/fence/open"]
+  use = ["sandbox/ateam-fence/open"]
   read_filter = <<-EOF
     exclude ./**/.env
     exclude ./**/*.pem
@@ -608,7 +620,7 @@ profile "raised" {
 func TestExcludeHomeOnOpenKeepsTheDefaultDeny(t *testing.T) {
 	launchFixture(t)
 	home := os.Getenv("HOME")
-	for _, backend := range []string{"nono", "fence"} {
+	for _, backend := range []string{"nono", "ateam-fence"} {
 		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open"}, ruleFlags: ruleFlags{exclude: []string{"~"}}}, modeRun, []string{"true"})
 		if err != nil {
 			t.Fatal(err)
@@ -632,30 +644,44 @@ func TestExcludeHomeOnOpenKeepsTheDefaultDeny(t *testing.T) {
 // stderr; an open profile has nothing to say.
 func TestNativeUnderFenceIsNotQuiet(t *testing.T) {
 	launchFixture(t)
-	native, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}}, modeRun, []string{"true"})
+	native, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
 	native.describe(&out)
 	warnFilters(&stderr, native.policy, false)
-	const want = "no read rule: fence leaves every file readable, except what the profile and ateam close"
+	const want = "reading is open: ateam-fence leaves every file readable, except what the profile and ateam close"
 	if !strings.Contains(out.String(), "WARNING    "+want) || !strings.Contains(stderr.String(), "ateam: warning: "+want) {
 		t.Errorf("summary:\n%s\nstderr:\n%s", out.String(), stderr.String())
 	}
-	for _, profile := range []string{"sandbox/fence/open", "sandbox/nono/native", "sandbox/nono/open"} {
+	for _, profile := range []string{"sandbox/ateam-fence", "sandbox/ateam-fence/open", "sandbox/nono/native", "sandbox/nono", "sandbox/nono/open"} {
 		plan, err := planLaunch(&launchFlags{profiles: []string{profile}}, modeRun, []string{"true"})
 		if err != nil || len(plan.policy.Warnings) != 0 {
 			t.Errorf("%s: warnings %v, %v", profile, plan.policy.Warnings, err)
 		}
 	}
-	// One read include and ateam decides: nothing left open, nothing said.
-	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}, ruleFlags: ruleFlags{read: []string{"."}}}, modeRun, []string{"true"})
-	if err != nil || !plan.policy.DecidesRead || len(plan.policy.Warnings) != 0 {
+	// A read include does not close reading: it is still open, and said.
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}, ruleFlags: ruleFlags{read: []string{"."}}}, modeRun, []string{"true"})
+	if err != nil || plan.policy.DecidesRead || len(plan.policy.Warnings) != 1 {
 		t.Errorf("native with --read: %+v, %v", plan.policy.Warnings, err)
 	}
+	// --exclude / closes it, as the rule of sandbox/ateam-fence does, and
+	// is listed as the override it is.
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}, ruleFlags: ruleFlags{exclude: []string{"/"}, read: []string{"."}}}, modeRun, []string{"true"})
+	if err != nil || !plan.policy.DecidesRead || len(plan.policy.Warnings) != 0 {
+		t.Fatalf("native with --exclude /: %+v, %v", plan.policy.Warnings, err)
+	}
+	out.Reset()
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "reading    closed by default: exclude / (command line)") || !strings.Contains(out.String(), "flag       --exclude /: replaces include / (read filter, sandbox/ateam-fence/native/") {
+		t.Errorf("--exclude / in the summary:\n%s", out.String())
+	}
+	if cfg, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS); err != nil || !cfg.Filesystem.DefaultDenyRead {
+		t.Errorf("--exclude /: fence is told to deny reading by default: %+v, %v", cfg, err)
+	}
 	// A write is not a read include.
-	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/fence/native"}, ruleFlags: ruleFlags{write: []string{"."}}}, modeRun, []string{"true"})
+	plan, err = planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}, ruleFlags: ruleFlags{write: []string{"."}}}, modeRun, []string{"true"})
 	if err != nil || plan.policy.DecidesRead || len(plan.policy.Warnings) == 0 {
 		t.Errorf("native with --write: decides %v, %v", plan.policy.DecidesRead, err)
 	}

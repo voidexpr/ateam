@@ -316,20 +316,8 @@ func TestDecidesReadBeforeOverrides(t *testing.T) {
 		"closed": {Use: []string{"open"}, Read: "override exclude ~"},
 	}}
 	out, err := f.Resolve(Launch{Profiles: []string{"closed"}}, testRoot, testHome)
-	if err != nil || !out.ReadIncludes || len(rulePaths(out.Read, true)) != 0 || !out.RootWritten {
+	if err != nil || len(rulePaths(out.Read, true)) != 0 || !out.RootWritten {
 		t.Errorf("an override in a profile: %+v, %v", out, err)
-	}
-	// native: an exclude leaves reading to the backend (native minus X); a
-	// read flag makes ateam decide (only X); a write is not a read include.
-	native := Filters{Profiles: map[string]ProfileFilters{"native": {}}}
-	for name, tc := range map[string]struct {
-		rule    LaunchRule
-		decides bool
-	}{"--exclude": {flag(LaunchExclude, "/home/u/x"), false}, "--read": {flag(LaunchRead, "/home/u/x"), true}, "--write": {flag(LaunchWrite, "/home/u/x"), false}} {
-		out, err := native.Resolve(Launch{Profiles: []string{"native"}, Extra: []LaunchRule{tc.rule}}, testRoot, testHome)
-		if err != nil || out.ReadIncludes != tc.decides {
-			t.Errorf("native %s: ReadIncludes = %v, want %v (%v)", name, out.ReadIncludes, tc.decides, err)
-		}
 	}
 }
 
@@ -354,17 +342,21 @@ func TestWarnsWhenReadingIsLeftToFence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := warned(p.Warnings, "no read rule: fence leaves every file readable"); got != tc.open {
+		if got := warned(p.Warnings, "reading is open: ateam-fence leaves every file readable"); got != tc.open {
 			t.Errorf("%+v: open-reading warning = %v: %v", tc, got, p.Warnings)
 		}
 		if got := warned(p.Warnings, "control sockets are not closed", "sandbox/secrets"); got != tc.sockets {
 			t.Errorf("%+v: sockets warning = %v: %v", tc, got, p.Warnings)
 		}
 	}
-	// With a read include ateam decides: nothing to say.
+	// A read include does not close reading: the rule "exclude /" does.
 	in.Backend, in.GOOS, in.Exclude, in.Read = backendFence, "linux", nil, []string{"."}
-	if p, err := in.build(); err != nil || len(p.Warnings) != 0 {
+	if p, err := in.build(); err != nil || p.DecidesRead || !warned(p.Warnings, "reading is open") {
 		t.Errorf("a read include: %v, %v", p.Warnings, err)
+	}
+	in.closed = true
+	if p, err := in.build(); err != nil || !p.DecidesRead || len(p.Warnings) != 0 {
+		t.Errorf("exclude /: %v, %v", p.Warnings, err)
 	}
 }
 

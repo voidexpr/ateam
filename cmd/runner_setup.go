@@ -210,7 +210,7 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 }
 
 // agentLabelPrefix marks an agent in a runner's stamped profile: "a:codex"
-// for an agent shorthand, "sandbox/fence/open+a:codex" for an agent the command
+// for an agent shorthand, "sandbox/ateam-fence/open+a:codex" for an agent the command
 // line put on top of a profile.
 const agentLabelPrefix = "a:"
 
@@ -622,7 +622,7 @@ func rejectUnenforcedPolicy(prof *runtime.ProfileConfig, cc *runtime.ContainerCo
 	if cc.EnforcesPolicy() {
 		return nil
 	}
-	return fmt.Errorf("profile %q sets a read or write filter or domains, which its container enforces none of; add a sandbox backend (use = [\"sandbox/nono/open\"] or [\"sandbox/fence/open\"])", label)
+	return fmt.Errorf("profile %q sets a read or write filter or domains, which its container enforces none of; add a sandbox backend (use = [\"sandbox/nono/open\"] or [\"sandbox/ateam-fence/open\"])", label)
 }
 
 // sandboxProfileSeq numbers the backend profiles one process writes: a
@@ -630,7 +630,7 @@ func rejectUnenforcedPolicy(prof *runtime.ProfileConfig, cc *runtime.ContainerCo
 var sandboxProfileSeq atomic.Int64
 
 // buildSandboxContainer renders the profile of an unattended run into the
-// profile of its sandbox backend (nono or fence) and returns the container
+// profile of its sandbox backend (nono or ateam-fence) and returns the container
 // that runs the agent under it. The
 // rules are the ones `ateam chat` applies, plus what an unattended agent
 // needs: its config directory, its output folder, the agent's rw_paths

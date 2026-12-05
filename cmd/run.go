@@ -24,10 +24,21 @@ launch, replacing the opposite rule on exactly that path. A relative path
 is under the current folder. --dry-run prints the absolute path each one
 resolved to, the rules it replaced and the warnings of the filters.
 
+Three sandbox profiles per backend (BACKEND is nono or ateam-fence):
+  sandbox/BACKEND/native  the sandbox as it comes, no file rule of ateam's
+  sandbox/BACKEND         the closed starting point: reading closed by
+                          default, nothing writable
+  sandbox/BACKEND/open    built on it: the home readable except secrets
+                          and private files, the folder of the launch
+                          writable
+"Closed by default" is the rule 'exclude /' of the read filter: with it,
+only what a rule includes is readable. A read include alone closes nothing.
+
 A profile whose rules its container cannot enforce is refused.
 
 Example:
   ateam run --profile sandbox/nono/open,dev/go -- make test
+  ateam run --profile sandbox/ateam-fence --read . -- make check
   ateam run --profile build -- -run TestFoo
   ateam run --profile build --command "make lint"
   ateam run --profile sandbox/nono/open --dry-run -- true`,
@@ -65,7 +76,7 @@ files and API hosts), and Claude's own sandbox is turned off for the launch.
 Example:
   ateam chat --profile sandbox/nono/open,dev/go
   ateam chat --profile myproject -- --continue
-  ateam chat --profile sandbox/fence/open --agent codex --model gpt-6-astra`,
+  ateam chat --profile sandbox/ateam-fence/open --agent codex --model gpt-6-astra`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLaunch(&chatFlags, modeChat, args)
