@@ -454,9 +454,14 @@ decided while building because the plan was silent.
     too is the user's.
   - The lists: nono 0.82.0 from its own commands (`nono profile show
     default --json`, `nono profile groups NAME --json`); the fence fork
-    from its source. Upstream fence v0.1.67 has the same defaults. Not
-    established: where nono's "138 sensitive paths" comes from (its
-    groups list 58 for macOS).
+    from its source. Upstream fence v0.1.67 has the same defaults. The
+    lists nono printed in the macOS run are the profile's, path for path.
+    nono's "N sensitive paths kept blocked" is not a list of its own: the
+    run prints 125, 124, 123 and up to 5,123 with the excludes of the
+    launch, so the earlier 138 was its 58 blocks plus that launch's
+    excludes.
+  - An `overrides-nothing` of a built-in profile's own line draws no
+    warning (`agent/claude` over a `native` profile); a user's does.
   - A drift warning, never an error, when the installed backend is not
     the version the rules were taken from: both versions and the profile,
     and for nono the first differences of its lists.
@@ -550,25 +555,34 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
 - The size of fence's command line is computed before the questions to
   fence: a refusal no longer waits for them.
 
+### Third macOS run (2026-12-04, at `ffea8cf`, nono 0.82.0)
+
+- Every suite passes under both backends: base 27, carve 8, carve-write
+  3, outside 34, multiplexers 6, closed 11 (its first run on macOS),
+  closed-home 9, native 5, native-agent 1, wildcard 8, guards 5,
+  unreadable-folder.
+- `many`: nono starts 1,000 and fails at 5,000 (54 s); ateam-fence
+  starts 300 and is refused at 500, at once.
+- `native-agent`, ateam-fence: Claude starts (`2.1.337`), `~/.claude`
+  writable. nono: `~/.claude` not writable, `claude` not in `PATH`;
+  nono's denial names `~/.config/git` and `~/.local/share/claude`.
+
 ### Not run
 
-- The suite `closed` (the closed starting point `sandbox/BACKEND`) on
-  macOS, under nono and under ateam-fence. Run on Linux in a container.
 - A profile tuned from `sandbox/nono` or `sandbox/ateam-fence` with an
   agent.
 
 - Whether a profile built on `sandbox/nono/native` with the working
   folder, `~/.claude` and the Claude binary lets Claude start.
-- The `native-agent` suite with the exit code and output of a failed
-  start (added after the second run).
+- nono on Linux: its lists there were read on macOS.
 
 ### Left
 
 - The fence fork: `sandbox-exec -f FILE` in place of `-p`, and a path
   check that builds its policy once. Both lift the limits above.
 - nono: what counts toward its 65,535 bytes, to refuse before the launch.
-- Why Claude did not start under `sandbox/fence/native` plus
-  `agent/claude` in the second run: no reason was printed. The suite now
-  prints the exit code and the first lines of output.
+- Why Claude did not start under ateam-fence `native` plus
+  `agent/claude` in the second run: no reason was printed. It starts in
+  the third.
 - Which keychain path Claude needs, in place of the folder.
 - Stage 6, git: `feature_capability_git.md`.

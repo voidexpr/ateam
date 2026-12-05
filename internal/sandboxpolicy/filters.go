@@ -1016,6 +1016,10 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 				switch {
 				case p.Source.Group == "":
 					continue
+				case f.Profiles[sourceOf(p.Source.Group, "")].Builtin:
+					// A built-in profile's override is for the profiles it
+					// meets: under another set it has nothing to replace.
+					continue
 				case s == read && both && p.Source.Line == 0:
 					continue // said with the write filter, where it is written
 				case s == write && both && !inRead:

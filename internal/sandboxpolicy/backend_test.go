@@ -355,3 +355,33 @@ func TestBackendDrift(t *testing.T) {
 		t.Errorf("unreadable lists: %q", got)
 	}
 }
+
+// An override that replaces nothing draws a warning when a user wrote it,
+// not when a built-in profile did: agent/claude reopens a path that
+// sandbox/secrets closes, and has nothing to replace over a native profile.
+func TestOverridesNothingOfABuiltinProfile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		builtin bool
+		want    int
+	}{"a user's profile": {false, 1}, "a built-in profile": {true, 0}} {
+		in := testInput(t)
+		in.native = true
+		in.Filters.Profiles = map[string]ProfileFilters{
+			"agent": {Read: "override include ~/x", Write: "override include ~/Library/Keychains", Builtin: tc.builtin},
+		}
+		in.Profiles = []string{"agent"}
+		p, err := in.build()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		n := 0
+		for _, w := range p.Warnings {
+			if strings.Contains(w, "overrides-nothing") {
+				n++
+			}
+		}
+		if (n > 0) != (tc.want > 0) {
+			t.Errorf("%s: warnings %v", name, p.Warnings)
+		}
+	}
+}

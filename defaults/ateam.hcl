@@ -941,8 +941,9 @@ profile "sandbox/nono/native" {
 // groups and `nono profile groups NAME --json` for each (no sandbox
 // started). 49 paths are granted; nono keeps those that exist ("+ 38
 // system/group paths" at launch on the machine they were read on). The
-// launch also says "138 sensitive paths" blocked: the groups list 58, and
-// where the other 80 come from is not established.
+// number of "sensitive paths kept blocked" in nono's launch line is not
+// a list of its own: it is these 58 blocks plus the excludes of the
+// launch, and changes with the profile.
 profile "sandbox/nono/native/darwin" {
   backend_defaults = "nono 0.82.0 darwin"
   read_filter      = <<-EOF

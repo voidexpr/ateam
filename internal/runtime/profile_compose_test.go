@@ -404,9 +404,10 @@ profile "sandbox/private-files" { read_filter = "" }
 		t.Errorf("read filter = %v, want %v", got, want)
 	}
 	// With the built-in secrets gone, Claude's override of the keychain
-	// folder replaces nothing: it says so.
+	// folder replaces nothing. It is a built-in profile's line, not one
+	// the user wrote: nothing is said.
 	filters, err = cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: []string{"sandbox/ateam-fence/open"}, Agent: "agent/claude", AddAgent: true}, "/work", "/home/u")
-	if err != nil || len(filters.Warnings) != 1 || !strings.Contains(filters.Warnings[0], "write_filter of profile agent/claude, line") || !strings.Contains(filters.Warnings[0], "overrides-nothing") {
+	if err != nil || len(filters.Warnings) != 0 {
 		t.Errorf("warnings = %v, %v", filters.Warnings, err)
 	}
 }
