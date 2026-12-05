@@ -584,6 +584,12 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
 - Probes: `project` (judged) and `project-agent` (not judged; prints the
   refused paths).
 
+### Fifth macOS run (2026-12-05, at `897d262`)
+
+Every suite passes under nono and ateam-fence. `project`: 25 of 25 under
+both; nono lists the two files the owner's `~/.gitconfig` includes as
+readable. The rule for git's includes, below, is run.
+
 ### Fourth macOS run (2026-12-04, at `a344d1c`) and git's includes
 
 - `project` and `project-agent`, both backends: the link fix works
