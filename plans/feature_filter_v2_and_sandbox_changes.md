@@ -398,7 +398,7 @@ Filters section).
 
 - How `open` gives the same result under both backends for a path no
   rule matches (first probes).
-- Which keychain path Claude needs.
+- Claude's keychain rule: see "As built", "Left".
 - Git: `feature_capability_git.md`.
 
 ## As built (2026-12-04)
@@ -584,5 +584,11 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
 - Why Claude did not start under ateam-fence `native` plus
   `agent/claude` in the second run: no reason was printed. It starts in
   the third.
-- Which keychain path Claude needs, in place of the folder.
+- Claude's keychain rule stays the folder `~/Library/Keychains`
+  (owner, 2026-12-04: Claude works, leave it). Narrowing it to one file
+  may not be possible: macOS saves a keychain through a temporary file
+  beside it, and items are handed out by a system service, whatever the
+  file rules say. Neither was verified in a sandbox. To know which paths
+  Claude touches: one live run with the folder closed, reading what the
+  sandbox reports as refused. A probe to add to the live tests.
 - Stage 6, git: `feature_capability_git.md`.
