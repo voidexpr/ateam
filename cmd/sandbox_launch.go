@@ -502,6 +502,7 @@ func (p *launchPlan) describe(w io.Writer) {
 	fmt.Fprintf(w, "folder     %s (the folder granted to the launch: ./ in a filter)\n", p.policy.WorkDir)
 	printRules(w, "writable  ", p.policy.Write)
 	printRules(w, "readable  ", p.policy.Read)
+	printRules(w, "link      ", p.policy.Links)
 	printRules(w, "excluded  ", p.policy.Exclude)
 	switch p.policy.ReadRoot {
 	case "closed":

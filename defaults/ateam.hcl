@@ -888,7 +888,7 @@ role "test.recent" { status = "on" }
 // (./**/.env, ./secrets/*.pem) is expanded once at launch: a literal path
 // always holds, a wildcard covers what exists at launch.
 //
-// Three sandbox profiles per backend (nono, ateam-fence):
+// Four sandbox profiles per backend (nono, ateam-fence):
 //   sandbox/BACKEND/native  the sandbox as it comes: ateam adds no file
 //                           rule of its own. Not the same under the two:
 //                           nono opens its system folders and nothing of
@@ -899,9 +899,21 @@ role "test.recent" { status = "on" }
 //                           both: reading closed by default, nothing
 //                           writable, and what a program needs to run.
 //                           Start a tuned profile from it.
-//   sandbox/BACKEND/open    built on it: the home readable except secrets
-//                           and private files, the granted folder
-//                           writable.
+//   sandbox/BACKEND/project built on it: the granted folder readable and
+//                           writable, git's configuration readable,
+//                           nothing else of the home. To work in one
+//                           project. The agent's own files come from
+//                           agent/claude or agent/codex, a toolchain's
+//                           from dev/*: --profile
+//                           sandbox/nono/project,dev/go. A folder of your
+//                           own: --read PATH, --write PATH, or a profile
+//                           that uses project and adds the rules.
+//   sandbox/BACKEND/open    built on the closed starting point too: the
+//                           home readable except secrets and private
+//                           files, the granted folder writable.
+// A grant written through a symbolic link (~/.claude a link) is held
+// where the path really is; where the link's own folder is closed, the
+// launch lets a command read the link entry, and only it.
 // "Closed by default" is a rule: `exclude /` in the read filter. With it,
 // only what a rule includes is readable, and ateam tells the backend so
 // (nothing to tell nono, which is closed already; ateam-fence is told to
@@ -1257,6 +1269,25 @@ profile "sandbox/nono" {
   read_filter = "exclude /"
 }
 
+// The minimum a project needs, on the closed starting point: the folder
+// granted to the launch readable and writable, and git's configuration
+// readable (git stops on a ~/.gitconfig it cannot read). Nothing else of
+// the home is readable. The agent's own files come from its profile
+// (agent/claude, agent/codex), a toolchain's from dev/*: add them to the
+// launch, as with open.
+// sandbox/secrets and sandbox/private-files close nothing more here, since
+// reading is closed by default. They are used so that a rule added on top
+// (--read ~, a wider profile) does not open what they close.
+profile "sandbox/nono/project" {
+  use         = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files"]
+  read_filter = <<-EOF
+    .
+    ~/.gitconfig
+    ~/.config/git
+  EOF
+  write_filter = "."
+}
+
 // The home readable except secrets and private files, the granted folder
 // writable.
 profile "sandbox/nono/open" {
@@ -1429,6 +1460,25 @@ profile "sandbox/ateam-fence" {
   read_filter = "override exclude /"
 }
 
+// The minimum a project needs, on the closed starting point: the folder
+// granted to the launch readable and writable, and git's configuration
+// readable (git stops on a ~/.gitconfig it cannot read). Nothing else of
+// the home is readable. The agent's own files come from its profile
+// (agent/claude, agent/codex), a toolchain's from dev/*: add them to the
+// launch, as with open.
+// sandbox/secrets and sandbox/private-files close nothing more here, since
+// reading is closed by default. They are used so that a rule added on top
+// (--read ~, a wider profile) does not open what they close.
+profile "sandbox/ateam-fence/project" {
+  use         = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
+  read_filter = <<-EOF
+    .
+    ~/.gitconfig
+    ~/.config/git
+  EOF
+  write_filter = "."
+}
+
 profile "sandbox/ateam-fence/open" {
   use          = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
   read_filter  = "~"
@@ -1522,6 +1572,13 @@ profile "sandbox/private-files" {
 // Claude Code: its own files (it edits them) and the login keychain, which
 // it needs to sign in. A launch adds agent/<type> for the agent it runs.
 profile "agent/claude" {
+  // Claude's program: the launcher and the versions it leads to. Under an
+  // open home these change nothing and are not sent to the backend; under
+  // sandbox/BACKEND/project they are what lets Claude start.
+  read_filter = <<-EOF
+    ~/.local/bin/claude
+    ~/.local/share/claude
+  EOF
   write_filter = <<-EOF
     ~/{.claude,.claude.json,.claude.json.lock,.cache/claude,.local/state/claude}
     ~/Library/Caches/claude-cli-nodejs
@@ -1547,6 +1604,9 @@ profile "agent/ateam" {
   ateam_files = "open"
 }
 
+// Codex's program is not listed: where it was looked at it is installed
+// under /opt/homebrew, which both backends read. Another install (npm)
+// needs a read rule of its folder.
 profile "agent/codex" {
   write_filter = "~/.codex"
   domains      = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
@@ -1558,8 +1618,14 @@ profile "dev/github" {
 
 profile "dev/go" {
   use = ["dev/github"]
-  // GOENV lives under a folder sandbox/secrets closes on macOS.
-  read_filter = "~/Library/Application Support/go"
+  // GOENV lives under a folder sandbox/secrets closes on macOS
+  // (~/.config/go elsewhere). GOPATH: ~/go, for the programs and sources a
+  // closed home does not show.
+  read_filter = <<-EOF
+    ~/Library/Application Support/go
+    ~/.config/go
+    ~/go
+  EOF
   // What a Go build writes outside the project.
   write_filter = <<-EOF
     ~/go/pkg
@@ -1568,15 +1634,24 @@ profile "dev/go" {
   domains = ["proxy.golang.org", "sum.golang.org", "vuln.go.dev", "golang.org", "storage.googleapis.com"]
 }
 
-// cargo's registry and git checkouts.
+// cargo's registry and git checkouts. cargo's programs and settings and
+// rustup's toolchains are read (~/.cargo/credentials.toml stays closed by
+// sandbox/secrets).
 profile "dev/rust" {
   use          = ["dev/github"]
+  read_filter  = "~/{.cargo,.rustup}"
   write_filter = "~/.cargo/{registry,git}"
   domains      = ["crates.io", "index.crates.io", "static.crates.io"]
 }
 
-// pip and uv caches.
+// pip and uv caches. Read: the Pythons and tools uv installs, uv's
+// settings, pyenv.
 profile "dev/python" {
+  read_filter = <<-EOF
+    ~/.local/share/uv
+    ~/.config/uv
+    ~/.pyenv
+  EOF
   write_filter = <<-EOF
     ~/{Library/Caches,.cache}/pip
     ~/.cache/uv
@@ -1584,9 +1659,15 @@ profile "dev/python" {
   domains = ["pypi.org", "files.pythonhosted.org"]
 }
 
-// npm, pnpm and bun caches.
+// npm, pnpm and bun caches. Read: the Node versions of nvm, bun's and
+// pnpm's own folders. ~/.npmrc is not: it may hold a token.
 profile "dev/node" {
   use = ["dev/github"]
+  read_filter = <<-EOF
+    ~/.nvm
+    ~/.bun
+    ~/Library/pnpm
+  EOF
   write_filter = <<-EOF
     ~/.npm
     ~/{Library/pnpm/store,.local/share/pnpm/store,.pnpm-store}
@@ -1595,8 +1676,9 @@ profile "dev/node" {
   domains = ["registry.npmjs.org"]
 }
 
-// deno's cache.
+// deno's cache. Read: deno's install folder.
 profile "dev/deno" {
+  read_filter  = "~/.deno"
   write_filter = "~/{Library/Caches,.cache}/deno"
   domains      = ["deno.land", "jsr.io"]
 }

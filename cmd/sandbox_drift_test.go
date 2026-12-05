@@ -187,3 +187,62 @@ func TestNativeStamps(t *testing.T) {
 		t.Errorf("built with fence %s, go.mod says %s", in.Version, built)
 	}
 }
+
+// sandbox/BACKEND/project: the folder of the launch readable and writable,
+// git's configuration readable, nothing else of the home; the agent's and
+// a toolchain's own files come from their profiles, and change nothing
+// under open.
+func TestProjectProfiles(t *testing.T) {
+	work := launchFixture(t)
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(filepath.Join(work, ".git", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := func(name string) string { return filepath.Join(home, name) }
+	for _, backend := range []string{"nono", "ateam-fence"} {
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project"}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := plan.policy
+		if got, want := rulePaths(p.Read), []string{work, at(".gitconfig"), at(".config/git")}; !p.DecidesRead || !slices.Equal(got, want) || !slices.Equal(rulePaths(p.Write), []string{work}) || len(p.Warnings) != 0 {
+			t.Errorf("%s: read %v, write %v, warnings %v", backend, got, rulePaths(p.Write), p.Warnings)
+		}
+		// Git's own files are closed for writing, as under open.
+		if ro := rulePaths(p.ReadOnly); !slices.Contains(ro, filepath.Join(work, ".git", "hooks")) || p.WorkDirAccess() != "readwrite" {
+			t.Errorf("%s: read-only %v", backend, ro)
+		}
+		if !slices.Contains(rulePaths(p.Exclude), at(".ssh")) || p.Readable("/Users/nobody/notes") {
+			t.Errorf("%s: sandbox/secrets is used, and nothing else is readable", backend)
+		}
+		// --read ~ on top: the home opens, less what the two profiles close.
+		wide, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project"}, ruleFlags: ruleFlags{read: []string{"~"}}}, modeRun, []string{"true"})
+		if err != nil || !slices.Contains(rulePaths(wide.policy.Read), home) || !slices.Contains(rulePaths(wide.policy.Exclude), at(".ssh")) || !slices.Contains(rulePaths(wide.policy.Exclude), at("Documents")) {
+			t.Errorf("%s with --read ~: %v", backend, err)
+		}
+
+		// Claude's program and a toolchain's folders are read rules of
+		// their profiles.
+		chat, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project", "dev/go", "dev/rust"}}, modeChat, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := rulePaths(chat.policy.Read)
+		for _, want := range []string{at(".local/share/claude"), at("go"), at(".cargo"), at(".rustup")} {
+			if !slices.Contains(read, want) {
+				t.Errorf("%s project, chat with dev/go and dev/rust: %s is not read: %v", backend, want, read)
+			}
+		}
+		if !slices.Contains(rulePaths(chat.policy.Write), at(".claude")) || !slices.Contains(rulePaths(chat.policy.Exclude), at(".cargo/credentials.toml")) {
+			t.Errorf("%s project, chat: write %v", backend, rulePaths(chat.policy.Write))
+		}
+		// Under open the same rules change nothing: only the home is sent.
+		open, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open", "dev/all"}}, modeChat, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rulePaths(open.policy.Read); !slices.Equal(got, []string{home, at("Library/Application Support/go")}) || len(open.policy.Warnings) != 0 {
+			t.Errorf("%s open, chat with dev/all: read %v, warnings %v", backend, got, open.policy.Warnings)
+		}
+	}
+}

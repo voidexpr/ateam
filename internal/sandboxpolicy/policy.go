@@ -79,6 +79,10 @@ type Policy struct {
 	// They answer what a path no rule of the launch covers gets, and are
 	// never rendered: the backend does it already. Stamps says which
 	// version of the backend they were taken from.
+	// Links are the symbolic links on the way of a grant written through
+	// one, where the link's own name is not readable otherwise: each is
+	// readable as an entry, so the path as written can be followed.
+	Links          []Rule
 	BackendRead    []Rule
 	BackendWrite   []Rule
 	BackendExclude []Rule
@@ -290,9 +294,11 @@ func Build(in Input) (*Policy, error) {
 	}
 	var excluded, notWritable []Rule
 	for _, rule := range filters.Read {
-		if rule.Include {
+		switch {
+		case rule.Inert:
+		case rule.Include:
 			p.Read = append(p.Read, grant(rule))
-		} else {
+		default:
 			excluded = append(excluded, Rule{Path: rule.Path, Source: from(rule)})
 		}
 	}
@@ -472,6 +478,7 @@ func Build(in Input) (*Policy, error) {
 			return nil, fmt.Errorf("%s (%s) leads through a link to %s, which %s excludes (%s): refusing to open an excluded path through a link; write the real path if it is meant", g.Given, g.Source, g.Path, ex.Source, ex.Path)
 		}
 	}
+	p.addLinks(in.GOOS)
 	if in.Environ != nil {
 		p.closeMultiplexers(in.Environ)
 	}
@@ -776,6 +783,83 @@ func (p *Policy) Readable(path string) bool {
 		return true
 	}
 	return p.Backend != backendNono
+}
+
+// linkEntries returns the symbolic links met on the way of path, each as
+// the path of the link itself: for ~/.gitconfig -> ~/dotfiles/.gitconfig
+// with ~/dotfiles a link too, both ~/.gitconfig and ~/dotfiles.
+func linkEntries(path string) []string {
+	var links []string
+	rest := strings.Split(strings.TrimPrefix(filepath.Clean(path), "/"), "/")
+	at := "/"
+	for hops := 0; len(rest) > 0 && hops < 40; {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		info, err := os.Lstat(next)
+		if err != nil {
+			break
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			at = next
+			continue
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			break
+		}
+		hops++
+		if !slices.Contains(links, next) {
+			links = append(links, next)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(at, target)
+		}
+		rest = append(strings.Split(strings.TrimPrefix(filepath.Clean(target), "/"), "/"), rest...)
+		at = "/"
+	}
+	return links
+}
+
+// readableByName reports whether a path is readable under the name given,
+// without following links: a rule of the launch or of the backend covers
+// the name, or reading is open.
+func (p *Policy) readableByName(path string) bool {
+	if p.ReadRoot == "open" || p.ReadRoot == "" && p.Backend == backendFence {
+		return true
+	}
+	return slices.ContainsFunc(slices.Concat(p.Read, p.Write, p.BackendRead, p.BackendWrite), func(r Rule) bool { return Within(path, r.Path) })
+}
+
+// addLinks finds, for each grant written through a symbolic link, the
+// link entries a command must read to follow the path as written. A grant
+// is held where it really is: with the folder of the link closed
+// (~/.claude a link, the home not readable) nothing could follow the name
+// to it. Only the entry is opened, not the folder that holds it; one that
+// is readable already, or that an exclude covers, is left alone.
+//
+// ateam-fence on Linux cannot do it: a path exists in that sandbox when it
+// is mounted, and fence mounts every path where it really is. The grant
+// holds by its real path only, and the launch says so.
+func (p *Policy) addLinks(goos string) {
+	if goos == "" {
+		goos = goruntime.GOOS
+	}
+	for _, g := range slices.Concat(p.Read, p.Write) {
+		if g.Given == "" {
+			continue
+		}
+		for _, link := range linkEntries(g.Given) {
+			excluded := slices.ContainsFunc(p.Exclude, func(ex Rule) bool { return Within(link, ex.Path) })
+			if excluded || p.readableByName(link) || containsPath(p.Links, link) {
+				continue
+			}
+			if p.Backend == backendFence && goos == "linux" {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("%s (%s) is written through the link %s, whose folder is not readable: ateam-fence on Linux cannot make the link lead there, so the path is reachable as %s only", g.Given, g.Source, link, g.Path))
+				break
+			}
+			p.Links = append(p.Links, Rule{Path: link, Source: g.Source, Given: g.Given, Reason: "a link on the way to " + g.Given})
+		}
+	}
 }
 
 // rootGrant adds the whole filesystem to reads when a rule of the launch,

@@ -567,7 +567,26 @@ fence fork, twice: at `d4abf23`, then at `4dceced` with the pins.
   writable. nono: `~/.claude` not writable, `claude` not in `PATH`;
   nono's denial names `~/.config/git` and `~/.local/share/claude`.
 
+### `project` (2026-12-04, after the third run)
+
+- A fourth level per backend, `sandbox/BACKEND/project`: the closed
+  starting point, the folder of the launch readable and writable, git's
+  configuration readable. It uses `sandbox/secrets` and
+  `sandbox/private-files` so a rule added on top does not open them.
+- The agent's and the toolchains' needs are read rules of `agent/claude`
+  and `dev/*`. Inside a wider include of the launch a built-in profile's
+  include is not sent to the backend, so `open` renders the same bytes.
+- A grant written through a symbolic link: the launch lets a command read
+  each link entry on the way, where the name is not readable already. On
+  macOS under both backends. Not on Linux under ateam-fence: fence mounts
+  a path where it really is. It would need the fork to create the link
+  in the sandbox (bwrap `--symlink`).
+- Probes: `project` (judged) and `project-agent` (not judged; prints the
+  refused paths).
+
 ### Not run
+
+- `project` and `project-agent` on macOS.
 
 - A profile tuned from `sandbox/nono` or `sandbox/ateam-fence` with an
   agent.

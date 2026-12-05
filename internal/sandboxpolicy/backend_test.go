@@ -385,3 +385,145 @@ func TestOverridesNothingOfABuiltinProfile(t *testing.T) {
 		}
 	}
 }
+
+// A grant written through a symbolic link is held where it really is. With
+// the folder of the link closed, the link entries on the way are readable
+// as entries, so the name can be followed: a linked folder, a linked file,
+// and a link whose target goes through another link.
+func TestLinkedGrantsUnderAClosedHome(t *testing.T) {
+	in := testInput(t)
+	home := in.Home
+	for _, dir := range []string{"real/claude", "dot"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"real/claude/.claude.json", "dot/gitconfig"} {
+		if err := os.WriteFile(filepath.Join(home, file), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		".claude":      filepath.Join(home, "real/claude"),
+		".claude.json": ".claude/.claude.json",
+		"dotfiles":     filepath.Join(home, "dot"),
+		".gitconfig":   filepath.Join(home, "dotfiles/gitconfig"),
+	} {
+		if err := os.Symlink(target, filepath.Join(home, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in.closed, in.GOOS = true, "darwin"
+	in.Read = []string{"~/.gitconfig"}
+	in.Write = []string{"~/.claude", "~/.claude.json"}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(name string) string { return filepath.Join(home, name) }
+	want := []string{at(".claude"), at(".claude.json"), at(".gitconfig"), at("dotfiles")}
+	if got := sortedPaths(p.Links); !slices.Equal(got, want) {
+		t.Fatalf("links = %v, want %v", got, want)
+	}
+	if !containsPath(p.Write, at("real/claude")) || !containsPath(p.Write, at("real/claude/.claude.json")) || !containsPath(p.Read, at("dot/gitconfig")) {
+		t.Errorf("the grants are where the paths really are: read %v, write %v", paths(p.Read), paths(p.Write))
+	}
+	// nono: each entry alone, by a rule on exactly its name.
+	prof, err := RenderNono(p, NonoInfo{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range want {
+		if rule := `(allow file-read* (literal "` + link + `"))`; !slices.Contains(prof.UnsafeSeatbelt, rule) {
+			t.Errorf("nono lacks %s: %v", rule, prof.UnsafeSeatbelt)
+		}
+	}
+	if slices.Contains(prof.Filesystem.Read, home) || slices.Contains(prof.Filesystem.Read, at("dotfiles")) {
+		t.Errorf("nono reads more than the entries: %v", prof.Filesystem.Read)
+	}
+	// fence on macOS: the entries are readable.
+	mac, err := RenderFence(p, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range want {
+		if !slices.Contains(mac.Filesystem.AllowRead, link) || slices.Contains(mac.Filesystem.AllowWrite, link) {
+			t.Errorf("fence on macOS, %s: %+v", link, mac.Filesystem)
+		}
+	}
+	// fence on Linux mounts a path where it really is: no entry, and the
+	// launch says which paths hold by their real name only.
+	in.GOOS, in.Backend = "linux", backendFence
+	lp, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	linux, err := RenderFence(lp, "linux")
+	if err != nil || len(lp.Links) != 0 || slices.Contains(linux.Filesystem.AllowRead, at(".gitconfig")) || !slices.Contains(linux.Filesystem.AllowRead, at("dot/gitconfig")) {
+		t.Errorf("fence on Linux: links %v, %+v, %v", paths(lp.Links), linux, err)
+	}
+	if n := len(lp.Warnings); n != 3 || !warned(lp.Warnings, "ateam-fence on Linux cannot make the link lead there", at("real/claude")) {
+		t.Errorf("fence on Linux: warnings %v", lp.Warnings)
+	}
+	in.GOOS, in.Backend = "darwin", ""
+
+	// A home that is readable: the entries are readable already, and the
+	// backends get what they got before.
+	in.closed = false
+	if p, err = in.build(); err != nil || len(p.Links) != 0 {
+		t.Fatalf("an open home: links %v, %v", paths(p.Links), err)
+	}
+	if prof, err = RenderNono(p, NonoInfo{}, "darwin"); err != nil || slices.ContainsFunc(prof.UnsafeSeatbelt, func(r string) bool { return strings.Contains(r, "allow file-read") }) {
+		t.Errorf("nono, open home: %v, %v", prof.UnsafeSeatbelt, err)
+	}
+	// An exclude that covers the link keeps covering it.
+	in.closed = true
+	in.Read, in.Write, in.Exclude = nil, []string{"~/.claude"}, []string{"~/dotfiles"}
+	in.Extra = []LaunchRule{flag(LaunchRead, at("dotfiles/gitconfig"))}
+	if p, err = in.build(); err != nil {
+		t.Fatal(err)
+	}
+	if containsPath(p.Links, at("dotfiles")) || !containsPath(p.Links, at(".claude")) {
+		t.Errorf("an excluded link stays closed: %v", paths(p.Links))
+	}
+}
+
+// An include of a built-in profile inside a wider include of the launch
+// changes nothing: it is listed and not sent to the backend. One that only
+// repeats what the backend reads on its own is sent, and so is a user's.
+func TestBuiltinIncludeInsideAWiderOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		read    string
+		builtin bool
+		sent    bool
+	}{
+		"built-in, inside the home":         {"exclude /\n~", true, false},
+		"a user's, inside the home":         {"exclude /\n~", false, true},
+		"built-in, the home closed":         {"exclude /", true, true},
+		"built-in, an exclude in between":   {"exclude /\n~\nexclude ~/.local", true, true},
+		"built-in, only the backend covers": {"exclude /\n/usr/bin", true, true},
+	} {
+		in := testInput(t)
+		in.native, in.GOOS = true, "darwin"
+		in.Filters.Profiles = describing("darwin")
+		in.Filters.Profiles["base"] = ProfileFilters{Use: []string{"closed-native"}, Read: tc.read}
+		path := "~/.local/share/claude"
+		if name == "built-in, only the backend covers" {
+			path = "/usr/lib/x"
+		}
+		in.Filters.Profiles["agent"] = ProfileFilters{Read: path, Builtin: tc.builtin}
+		in.Profiles = []string{"agent", "base"}
+		p, err := in.build()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		full := strings.Replace(path, "~", in.Home, 1)
+		if got := containsPath(p.Read, full); got != tc.sent {
+			t.Errorf("%s: sent = %v, want %v (read %v)", name, got, tc.sent, paths(p.Read))
+		}
+		if !p.Readable(filepath.Join(full, "x")) && name != "built-in, an exclude in between" {
+			t.Errorf("%s: the path is not readable", name)
+		}
+	}
+}

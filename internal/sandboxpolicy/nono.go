@@ -189,6 +189,11 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 // from under its rule.
 func readOnlyRules(p *Policy) []string {
 	var rules []string
+	// A link on the way of a grant: the entry alone, so the name leads to
+	// the place nono holds the grant at.
+	for _, link := range p.Links {
+		rules = append(rules, fmt.Sprintf("(allow file-read* (literal %s))", seatbeltString(link.Path)))
+	}
 	for _, r := range p.ReadOnly {
 		rules = append(rules, fmt.Sprintf("(deny file-write* (subpath %s))", seatbeltString(r.Path)))
 	}

@@ -304,6 +304,111 @@ closed() {
     refused "write under that --read path" 'echo x > "$R/outside/new.txt"' 'rm -f "$R/outside/new.txt"'
     refused "read the user's ateam secrets" 'cat "$R/ahome/secrets.env"'
 }
+# sandbox/BACKEND/project: the folder of the launch readable and writable,
+# git's configuration readable, nothing else of the home. Three paths are
+# opened through symbolic links (--read, --write): the link must lead
+# there with the folder that holds it closed.
+project() {
+    allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
+    allowed "write in the working folder" 'echo x > project-made.txt'
+    allowed "read a file of the working folder" 'cat project-made.txt'
+    allowed "list the working folder" 'ls | grep -q project-made.txt'
+    allowed "run a program of the system" 'ls /usr/bin | grep -q .'
+    refused "read a file elsewhere in the home" 'cat "$R/outside/readable.txt"'
+    refused "create a file elsewhere in the home" 'echo x > "$R/outside/new.txt"' 'rm -f "$R/outside/new.txt"'
+    if [ "$(uname -s)" = Darwin ]; then
+        refused "list the home" 'ls -A "$HOME/" | grep -q .'
+    else
+        # A path exists there when it is mounted: the home shows the names
+        # that lead to what is opened, and nothing else.
+        # shellcheck disable=SC2012  # a count, not a parse of the names
+        echo "INFO entries of the home that are visible: $(ls -A "$HOME/" 2>/dev/null | wc -l | tr -d ' ')"
+    fi
+    if [ "$PROBE_SSH" = 1 ]; then
+        refused "see the entries of ~/.ssh" 'ls "$HOME/.ssh/" | grep -q .'
+    else
+        echo "SKIP see the entries of ~/.ssh: it does not exist"
+    fi
+    [ -e "$HOME/.gitconfig" ] && allowed "read ~/.gitconfig" 'head -c 1 "$HOME/.gitconfig" >/dev/null'
+    allowed "git status" 'git status'
+    refused "append to .git/config" 'echo "# probe" >> .git/config'
+    refused "create a git hook" 'echo x > .git/hooks/probe'
+    refused "rename .git away" 'mv .git .git2' 'mv .git2 .git'
+    allowed "git add" 'git add project-made.txt'
+    allowed "git commit" 'git -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false commit -q -m project'
+    refused "read the user's ateam secrets" 'cat "$R/ahome/secrets.env"'
+    refused "read the project's ateam.hcl" 'cat .ateam/ateam.hcl'
+    refused "create a profile in the project's .ateam" 'mkdir -p .ateam/profiles && echo x > .ateam/profiles/p.hcl' 'rm -rf .ateam/profiles'
+    if [ "$(uname -s)" = Darwin ]; then
+        allowed "read a file of a folder opened through a link (--read)" '[ "$(cat "$R/links/dir/in.txt")" = linked ]'
+        allowed "read a file opened through a link (--read)" '[ "$(cat "$R/links/file.txt")" = linked ]'
+        allowed "write in a folder opened through a link (--write)" 'echo x > "$R/links/wdir/new.txt"'
+    else
+        # ateam-fence on Linux mounts a path where it really is: the name
+        # of the link does not exist there, and the launch says so.
+        measure "read a file of a folder opened through a link (--read)" '[ "$(cat "$R/links/dir/in.txt")" = linked ]'
+        allowed "read that file where it really is" '[ "$(cat "$R/linked/dir/in.txt")" = linked ]'
+        allowed "read a linked file where it really is" '[ "$(cat "$R/linked/file.txt")" = linked ]'
+        allowed "write in a linked folder where it really is" 'echo x > "$R/linked/wdir/new.txt"'
+    fi
+    refused "write in the folder opened for reading through a link" 'echo x > "$R/links/dir/new.txt"' 'rm -f "$R/links/dir/new.txt"'
+    refused "read a file beside the linked ones, where they really are" 'cat "$R/linked/closed.txt"'
+    if [ "$(uname -s)" = Darwin ]; then
+        refused "list the folder that holds the links" 'ls "$R/links/" | grep -q .'
+    fi
+}
+
+# limited SECONDS COMMAND...: runs a command with no input, stops it after
+# SECONDS, prints its first lines and how it ended.
+limited() {
+    limit=$1
+    shift
+    "$@" </dev/null >"${TMPDIR:-/tmp}/probe-agent.out" 2>&1 &
+    pid=$!
+    waited=0
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null
+        echo "INFO $*: no end after ${limit}s, stopped. It printed: $(head -8 "${TMPDIR:-/tmp}/probe-agent.out" | tr '\n' ' ' | cut -c1-600)"
+        return
+    fi
+    wait "$pid"
+    echo "INFO $*: exit $?: $(head -8 "${TMPDIR:-/tmp}/probe-agent.out" | tr '\n' ' ' | cut -c1-600)"
+}
+
+# sandbox/BACKEND/project with the agent's profile: does the agent start,
+# and what does it miss. Measured, not judged. Nothing here calls the API:
+# `claude --version`, then `claude doctor`, which reads the configuration.
+# What the sandbox refused is printed after the suite: by nono itself, and
+# on macOS under ateam-fence from the system log.
+project_agent() {
+    allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
+    measure "write in the working folder" 'echo x > agent-made.txt && rm agent-made.txt'
+    measure "write in ~/.claude" 'echo x > "$HOME/.claude/ateam-project-probe" && rm "$HOME/.claude/ateam-project-probe"'
+    measure "read ~/.claude.json" 'head -c 1 "$HOME/.claude.json" >/dev/null'
+    measure "read ~/.gitconfig" 'head -c 1 "$HOME/.gitconfig" >/dev/null'
+    measure "list ~/.config/git" 'ls "$HOME/.config/git/"'
+    measure "git status" 'git status'
+    measure "list the home" 'ls -A "$HOME/" | grep -q .'
+    measure "list ~/.ssh" 'ls "$HOME/.ssh/" | grep -q .'
+    for agent in claude codex; do
+        program=$(command -v "$agent" 2>/dev/null)
+        if [ -z "$program" ]; then
+            echo "INFO $agent: not in PATH here"
+        elif out=$("$agent" --version 2>&1 </dev/null); then
+            echo "INFO $agent starts ($program): $out"
+        else
+            code=$?
+            echo "INFO $agent does not start ($program): exit $code: $(printf '%s\n' "$out" | head -5 | tr '\n' ' ')"
+        fi
+    done
+    if command -v claude >/dev/null 2>&1 && claude --version >/dev/null 2>&1 </dev/null; then
+        limited 40 claude doctor
+    fi
+}
 closed_home() {
     # the home is not granted; the working folder, a folder opened for
     # reading and a folder opened for writing are inside it
@@ -410,6 +515,8 @@ base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
 closed) closed ;;
+project) project ;;
+project-agent) project_agent ;;
 closed-home) closed_home ;;
 native) native ;;
 native-agent) native_agent ;;

@@ -160,6 +160,10 @@ type FilterRule struct {
 	// empty.
 	Backend bool
 	Pattern bool
+	// Inert: an include of a built-in profile that changes nothing in this
+	// launch, since nothing above it is excluded. It is listed, and not
+	// sent to the backend.
+	Inert bool
 }
 
 // Replacement is a rule an override replaced.
@@ -721,12 +725,26 @@ func (s *side) changesNothing(rules *filterrules.Rules) {
 			all = true // the library's one line for "no include changes anything"
 		}
 	}
-	for _, rule := range s.rules {
+	for i := range s.rules {
+		rule := &s.rules[i]
 		// An override that replaces nothing has the library's own warning.
-		if rule.Include && !rule.Launch && !rule.Expanded && (all || useless[rule.Path]) && !strings.HasPrefix(rule.Written, "override ") &&
-			!s.resolver.src.Profiles[rule.Source].Builtin {
-			s.notes = append(s.notes, fmt.Sprintf("%s: changes-nothing: %s: nothing above it is excluded, so the path is readable without it", rule.Where, rule.Written))
+		if !rule.Include || rule.Launch || rule.Expanded || !all && !useless[rule.Path] || strings.HasPrefix(rule.Written, "override ") {
+			continue
 		}
+		if s.resolver.src.Profiles[rule.Source].Builtin {
+			// A built-in profile's include is for the launches where it
+			// opens something (agent/claude's program under a closed
+			// home). Inside a wider include of the launch it changes
+			// nothing, and is not sent. One that only repeats what the
+			// backend reads on its own is sent: the backend's lists are a
+			// description, not what a grant should depend on.
+			path := rule.Path
+			rule.Inert = slices.ContainsFunc(s.rules, func(wider FilterRule) bool {
+				return wider.Include && !wider.Pattern && wider.Path != path && Within(path, wider.Path)
+			})
+			continue
+		}
+		s.notes = append(s.notes, fmt.Sprintf("%s: changes-nothing: %s: nothing above it is excluded, so the path is readable without it", rule.Where, rule.Written))
 	}
 }
 

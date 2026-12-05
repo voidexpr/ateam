@@ -148,12 +148,20 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 			writable = append(writable, Rule{Path: dir})
 		}
 	}
+	// A grant written through a link: on macOS the link entry is readable
+	// (a path that names the link names nothing below it). On Linux fence
+	// mounts a path where it really is, and no entry can be given: see
+	// addLinks.
+	var links []Rule
+	if goos == "darwin" {
+		links = p.Links
+	}
 	cfg := &FenceConfig{
 		Filesystem: fenceFilesystem{
 			DefaultDenyRead: p.DecidesRead,
 			// A write grant does not make a path readable in fence's
 			// Seatbelt profile: every writable path is listed here too.
-			AllowRead:  sortedPaths(slices.Concat(p.Read, writable)),
+			AllowRead:  sortedPaths(slices.Concat(p.Read, writable, links)),
 			DenyRead:   sortedPaths(p.Exclude),
 			AllowWrite: sortedPaths(writable),
 			DenyWrite:  sortedPaths(slices.Concat(p.Exclude, p.ReadOnly, sealed)),

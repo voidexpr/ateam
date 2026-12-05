@@ -116,6 +116,14 @@ setup() {
     echo herdr >"$ROOT/mux/herdr/h.sock"
     echo tmux >"$ROOT/mux/tmux-custom"
     echo rex >"$ROOT/mux/rex/server.sock"
+    # For the project suite: paths opened through symbolic links.
+    mkdir -p "$ROOT/linked/dir" "$ROOT/linked/wdir" "$ROOT/links"
+    echo linked >"$ROOT/linked/dir/in.txt"
+    echo linked >"$ROOT/linked/file.txt"
+    echo closed >"$ROOT/linked/closed.txt"
+    ln -s "$ROOT/linked/dir" "$ROOT/links/dir"
+    ln -s "$ROOT/linked/wdir" "$ROOT/links/wdir"
+    ln -s ../linked/file.txt "$ROOT/links/file.txt"
     cp "$SCRIPT_DIR/sandbox-probe.sh" "$ROOT/proj/sandbox-probe.sh"
     export ATEAM_HOME="$ROOT/ahome"
     (
@@ -393,6 +401,37 @@ for backend in "$@"; do
     # for reading: the same under both backends.
     PROBE_INLINE=1 PROBE_PROFILE="sandbox/$backend" launch "$backend" closed --read "$ROOT/outside"
     judge $? closed
+
+    # project: the minimum a project needs on the closed starting point,
+    # the same under both backends, with three paths opened through links.
+    PROBE_PROFILE="sandbox/$backend/project" launch "$backend" project \
+        --read "$ROOT/links/dir" --read "$ROOT/links/file.txt" --write "$ROOT/links/wdir"
+    judge $? project
+
+    # project with the agent's profile: does the agent start, and which
+    # paths did the sandbox refuse. Not judged. nono prints its own denial
+    # summary and "Fix flags" line after the command. Under ateam-fence on
+    # macOS the refusals are read from the system log, where fence tags
+    # each one; on Linux fence offers nothing ateam can read (its monitor
+    # needs root and bpftrace).
+    denials=""
+    if [ "$backend" = ateam-fence ] && [ "$(uname -s)" = Darwin ] && [ ${#dry[@]} -eq 0 ]; then
+        denials="$ROOT/denials.log"
+        log stream --style compact --predicate 'eventMessage CONTAINS "CMD64_" AND eventMessage CONTAINS "deny("' >"$denials" 2>&1 &
+        logpid=$!
+        sleep 2
+    fi
+    PROBE_TIMEOUT=180 PROBE_PROFILE="sandbox/$backend/project,agent/claude" launch "$backend" project-agent
+    status=$?
+    if [ -n "$denials" ]; then
+        sleep 2
+        kill "$logpid" 2>/dev/null
+        wait "$logpid" 2>/dev/null
+        echo "-- refused by ateam-fence during project-agent (system log: count, operation, path):"
+        sed -n 's/.*deny([0-9]*) \([a-z*-]*\) \(.*\)/\1 \2/p' "$denials" | sed -e 's/ *CMD64_.*//' | sort | uniq -c | sort -rn | head -80
+        grep -q 'deny(' "$denials" || echo "   none seen ($(wc -l <"$denials" | tr -d ' ') lines from log stream)"
+    fi
+    not_judged $status project-agent
 
     # A closed home: a profile built on the closed starting point that
     # reads and writes the working folder only, with two folders opened

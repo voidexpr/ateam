@@ -934,17 +934,25 @@ Built-in composable profiles (`ateam profile list`):
 |---|---|
 | `sandbox/nono/native`, `sandbox/ateam-fence/native` | The backend's container and the sandbox as it comes. Its rules describe what the sandbox opens and closes on its own; they are not sent to it |
 | `sandbox/nono`, `sandbox/ateam-fence` | The closed starting point, the same under both backends: `native`, and reading closed by default (`exclude /`). Nothing writable, and what a program needs to run |
+| `sandbox/nono/project`, `sandbox/ateam-fence/project` | The minimum a project needs: `sandbox/BACKEND`, the granted folder readable and writable, git's configuration readable (`~/.gitconfig`, `~/.config/git`). Nothing else of the home. The same under both backends |
 | `sandbox/nono/open`, `sandbox/ateam-fence/open` | `sandbox/BACKEND`, `sandbox/secrets` and `sandbox/private-files`, with `read_filter = "~"` and `write_filter = "."`: the home readable except those, the granted folder writable. The same under both backends |
 | `sandbox/BACKEND/native/darwin`, `.../native/linux` | Parts of `native`: the rules of one backend on one system, with `backend_defaults` |
 | `sandbox/secrets` | Unreadable: keys and credentials, shell histories, app data that holds logins (browsers, password managers, on macOS `~/Library/{Application Support,Containers,Group Containers,Preferences,Cookies,Safari,Accounts,Keychains}`), external volumes, on Linux the sockets that control the machine, and the folders of terminal multiplexers (see [ISOLATION.md](ISOLATION.md#terminal-multiplexers)) |
 | `sandbox/private-files` | Unreadable: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders (`~/Dropbox`, `~/.dropbox`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`), `~/Library/{Mail,Messages,Calendars}` and Thunderbird's folders |
-| `agent/claude`, `agent/codex` | The agent's own files and API hosts |
+| `agent/claude`, `agent/codex` | The agent's own files and API hosts. `agent/claude` also reads Claude's program (`~/.local/bin/claude`, `~/.local/share/claude`) |
 | `agent/ateam` | ateam's own files open, to run ateam inside the sandbox |
-| `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes and the hosts it reaches |
+| `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes, the folders of the home it reads (`~/go`, `~/.cargo`, `~/.rustup`, `~/.nvm`...) and the hosts it reaches |
 
 ##### `native`, the closed starting point and `open`
 
-Three profiles per backend (`nono`, `ateam-fence`):
+Four levels per backend (`nono`, `ateam-fence`):
+
+| Level | Use it |
+|---|---|
+| `sandbox/BACKEND/native` | To see or measure the sandbox as it comes. Not to work in |
+| `sandbox/BACKEND` | As the start of a profile of your own: closed, and you add each path |
+| `sandbox/BACKEND/project` | To work in one project with the rest of the home closed |
+| `sandbox/BACKEND/open` | To work with the home readable, except secrets and private files |
 
 ```hcl
 profile "sandbox/ateam-fence/native" {
@@ -966,7 +974,8 @@ profile "sandbox/ateam-fence/open" {
 
 - `native` is the sandbox as it comes. ateam adds no file rule of its own. It is not the same under nono and under ateam-fence: that is its purpose.
 - `sandbox/BACKEND` is the closed starting point, the same under both: reading closed by default, nothing writable by a rule of ateam's, and what a program needs to run. The backend opens that part on its own (its system paths; under nono its temporary folders stay writable). Start a tuned profile from it.
-- `open` is built on it: one behaviour, the same under both backends, so one can switch.
+- `project` is built on it: see [`project`](#project) below.
+- `open` is built on it too: one behaviour, the same under both backends, so one can switch.
 - Under nono the middle profile is `read_filter = "exclude /"`: nono is closed already, and the rule says so.
 
 **Closed by default is a rule: `exclude /` in the read filter.**
@@ -1019,6 +1028,54 @@ What `native` gives, measured (**run**: seen in a run; macOS on 2026-12-04 with 
 | Writing `/usr/local` | No, **run** | No, **run** | No, **run** |
 | `git status` in the working folder | No, **run** | Yes, **run** | Yes, **run** |
 | ateam's own files closed, `.git/config` not writable | Yes, **run** | Yes, **run** | Yes, **run** |
+
+###### `project`
+
+```hcl
+profile "sandbox/nono/project" {
+  use         = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files"]
+  read_filter = <<-EOF
+    .
+    ~/.gitconfig
+    ~/.config/git
+  EOF
+  write_filter = "."
+}
+```
+
+| Rule | Why |
+|---|---|
+| `.` read and written | The project |
+| `~/.gitconfig`, `~/.config/git` read | git stops on a `~/.gitconfig` it cannot read (run on macOS, 2026-12-04) |
+| `sandbox/secrets`, `sandbox/private-files` | They close nothing more here, reading being closed by default. They are used so that a rule added on top (`--read ~`, a wider profile) does not open what they close |
+
+- Nothing else of the home is readable. What a program needs to run comes from the backend (`native`).
+- The folder of the launch may lie under a closed place (`~/Documents/proj`): the include of `.` is nearer than the exclude, as under `open`.
+- Git's own files (`.git/config`, `.git/hooks`) are read-only, as wherever the folder is writable.
+- The agent's own files come from its profile, which `ateam chat` and the unattended commands use on their own: `agent/claude` writes `~/.claude` and reads Claude's program. For `agent/codex` only `~/.codex` is listed: where it was looked at, the program is under `/opt/homebrew`, which both backends read.
+- A toolchain: add its `dev/*` profile, `--profile sandbox/nono/project,dev/go`. Each reads the folders of the home its toolchain uses and writes its caches:
+
+| Profile | Reads | Not listed |
+|---|---|---|
+| `dev/go` | `~/go` (GOPATH), `~/.config/go` and `~/Library/Application Support/go` (GOENV) | A GOPATH or GOROOT set elsewhere in the home |
+| `dev/rust` | `~/.cargo`, `~/.rustup` (`~/.cargo/credentials.toml` stays closed) | |
+| `dev/python` | `~/.local/share/uv`, `~/.config/uv`, `~/.pyenv` | pip's configuration files, conda, virtualenvs outside the project |
+| `dev/node` | `~/.nvm`, `~/.bun`, `~/Library/pnpm` | `~/.npmrc` (it may hold a token), volta, fnm |
+| `dev/deno` | `~/.deno` | |
+
+- A folder or a tool of your own: `--read PATH` or `--write PATH` on the command line, or a profile:
+
+```hcl
+profile "mine" {
+  use          = ["sandbox/nono/project", "dev/go"]
+  read_filter  = "~/dotfiles"
+  write_filter = "~/notes/scratch"
+}
+```
+
+- Under `open` these read rules change nothing, since the home is readable: a built-in profile's include inside a wider include of the launch is listed by `ateam profile show` and not sent to the backend.
+- **A path written through a symbolic link** (`~/.claude` a link into a synced folder, `~/.gitconfig` a link into `~/dotfiles`). A grant is held where the path really is. With the home closed the link itself could not be read, so nothing could follow the name. The launch therefore lets a command read each link on the way, as an entry only (`link` lines of the summary), never the folder that holds it; one an exclude covers stays closed. On macOS under both backends. ateam-fence on Linux cannot: fence mounts a path where it really is, so the path is reachable by its real name only, and the launch says so.
+- To find what is still missing: `make test-sandbox` runs the suite `project-agent`, which starts the agent and prints the paths the sandbox refused (nono's own summary and its `Fix flags` line; under ateam-fence on macOS, from the system log).
 
 A tuned profile starts from the closed starting point and adds what it needs:
 
