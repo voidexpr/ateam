@@ -990,7 +990,7 @@ profile "sandbox/ateam-fence/open" {
 
 **The rules of `native` describe the backend.**
 
-- A profile with `backend_defaults = "SOFTWARE VERSION SYSTEM"` (`"nono 0.82.0 darwin"`) holds, as filter rules, what that sandbox opens and closes with no rule of ateam's: whether reading is open or closed by default, its system paths, its temporary folders, the paths it blocks.
+- A profile with `backend_defaults = "SOFTWARE VERSION SYSTEM"` (`"nono 0.82.0 darwin"`) holds, as filter rules, what that sandbox opens and closes with no rule of ateam's: whether reading is open or closed by default, its system paths, its temporary folders, the paths it blocks. A launch takes such a profile under its own backend only: `sandbox/nono/native` under an `ateam-fence` container (or the reverse) is refused, since its rules would be sent to no sandbox.
 - These rules are in the combined filters: `ateam profile show` lists them under `# what the sandbox does on its own`, and an override above replaces one, visibly.
 - They are never sent to the backend, which does all of it already: the backend's profile for `native` is the same with them and with no rule at all (tested, and compared with the previous build).
 - They apply on their system only, and they answer what a path gets where no rule of the launch covers it.

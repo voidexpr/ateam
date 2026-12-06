@@ -256,6 +256,14 @@ func Build(in Input) (*Policy, error) {
 	}
 	p.DecidesRead = p.ReadRoot == "closed" && !p.rootOwn
 	p.Stamps = filters.Stamps
+	// Rules that describe a backend are not sent to it: under another
+	// backend nothing would do what they say.
+	for _, stamp := range p.Stamps {
+		if own := backendSoftware[in.Backend]; own != "" && stamp.Software != own {
+			return nil, fmt.Errorf("profile %s describes what %s does on its own (backend_defaults = %q), and this launch runs under %s: its rules would be sent to no sandbox. Use the profiles of %s (sandbox/%s/native, sandbox/%s, sandbox/%s/open), or a container of the other backend",
+				stamp.Profile, stamp.Software, stamp.Software+" "+stamp.Version+" "+stamp.System, in.Backend, in.Backend, in.Backend, in.Backend, in.Backend)
+		}
+	}
 	for _, rule := range filters.BackendRead {
 		switch {
 		case rule.Pattern:
@@ -882,6 +890,9 @@ const (
 	backendNono  = "nono"
 	backendFence = "ateam-fence"
 )
+
+// backendSoftware is the software a BackendStamp names for each backend.
+var backendSoftware = map[string]string{backendNono: SoftwareNono, backendFence: SoftwareFence}
 
 // Excluded returns the exclude that keeps path from the command, when one
 // does: the nearest rule that covers it. See Readable for a path no rule

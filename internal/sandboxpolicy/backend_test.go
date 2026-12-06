@@ -22,6 +22,17 @@ func describing(goos string) map[string]ProfileFilters {
 	}
 }
 
+// describingAs is describing with both profiles taken from one backend:
+// a launch takes the rules that describe its own backend only.
+func describingAs(goos, backend string) map[string]ProfileFilters {
+	profiles := describing(goos)
+	for name, p := range profiles {
+		p.Backend = backendSoftware[backend] + " 1 " + goos
+		profiles[name] = p
+	}
+	return profiles
+}
+
 func rendered(t *testing.T, p *Policy) string {
 	t.Helper()
 	fence, err := RenderFence(p, "darwin")
@@ -63,7 +74,7 @@ func TestReadingIsClosedByARule(t *testing.T) {
 	} {
 		in := testInput(t)
 		in.native, in.GOOS, in.Backend = true, "darwin", backendFence
-		in.Filters.Profiles = describing("darwin")
+		in.Filters.Profiles = describingAs("darwin", backendFence)
 		in.Filters.Profiles["tuned"] = ProfileFilters{Use: tc.use, Read: tc.read}
 		in.Profiles, in.Extra = []string{"tuned"}, tc.extra
 		p, err := in.build()
@@ -98,6 +109,7 @@ func TestReadingIsClosedByARule(t *testing.T) {
 	// Under nono a rule of the launch that opens "/" is a grant like
 	// another; nono's own default, described by its profile, is not.
 	in.Backend = backendNono
+	in.Filters.Profiles = describingAs("darwin", backendNono)
 	in.Filters.Profiles["tuned"] = ProfileFilters{Use: []string{"closed-native"}, Read: "override include /"}
 	if p, err = in.build(); err != nil {
 		t.Fatal(err)
@@ -335,6 +347,7 @@ func TestBackendDrift(t *testing.T) {
 		}
 	}
 	// A backend that prints no list: the versions only.
+	in.Backend = backendFence
 	in.Filters.Profiles["tuned"] = ProfileFilters{Use: []string{"open-native"}}
 	if p, err = in.build(); err != nil {
 		t.Fatal(err)
@@ -347,6 +360,7 @@ func TestBackendDrift(t *testing.T) {
 	if err := os.WriteFile(silent, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo nono 3 && exit 0\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	in.Backend = backendNono
 	in.Filters.Profiles["tuned"] = ProfileFilters{Use: []string{"closed-native"}, Read: "~/x"}
 	if p, err = in.build(); err != nil {
 		t.Fatal(err)
@@ -524,6 +538,39 @@ func TestBuiltinIncludeInsideAWiderOne(t *testing.T) {
 		}
 		if !p.Readable(filepath.Join(full, "x")) && name != "built-in, an exclude in between" {
 			t.Errorf("%s: the path is not readable", name)
+		}
+	}
+}
+
+// A profile that describes one backend is refused under the other: its
+// "exclude /" would be read as what the sandbox does already, and
+// ateam-fence, which reads everything on its own, would be left open
+// while ateam says reading is closed.
+func TestNativeRulesOfAnotherBackendAreRefused(t *testing.T) {
+	for backend, profile := range map[string]string{backendFence: "closed-native", backendNono: "open-native"} {
+		in := testInput(t)
+		in.native, in.GOOS, in.Backend = true, "darwin", backend
+		in.Filters.Profiles = describing("darwin")
+		in.Profiles = []string{profile}
+		p, err := in.build()
+		if err == nil {
+			cfg, _ := RenderFence(p, "darwin")
+			t.Errorf("%s under %s is accepted: reading %q by default, a file of the home readable: %v, ateam-fence told to deny reading: %v",
+				profile, backend, p.ReadRoot, p.Readable(filepath.Join(in.Home, "notes")), cfg != nil && cfg.Filesystem.DefaultDenyRead)
+			continue
+		}
+		if !strings.Contains(err.Error(), "profile "+profile+" describes") || !strings.Contains(err.Error(), backend) {
+			t.Errorf("%s under %s: %v", profile, backend, err)
+		}
+	}
+	// Its own backend, and no backend chosen (`ateam profile show`).
+	for backend, profile := range map[string]string{backendNono: "closed-native", backendFence: "open-native", "": "closed-native"} {
+		in := testInput(t)
+		in.native, in.GOOS, in.Backend = true, "darwin", backend
+		in.Filters.Profiles = describing("darwin")
+		in.Profiles = []string{profile}
+		if _, err := in.build(); err != nil {
+			t.Errorf("%s under %q: %v", profile, backend, err)
 		}
 	}
 }

@@ -56,7 +56,11 @@ func (in testIn) build() (*Policy, error) {
 			goos = runtime.GOOS
 		}
 		mine.Use = []string{"system"}
-		profiles["system"] = ProfileFilters{Backend: "test 1 " + goos, Read: "/usr\n/bin\n/opt"}
+		software := backendSoftware[in.Backend]
+		if software == "" {
+			software = "test"
+		}
+		profiles["system"] = ProfileFilters{Backend: software + " 1 " + goos, Read: "/usr\n/bin\n/opt"}
 	}
 	profiles["mine"] = mine
 	for name, p := range in.Filters.Profiles {
