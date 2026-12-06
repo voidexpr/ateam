@@ -130,6 +130,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 | A listed command line that is refused (asked from outside the working folder, a caller ateam does not recognise) | Refused, exit 126: the real program is not run instead |
 
 - `ateam run --dry-run` and `ateam profile show` name the shims of a launch.
+- A shim is a link to the ateam program, started inside the sandbox, which must read it. Where no rule of the profile reads that file (`sandbox/BACKEND` or `sandbox/BACKEND/project` with ateam installed under the home), a launch with shims is given it: that one file, for reading, listed in the summary (`readable PATH (ateam: ateam itself: ...)`). Not its folder. A launch without outside commands gets nothing, and an exclude that covers the file is kept: the launch is then refused.
 - The real program is the next one of that name in `PATH`.
 - No shim for an entry whose first word is a path (`./run.sh`, `/usr/bin/make`) or is `ateam`: ask for those with `ateam outside-command --`.
 - A shim is a convenience, not a rule. `/usr/bin/make test-sandbox`, typed with its path, runs inside the sandbox. To close a program but for its listed command lines, exclude its path (`--exclude`, or an `exclude` line of a `read_filter`).

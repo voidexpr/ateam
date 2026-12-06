@@ -39,8 +39,9 @@ func shimNames(list broker.List) []string {
 	return names
 }
 
-// ownExecutable returns this ateam's binary, where it really is.
-func ownExecutable() (string, error) {
+// ownExecutable returns this ateam's binary, where it really is. A
+// variable, so a test can place it.
+var ownExecutable = func() (string, error) {
 	ateam, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -48,9 +49,23 @@ func ownExecutable() (string, error) {
 	return filepath.EvalSymlinks(ateam)
 }
 
+// shimTarget is the binary the shims of a launch are links to, "" for a
+// launch without shims.
+func shimTarget(outside *outsideBroker) string {
+	if outside.shimDir() == "" {
+		return ""
+	}
+	ateam, err := ownExecutable()
+	if err != nil {
+		return "" // checkShimTarget reports it
+	}
+	return ateam
+}
+
 // checkShimTarget refuses a launch whose shims could not run: a shim is a
 // link to this ateam, started inside the sandbox, which must be able to
-// read it.
+// read it. The policy grants that one file where no rule reads it
+// (Input.ShimTarget), so what is left to refuse is an exclude over it.
 func checkShimTarget(policy *sandboxpolicy.Policy, outside *outsideBroker) error {
 	if outside.shimDir() == "" {
 		return nil

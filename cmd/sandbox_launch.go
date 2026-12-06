@@ -371,7 +371,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
-		Shims: outside.shimDir(), Environ: os.Getenv,
+		Shims: outside.shimDir(), ShimTarget: shimTarget(outside), Environ: os.Getenv,
 	})
 	if err != nil {
 		return nil, err

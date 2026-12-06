@@ -194,6 +194,12 @@ type Input struct {
 	// writable: links to ateam under the names of outside commands. ""
 	// without one.
 	Shims string
+	// ShimTarget is the ateam binary the shims are links to, where it
+	// really is. A shim is started inside the sandbox, which must read
+	// that one file: where no rule makes it readable it is granted, alone.
+	// An exclude that covers it is kept, and the launch is then refused by
+	// its caller.
+	ShimTarget string
 
 	// Environ reads the environment of the launch, for the terminal
 	// multiplexers it names (multiplexers.go); nil for none.
@@ -471,6 +477,9 @@ func Build(in Input) (*Policy, error) {
 		}
 	}
 	p.addGitIncludes()
+	if in.Shims != "" && in.ShimTarget != "" {
+		p.addShimTarget(filepath.Clean(in.ShimTarget))
+	}
 	// A literal include that leads, through a link, to a path a filter
 	// excludes would open it without saying so: a command that can write
 	// the folder of the link plants one for the next launch. Refused; a
@@ -796,6 +805,21 @@ func (p *Policy) Readable(path string) bool {
 		return true
 	}
 	return p.Backend != backendNono
+}
+
+// addShimTarget makes the ateam binary readable for a launch with shims,
+// as one exact file, unless a rule reads it already or an exclude covers
+// it.
+func (p *Policy) addShimTarget(ateam string) {
+	for _, at := range withRealPath(ateam) {
+		if slices.ContainsFunc(p.Exclude, func(ex Rule) bool { return Within(at, ex.Path) }) {
+			return
+		}
+	}
+	if p.Readable(ateam) {
+		return
+	}
+	p.Read = append(p.Read, Rule{Path: RealPath(ateam), Source: ateamSource, Own: true, Reason: "ateam itself: the outside commands of this launch start through it"})
 }
 
 // linkEntries returns the symbolic links met on the way of path, each as

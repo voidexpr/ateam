@@ -139,3 +139,57 @@ func TestShimDispatch(t *testing.T) {
 		t.Error("outside a launch nothing is a shim")
 	}
 }
+
+// The shims of a launch are links to the ateam binary, which the sandbox
+// must read. Wherever the binary sits (the per-user temporary folder, the
+// home, /tmp), a launch with outside commands plans: the one file is
+// granted where no rule of the profile reads it, and nothing is added
+// where one does. The result does not depend on where the test binary is.
+func TestShimTargetWhereverAteamIs(t *testing.T) {
+	launchFixture(t)
+	shortHome(t)
+	home := os.Getenv("HOME")
+	real := ownExecutable
+	t.Cleanup(func() { ownExecutable = real })
+	for _, backend := range []string{"nono", "ateam-fence"} {
+		for _, level := range []string{"", "/project", "/open"} {
+			for name, ateam := range map[string]string{
+				"the per-user temporary folder": "/private/var/folders/zz/ateam-test/T/go-build1/b001/cmd.test",
+				"the home":                      filepath.Join(home, "bin", "ateam"),
+				"/tmp":                          "/private/tmp/ateam-test/ateam",
+				"a system folder":               "/usr/local/bin/ateam",
+			} {
+				ownExecutable = func() (string, error) { return ateam, nil }
+				profile := "sandbox/" + backend + level
+				f := &launchFlags{profiles: []string{profile}, ruleFlags: ruleFlags{outside: []string{"true @ unsandboxed"}}}
+				plan, err := planLaunch(f, modeRun, []string{"true"})
+				if err != nil {
+					t.Errorf("%s, ateam in %s: %v", profile, name, err)
+					continue
+				}
+				if !plan.policy.Readable(ateam) {
+					t.Errorf("%s, ateam in %s: not readable", profile, name)
+				}
+				granted := slices.ContainsFunc(plan.policy.Read, func(r sandboxpolicy.Rule) bool { return r.Path == ateam && r.Own })
+				// Granted exactly where nothing else reads it.
+				bare, err := planLaunch(&launchFlags{profiles: []string{profile}}, modeRun, []string{"true"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if granted == bare.policy.Readable(ateam) {
+					t.Errorf("%s, ateam in %s: granted = %v, readable without it = %v", profile, name, granted, !granted)
+				}
+				if slices.ContainsFunc(plan.policy.Read, func(r sandboxpolicy.Rule) bool { return r.Path == filepath.Dir(ateam) }) || plan.policy.Readable(filepath.Join(filepath.Dir(ateam), "other")) != bare.policy.Readable(filepath.Join(filepath.Dir(ateam), "other")) {
+					t.Errorf("%s, ateam in %s: more than the one file is opened", profile, name)
+				}
+			}
+		}
+	}
+	// A launch without outside commands gets nothing.
+	elsewhere := "/Users/nobody/bin/ateam"
+	ownExecutable = func() (string, error) { return elsewhere, nil }
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/nono/project"}}, modeRun, []string{"true"})
+	if err != nil || plan.policy.Readable(elsewhere) {
+		t.Errorf("no outside command: %v", err)
+	}
+}
