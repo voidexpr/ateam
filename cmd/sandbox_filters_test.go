@@ -333,9 +333,9 @@ func TestChatSummaryListsTheAgentsOverride(t *testing.T) {
 			t.Errorf("%v: the summary does not list the override:\n%s", profiles, out.String())
 		}
 		// One line per rule replaced: the rule of sandbox/secrets, and
-		// under nono its own block of the keychains.
+		// under nono on macOS its own block of the keychains.
 		want := 1
-		if chat.container.Type == "nono" {
+		if chat.container.Type == "nono" && goruntime.GOOS == "darwin" {
 			want = 2
 		}
 		if n := strings.Count(out.String(), "override   override include ~/Library/Keychains"); n != want {
@@ -662,8 +662,13 @@ func TestNativeUnderFenceIsNotQuiet(t *testing.T) {
 		}
 	}
 	// A read include does not close reading: it is still open, and said.
+	// On Linux the open control sockets are a warning of their own.
+	wantWarnings := 1
+	if goruntime.GOOS == "linux" {
+		wantWarnings = 2
+	}
 	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/native"}, ruleFlags: ruleFlags{read: []string{"."}}}, modeRun, []string{"true"})
-	if err != nil || plan.policy.DecidesRead || len(plan.policy.Warnings) != 1 {
+	if err != nil || plan.policy.DecidesRead || len(plan.policy.Warnings) != wantWarnings {
 		t.Errorf("native with --read: %+v, %v", plan.policy.Warnings, err)
 	}
 	// --exclude / closes it, as the rule of sandbox/ateam-fence does, and
