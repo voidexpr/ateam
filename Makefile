@@ -93,7 +93,7 @@ test-cli: build-binary
 # under `ateam run --profile sandbox/BACKEND/open` in a scratch project below
 # ~/.cache/ateam-sandbox-probe and reports what was allowed and refused.
 # Same targets on macOS and Linux. Run from a plain terminal: a sandbox
-# cannot start inside another one (an agent's shell). Not part of test-all.
+# cannot start inside another one (an agent's shell).
 # SANDBOX_PROBE_NET=0 skips the host checks; SANDBOX_PROBE_DRY_RUN=1 only
 # prints each launch.
 test-sandbox: build-binary
@@ -115,8 +115,7 @@ test-sandbox-docker: companion
 # outside a project, and the tool's processes are found from outside (what
 # the command broker relies on). Run from a plain terminal. Auth as for
 # test-docker-live; the user's own agent login and files are not used.
-# LIVE_BACKENDS="ateam-fence" picks backends, LIVE_CLAUDE_MODEL the model. Not
-# part of test-all.
+# LIVE_BACKENDS="ateam-fence" picks backends, LIVE_CLAUDE_MODEL the model.
 test-sandbox-live: build-binary
 	@OAUTH=$$(./ateam secret CLAUDE_CODE_OAUTH_TOKEN --get 2>/dev/null || true); \
 	APIKEY=$$(./ateam secret ANTHROPIC_API_KEY --get 2>/dev/null || true); \
@@ -132,11 +131,14 @@ test-sandbox-live: build-binary
 # in a Debian container. Each output is kept in test_data/probe-runs/.
 # Run from a plain terminal: the sandbox launches and the browser do not
 # work inside an agent's sandbox. PROBE_RUNS picks runs, e.g.
-# `make test-probe PROBE_RUNS="plain linux"`. Not part of test-all.
+# `make test-probe PROBE_RUNS="plain linux"`.
 test-probe: build-all
 	./test/sandbox/run-probe-command.sh $(PROBE_RUNS)
 
-test-all: test test-cli test-docker test-docker-live
+# Every test target, the cheap ones first. Run from a plain terminal: the
+# sandbox targets cannot start inside an agent's sandbox. The live targets
+# call the API (a few cents).
+test-all: test test-cli test-sandbox test-sandbox-docker test-probe test-docker test-docker-live test-sandbox-live
 
 # Run docker integration tests inside Docker-in-Docker (no host impact).
 # Auto-detects a working buildx builder (falls back to plain docker build).

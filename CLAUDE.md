@@ -54,7 +54,7 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * `make test-docker-live`: runs test-docker plus uses Anthropic API to do more end to end testing, run to be even more thorough
 
 ### Full regression run
-* `make test-all`: runs all of the above, run when making extensive changes, slower and incurs API costs
+* `make test-all`: runs all of the above, run when making extensive changes, slower and incurs API costs. It includes the sandbox and probe targets, so it cannot run from inside an agent's sandbox: ask the owner
 
 ## How to check code quality
 * `make check`: quick local health check — test + fmt-check + check-tidy + check-docs + lint
