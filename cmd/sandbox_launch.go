@@ -12,6 +12,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -365,11 +366,24 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 }
 
 // installedBackend says which version of a backend a launch would start;
-// a variable, so tests do not depend on the nono of the machine.
-var installedBackend = func(backend string) sandboxpolicy.Installed {
-	nono, _ := exec.LookPath("nono")
-	return sandboxpolicy.InstalledBackend(backend, nono)
-}
+// a variable, so tests do not depend on the nono of the machine. Each
+// backend is asked once per process: a launch builds a policy for itself
+// and one per place of its outside commands.
+var installedBackend = func() func(string) sandboxpolicy.Installed {
+	var mu sync.Mutex
+	asked := map[string]sandboxpolicy.Installed{}
+	return func(backend string) sandboxpolicy.Installed {
+		mu.Lock()
+		defer mu.Unlock()
+		in, ok := asked[backend]
+		if !ok {
+			nono, _ := exec.LookPath("nono")
+			in = sandboxpolicy.InstalledBackend(backend, nono)
+			asked[backend] = in
+		}
+		return in
+	}
+}()
 
 // sandboxStateDir holds the backend profiles of launches.
 func sandboxStateDir(ateamHome string) string {
