@@ -681,6 +681,14 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if err != nil {
 		return nil, err
 	}
+	// The run's output folder is opened inside ateam's own, which is
+	// closed: ateam-fence on Linux opens there only a path that exists,
+	// and outside a project nothing has created it before the first run.
+	if stateDir := env.StateDir(); stateDir != "" {
+		if err := os.MkdirAll(filepath.Join(stateDir, "runtime"), 0o755); err != nil {
+			return nil, err
+		}
+	}
 	warnFilters(os.Stderr, policy, true)
 	warnPlaces(os.Stderr, outside)
 	for _, warning := range outsideWarnings(list, policy) {
