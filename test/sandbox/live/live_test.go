@@ -40,9 +40,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -74,7 +75,7 @@ func lookup(pid int) (proc, bool) {
 	if err != nil {
 		return proc{}, false
 	}
-	sid, _ := syscall.Getsid(pid)
+	sid, _ := unix.Getsid(pid)
 	command := strings.Join(fields[1:], " ")
 	if len(command) > 60 {
 		command = command[:60] + "..."
@@ -433,7 +434,7 @@ func checkCallers(t *testing.T, backend string, seen map[string]sighting, ateamP
 }
 
 func mustSid(pid int) int {
-	sid, _ := syscall.Getsid(pid)
+	sid, _ := unix.Getsid(pid)
 	return sid
 }
 
