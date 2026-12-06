@@ -633,7 +633,18 @@ readable. The rule for git's includes, below, is run.
 
 - The fence fork: `sandbox-exec -f FILE` in place of `-p`, and a path
   check that builds its policy once. Both lift the limits above.
-- nono: what counts toward its 65,535 bytes, to refuse before the launch.
+  Deferred: `fix_ateam_fence_cli_limits.md`.
+- nono's ceiling (1,000 expanded paths start, 5,000 do not) stays a
+  warning above 1,000 (owner, 2026-12-05). The default limit, 500 paths,
+  is under it, so only a raised `wildcard_max_paths` can reach it. What
+  counts toward nono's 65,535 bytes is not known; to find out only if a
+  profile needs that many paths.
+- A profile that is only `exclude /` is refused by the filter library
+  ("excludes everything"), with a message that says what to add
+  (owner, 2026-12-05: leave it). `sandbox/BACKEND` is that starting
+  point. Allowing it needs an option in autoversion.
+- A grant written through a link under ateam-fence on Linux: deferred,
+  `fix_fence_link_handling_linux.md`.
 - Why Claude did not start under ateam-fence `native` plus
   `agent/claude` in the second run: no reason was printed. It starts in
   the third.
