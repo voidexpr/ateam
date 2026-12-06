@@ -410,7 +410,12 @@ func checkCallers(t *testing.T, backend string, seen map[string]sighting, ateamP
 			wrapper = fg.chain[i].command
 		}
 	}
-	if !strings.Contains(wrapper, backend) {
+	// ateam-fence is ateam itself, started again as `ateam fence-exec`.
+	marker := backend
+	if backend == "ateam-fence" {
+		marker = " fence-exec "
+	}
+	if !strings.Contains(wrapper, marker) {
 		t.Errorf("%s: ateam's direct child is %q, not the sandbox backend: the run is not sandboxed", backend, wrapper)
 	}
 	t.Logf("%s, foreground caller: own session: %v (sid %d, ateam's child is %q)",

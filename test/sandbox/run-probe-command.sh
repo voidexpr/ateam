@@ -38,6 +38,16 @@ run() {
 	fi
 }
 
+# ateam refuses nono outside macOS: on Linux nono cannot deny a path inside
+# a grant. Nothing to run, and not a failure of this script.
+nono_run() {
+	if [ "$(uname -s)" != Darwin ]; then
+		echo "== $1: skipped (ateam supports nono on macOS only)"
+		return
+	fi
+	run "$@"
+}
+
 linux_run() {
 	arch=$(uname -m)
 	case "$arch" in
@@ -60,9 +70,9 @@ for name in "$@"; do
 	plain) run plain "$ATEAM" probe ;;
 	json) run json "$ATEAM" probe --json ;;
 	compare) run compare "$ATEAM" probe --profile sandbox/nono/open,dev/go ;;
-	nono) run nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/open,dev/go ;;
+	nono) nono_run nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/open,dev/go ;;
 	ateam-fence) run ateam-fence "$ATEAM" probe --start-sandbox --profile sandbox/ateam-fence/open,dev/github ;;
-	native-nono) run native-nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/native ;;
+	native-nono) nono_run native-nono "$ATEAM" probe --start-sandbox --profile sandbox/nono/native ;;
 	native-ateam-fence) run native-ateam-fence "$ATEAM" probe --start-sandbox --profile sandbox/ateam-fence/native ;;
 	active) run active "$ATEAM" probe --only docker,playwright --with playwright-launch,docker-build,docker-build-expand-bind ;;
 	linux) linux_run ;;
