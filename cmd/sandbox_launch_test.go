@@ -196,6 +196,18 @@ func TestSaveProfileToFile(t *testing.T) {
 	if want := []string{"claude", "--model", "opus", "--name", "foobar", "--continue"}; !slices.Equal(plan.argv, want) {
 		t.Errorf("argv %v, want %v", plan.argv, want)
 	}
+	profileSaveName = "named/one"
+	defer func() { profileSaveName = "" }()
+	if err := saveProfile("named.hcl", f); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile("named.hcl"); !strings.Contains(string(data), `profile "named/one" {`) {
+		t.Errorf("--name is not the profile's name:\n%s", data)
+	}
+	if err := saveProfile("byname", f); err == nil {
+		t.Error("--name with a name target must be refused")
+	}
+	profileSaveName = ""
 	profileSaveProject = true
 	defer func() { profileSaveProject = false }()
 	if err := saveProfile("other.hcl", f); err == nil {

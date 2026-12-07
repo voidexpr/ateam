@@ -206,6 +206,17 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// warnProfileOverrides warns of each profile of a file loaded by path that
+// another layer defines too: the file adds to it, it is not a new one.
+// shown is the file as the warning names it.
+func warnProfileOverrides(cfg *runtime.Config, file, shown string) {
+	overrides := cfg.ProfileOverrides(file)
+	for _, name := range slices.Sorted(maps.Keys(overrides)) {
+		fmt.Fprintf(os.Stderr, "Warning: %s redeclares profile %q of %s: it adds to that profile instead of defining a new one; rename it (profile save --name)\n",
+			shown, name, strings.Join(overrides[name], ", "))
+	}
+}
+
 // composeLaunch loads the configuration with the launch's profile files
 // and composes its profiles and flags into one.
 func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.ProfileConfig, []string, error) {
@@ -230,6 +241,7 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 		if len(defined) == 0 {
 			return nil, runtime.ProfileConfig{}, nil, fmt.Errorf("%s defines no profile", entry)
 		}
+		warnProfileOverrides(cfg, entry, entry)
 		names = append(names, defined...)
 	}
 	extra := f.profile()

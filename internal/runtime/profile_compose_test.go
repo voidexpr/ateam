@@ -491,3 +491,27 @@ profile "p" {
 		})
 	}
 }
+
+// A file loaded by path that redeclares a profile of a layer adds to it:
+// ProfileOverrides names the layers, and not for a profile of its own.
+func TestProfileOverrides(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "mine.hcl")
+	hcl := `
+profile "cheap" { effort = "low" }
+profile "mine"  { model = "sonnet" }
+`
+	if err := os.WriteFile(file, []byte(hcl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadWithFiles(nil, []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ProfilesDefinedIn(file); !slices.Equal(got, []string{"cheap", "mine"}) {
+		t.Errorf("defined in the file: %v", got)
+	}
+	got := cfg.ProfileOverrides(file)
+	if len(got) != 1 || !slices.Equal(got["cheap"], []string{BuiltinLayer}) {
+		t.Errorf("overrides = %v, want cheap of the built-in layer only", got)
+	}
+}

@@ -24,6 +24,7 @@ var (
 	profileExportFlags launchFlags
 	profileSaveProject bool
 	profileSaveForce   bool
+	profileSaveName    string
 	profileExportOut   string
 )
 
@@ -237,7 +238,7 @@ path: an override line when it replaces a rule of the profiles used.
 The file goes to the user's ateam directory (profiles/NAME.hcl), which a
 sandboxed command cannot reach, or with --in-project to the project's
 .ateam/profiles/. A target ending in .hcl is the file itself, its profile
-named after the file: load it with --profile FILE.hcl.
+named after the file or --name: load it with --profile FILE.hcl.
 
 Replace "chat" in a chat command line with "profile save TARGET" to save it:
   ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
@@ -351,6 +352,12 @@ func saveProfile(target string, f *launchFlags) error {
 		}
 		name, file = strings.TrimSuffix(filepath.Base(abs), ".hcl"), abs
 	}
+	if profileSaveName != "" {
+		if file == "" {
+			return fmt.Errorf("--name names the profile of a FILE.hcl target; %s is already a name", target)
+		}
+		name = profileSaveName
+	}
 	if name == "" || strings.ContainsAny(name, " \t\n\"") {
 		return fmt.Errorf("profile name %q: no spaces or quotes", name)
 	}
@@ -407,6 +414,9 @@ func saveProfile(target string, f *launchFlags) error {
 	}
 	if !slices.Contains(cfg.ProfilesDefinedIn(tmp), name) {
 		return fmt.Errorf("the profile %q did not load from %s", name, tmp)
+	}
+	if file != "" {
+		warnProfileOverrides(cfg, tmp, dest)
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		return err
@@ -495,6 +505,7 @@ func init() {
 	profileSaveCmd.Flags().StringVar(&profileSaveFlags.command, "command", "", "command the profile saves for `ateam run` (split on spaces)")
 	profileSaveCmd.Flags().BoolVar(&profileSaveProject, "in-project", false, "save into the project's .ateam/profiles/ instead of the user's")
 	profileSaveCmd.Flags().BoolVar(&profileSaveForce, "force", false, "replace an existing file")
+	profileSaveCmd.Flags().StringVar(&profileSaveName, "name", "", "name of the profile saved to a FILE.hcl, instead of the file's base name")
 	addLaunchFlags(profileExportCmd, &profileExportFlags)
 	profileExportCmd.Flags().StringVar(&profileExportOut, "out", "", "directory to write into")
 	profileExportCmd.Flags().StringVar(&profileExportFlags.backend, "backend", "", "sandbox backend to export for, instead of the profile's: nono or ateam-fence")

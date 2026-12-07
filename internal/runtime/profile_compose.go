@@ -215,23 +215,45 @@ func cloneFrom(from map[string]string) map[string]string {
 func (c *Config) ProfilesDefinedIn(file string) []string {
 	var names []string
 	for name := range c.Profiles {
-		prefix := "profile." + name + "."
-		defined := false
-		for key, chain := range c.Sources {
-			if !strings.HasPrefix(key, prefix) {
-				continue
-			}
-			if slices.ContainsFunc(chain, func(src Contribution) bool { return src.Layer == file }) {
-				defined = true
-				break
-			}
-		}
-		if defined {
+		if slices.Contains(c.profileLayers(name), file) {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
 	return names
+}
+
+// ProfileOverrides returns the profiles a file defines that other layers
+// define too, each with those layers, sorted: loaded by path, the file
+// adds to their profile instead of defining a new one.
+func (c *Config) ProfileOverrides(file string) map[string][]string {
+	out := map[string][]string{}
+	for _, name := range c.ProfilesDefinedIn(file) {
+		others := slices.DeleteFunc(c.profileLayers(name), func(layer string) bool { return layer == file })
+		if len(others) > 0 {
+			out[name] = others
+		}
+	}
+	return out
+}
+
+// profileLayers returns the layers that set an attribute of a profile,
+// sorted.
+func (c *Config) profileLayers(name string) []string {
+	prefix := "profile." + name + "."
+	var layers []string
+	for key, chain := range c.Sources {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		for _, src := range chain {
+			if !slices.Contains(layers, src.Layer) {
+				layers = append(layers, src.Layer)
+			}
+		}
+	}
+	slices.Sort(layers)
+	return layers
 }
 
 // AgentProfilePrefix names the profiles holding what an agent type needs
