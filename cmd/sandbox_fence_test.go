@@ -3,8 +3,8 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +54,7 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 	if err != nil {
 		t.Skipf("fence cannot prepare a sandbox here: %v", err)
 	}
-	// The profile is one shell-quoted argument: its double quotes are plain.
+	profile := fenceProfileOf(t, wrapped)
 	rule := func(action, path string) string {
 		return "(" + action + "\n  (subpath \"" + path + "\")"
 	}
@@ -75,22 +75,37 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 		// would also match a direct connection to any host.
 		`(allow network-outbound (remote ip "localhost:*"))`,
 	} {
-		if !strings.Contains(wrapped, want) {
+		if !strings.Contains(profile, want) {
 			t.Errorf("the Seatbelt profile lacks:\n%s", want)
 		}
 	}
 	// The carve-out: the file inside the excluded folder is allowed after
 	// the folder's deny, and Seatbelt applies the last matching rule.
-	deny := strings.Index(wrapped, rule("deny file-read-data", ssh))
-	allow := strings.LastIndex(wrapped, "(allow file-read-data\n  (subpath \""+filepath.Join(ssh, "config")+"\")")
+	deny := strings.Index(profile, rule("deny file-read-data", ssh))
+	allow := strings.LastIndex(profile, "(allow file-read-data\n  (subpath \""+filepath.Join(ssh, "config")+"\")")
 	if deny < 0 || allow < deny {
 		t.Errorf("the read inside the excluded folder must be allowed after the folder's deny: deny at %d, allow at %d", deny, allow)
 	}
 	for _, never := range []string{"(allow file-read*)", "(allow network*)\n", `(allow network-outbound (local ip "localhost:*"))`} {
-		if strings.Contains(wrapped, never) {
+		if strings.Contains(profile, never) {
 			t.Errorf("the Seatbelt profile must not hold %q", never)
 		}
 	}
+}
+
+// fenceProfileOf reads the Seatbelt profile of a command fence wrapped:
+// the file it passes to sandbox-exec -f.
+func fenceProfileOf(t *testing.T, wrapped string) string {
+	t.Helper()
+	m := regexp.MustCompile(`sandbox-exec -f '?([^' ]+)`).FindStringSubmatch(wrapped)
+	if m == nil {
+		t.Fatalf("no sandbox-exec -f FILE in: %.300s", wrapped)
+	}
+	data, err := os.ReadFile(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 // An excluded path reached through a link (~/.claude kept in a synced
@@ -194,107 +209,28 @@ func TestFenceExposures(t *testing.T) {
 	}
 }
 
-// fence on macOS passes the Seatbelt profile on a command line: a launch
-// whose profile would not fit is refused before anything starts, with the
-// number of paths the wildcard rules produced.
-func TestFenceCommandSizeIsCheckedBeforeTheLaunch(t *testing.T) {
-	limit := argMax()
-	if limit == 0 {
-		t.Skip("no command-line limit is checked on this system")
-	}
-	env := []string{"PATH=/usr/bin", "HOME=/Users/x"}
-	if err := checkFenceCommandSize(strings.Repeat("x", limit/2), env, 100); err != nil {
-		t.Errorf("half the limit fits: %v", err)
-	}
-	if err := checkFenceCommandSize(strings.Repeat("x", limit-argMargin-len(env[0])-len(env[1])-200), env, 0); err != nil {
-		t.Errorf("just under the limit less its margin fits: %v", err)
-	}
-	err := checkFenceCommandSize(strings.Repeat("x", limit-argMargin), env, 432)
-	if err == nil {
-		t.Fatal("a command line at the limit must be refused")
-	}
-	for _, want := range []string{"does not fit on a command line", "kern.argmax", "the 432 paths its wildcard rules match", "the backend's on this system", "narrower wildcard rules"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error lacks %q: %v", want, err)
-		}
-	}
-	// The environment counts.
-	big := []string{"BIG=" + strings.Repeat("y", limit/2)}
-	if err := checkFenceCommandSize(strings.Repeat("x", limit/2), big, 0); err == nil || !strings.Contains(err.Error(), "its rules are too many") {
-		t.Errorf("the environment counts in the limit: %v", err)
-	}
-	// The count of expanded paths travels to fence-exec only when there is one.
-	if got := sandboxpolicy.FencePrefix("ateam", "f.json", "/w", nil, 0); slices.Contains(got, "--expanded") {
-		t.Errorf("no wildcard, no flag: %v", got)
-	}
-	if got := sandboxpolicy.FencePrefix("ateam", "f.json", "/w", nil, 7); !slices.Contains(got, "--expanded") || !slices.Contains(got, "7") || got[len(got)-1] != "--" {
-		t.Errorf("FencePrefix = %v", got)
-	}
-}
-
-// The size computed when a launch is planned, with nothing started, stays
-// close to the command line fence renders: never much below it.
-func TestFenceCommandSizeEstimate(t *testing.T) {
-	if argMax() == 0 {
-		t.Skip("no command-line limit is checked on this system")
+// fence passes the Seatbelt profile as a file (sandbox-exec -f): the
+// command line does not grow with the number of paths, so no launch is
+// refused for its size.
+func TestFenceCommandLineDoesNotGrowWithThePaths(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("the Seatbelt profile is macOS's")
 	}
 	work := launchFixture(t)
-	for i := 0; i < 120; i++ {
-		dir := filepath.Join(work, "many", strconv.Itoa(i))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "item.secret"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	file := writeProfileFile(t, `
-profile "many" {
-  use         = ["sandbox/ateam-fence/open", "dev/go"]
-  read_filter = "exclude ./many/**/item.secret"
-}
-`)
-	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rendered, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configFile := filepath.Join(t.TempDir(), "fence.json")
-	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := loadFenceConfig(configFile)
-	if err != nil {
-		t.Fatal(err)
+	cfg := &fence.Config{}
+	for i := 0; i < 3000; i++ {
+		cfg.Filesystem.DenyRead = append(cfg.Filesystem.DenyRead, filepath.Join(work, "x", strconv.Itoa(i), "item.secret"))
 	}
 	manager := fence.NewManager(cfg, false, false)
 	defer manager.Cleanup()
 	if err := manager.Initialize(); err != nil {
 		t.Skipf("fence cannot start its proxies here: %v", err)
 	}
-	for _, command := range []string{"true", "/usr/bin/env PROBE_ROOT=/somewhere/long/enough PROBE_NET=0 /bin/sh ./sandbox-probe.sh many and more arguments still"} {
-		wrapped, err := manager.WrapCommandInDir(command, work)
-		if err != nil {
-			t.Fatal(err)
-		}
-		estimate := estimateFenceCommand(cfg, command, nil)
-		t.Logf("command of %d characters: estimated %d, rendered %d", len(command), estimate, len(wrapped))
-		if ratio := float64(estimate) / float64(len(wrapped)); ratio < 0.97 || ratio > 1.2 {
-			t.Errorf("command of %d characters: estimated %d bytes, fence renders %d (ratio %.2f, want 0.97 to 1.2)", len(command), estimate, len(wrapped), ratio)
-		}
+	wrapped, err := manager.WrapCommandInDir("true", work)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Planning starts nothing and refuses a launch that would not fit.
-	if err := checkFenceLaunchSize(plan.policy, cfg, "true"); err != nil {
-		t.Errorf("120 paths fit: %v", err)
-	}
-	big := *cfg
-	for i := 0; i < 3000; i++ {
-		big.Filesystem.DenyRead = append(big.Filesystem.DenyRead, filepath.Join(work, "x", strconv.Itoa(i), "item.secret"))
-	}
-	if size := estimateFenceCommand(&big, "true", nil); size < argMax() {
-		t.Errorf("3,000 more denied paths: %d bytes, under the limit", size)
+	if len(wrapped) > 8<<10 || !strings.Contains(wrapped, "sandbox-exec -f ") {
+		t.Errorf("3,000 denied paths: a command line of %d bytes: %.300s", len(wrapped), wrapped)
 	}
 }

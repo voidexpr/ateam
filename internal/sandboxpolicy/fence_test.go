@@ -282,7 +282,7 @@ func TestWriteFenceConfig(t *testing.T) {
 			}
 		}
 	}
-	if got := FencePrefix("/bin/ateam", dest, in.WorkDir, nil, 0); !slices.Equal(got, []string{"/bin/ateam", "fence-exec", "--settings", dest, "--workdir", in.WorkDir, "--"}) {
+	if got := FencePrefix("/bin/ateam", dest, in.WorkDir, nil); !slices.Equal(got, []string{"/bin/ateam", "fence-exec", "--settings", dest, "--workdir", in.WorkDir, "--"}) {
 		t.Errorf("prefix = %v", got)
 	}
 }
@@ -312,7 +312,7 @@ func TestListenPorts(t *testing.T) {
 	if got := FenceExposures(p, "linux"); !slices.Equal(got, []string{"127.0.0.1:3000", "127.0.0.1:8080", "0.0.0.0:9000"}) {
 		t.Errorf("exposures = %v", got)
 	}
-	if got := FencePrefix("ateam", "f.json", "/w", FenceExposures(p, "linux"), 0); !slices.Equal(got[len(got)-7:], []string{"--expose", "127.0.0.1:3000", "--expose", "127.0.0.1:8080", "--expose", "0.0.0.0:9000", "--"}) {
+	if got := FencePrefix("ateam", "f.json", "/w", FenceExposures(p, "linux")); !slices.Equal(got[len(got)-7:], []string{"--expose", "127.0.0.1:3000", "--expose", "127.0.0.1:8080", "--expose", "0.0.0.0:9000", "--"}) {
 		t.Errorf("prefix = %v", got)
 	}
 	if got := FenceCLIPrefix("f.json", []string{"127.0.0.1:3000"}); !slices.Equal(got[len(got)-3:], []string{"-p", "127.0.0.1:3000", "--"}) {

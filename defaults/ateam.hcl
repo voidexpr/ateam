@@ -1323,7 +1323,7 @@ profile "sandbox/ateam-fence/native" {
 // the same lists: dangerous.go is the same file, and macos.go opens
 // reading and the temporary folder with the same lines.
 profile "sandbox/ateam-fence/native/darwin" {
-  backend_defaults = "fence v0.0.0-20261125015527-302a52b40c5b darwin"
+  backend_defaults = "fence v0.0.0-20261207223918-e6e71df4fc11 darwin"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /
@@ -1354,6 +1354,8 @@ profile "sandbox/ateam-fence/native/darwin" {
     /opt/homebrew
     /nix
     /snap
+    # and the per-user folder /var/folders/XX/YYY (temporary files and
+    # caches; found per launch: not a rule here)
     # tools installed in the home
     ~/{.nvm,.fnm,.volta,.n}
     ~/{.pyenv,.local/pipx}
@@ -1372,8 +1374,9 @@ profile "sandbox/ateam-fence/native/darwin" {
     /{tmp,private/tmp}/fence
     ~/.npm/_logs
     ~/.fence/debug
-    # and the folder above TMPDIR when it is /var/folders/XX/YYY/T (set per
-    # launch: not a rule here)
+    # and the per-user folder /var/folders/XX/YYY, whatever TMPDIR says
+    # (found per launch: not a rule here), less its fence-profiles folder,
+    # where fence keeps the Seatbelt profiles of running launches
 
     # refused whatever a profile grants, in the home and at any depth of the
     # folder of the launch (DangerousFiles, DangerousDirectories)
@@ -1389,7 +1392,7 @@ profile "sandbox/ateam-fence/native/darwin" {
 // write refusals reach three levels below the folder of the launch there,
 // not any depth.
 profile "sandbox/ateam-fence/native/linux" {
-  backend_defaults = "fence v0.0.0-20261125015527-302a52b40c5b linux"
+  backend_defaults = "fence v0.0.0-20261207223918-e6e71df4fc11 linux"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /

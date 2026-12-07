@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 )
 
 // FenceConfig is a fence settings file (fence.json): what
@@ -52,7 +51,7 @@ func FenceNotes(goos string) []string {
 			"ateam-fence also lets ~/.npm/_logs be written and the system folders be read; /tmp is a private, empty folder",
 			"the sandbox has a localhost of its own; the host's is closed, but for the ports a profile lists as localhost:PORT")
 	}
-	return append(notes, "ateam-fence also lets its own temporary folder (/tmp/fence), the per-user temporary folder and ~/.npm/_logs be written, and the system folders, /tmp and /opt be read")
+	return append(notes, "ateam-fence also lets its own temporary folder (/tmp/fence), the per-user temporary and cache folder (/var/folders/XX/YYY) and ~/.npm/_logs be written, and that folder, the system folders, /tmp and /opt be read")
 }
 
 // FenceGaps lists the rules of a policy fence does not enforce on goos.
@@ -225,13 +224,8 @@ const FenceExecCommand = "fence-exec"
 
 // FencePrefix is the command line up to the command to run: ateam itself,
 // which holds the sandbox, so no other binary is needed.
-// expanded is the number of paths the launch's wildcard rules produced,
-// for the message of a launch the system refuses; 0 adds nothing.
-func FencePrefix(ateam, configFile, workDir string, exposures []string, expanded int) []string {
+func FencePrefix(ateam, configFile, workDir string, exposures []string) []string {
 	args := []string{ateam, FenceExecCommand, "--settings", configFile, "--workdir", workDir}
-	if expanded > 0 {
-		args = append(args, "--expanded", strconv.Itoa(expanded))
-	}
 	for _, addr := range exposures {
 		args = append(args, "--expose", addr)
 	}

@@ -479,27 +479,20 @@ func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		// value known here.
 		inner = append(inner, "/bin/sh", "-c", `PATH="$0:$PATH" exec "$@"`, pathFirst)
 	}
-	// The command the backend wraps, as far as it is known: fence's
-	// profile grows with it (checkFenceLaunchSize). An unattended run adds
-	// its agent's command later: the longest effect is assumed.
-	command := shellJoin(slices.Concat(inner, argv))
-	if argv == nil {
-		command += strings.Repeat("x", fenceTagged)
-	}
-	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env, command)
+	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env)
 	if err != nil {
 		return nil, err
 	}
 	return append(prefix, inner...), nil
 }
 
-func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string, command string) ([]string, error) {
+func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtime.ContainerConfig, profileFile string, silent bool, env []string) ([]string, error) {
 	if cc.Type == runtime.ContainerTypeFence {
-		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict, command)
+		ateam, err := writeFenceConfig(policy, profileFile, cc.Strict)
 		if err != nil {
 			return nil, err
 		}
-		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS), policy.Walk.Paths)
+		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS))
 		var flags []string
 		for _, entry := range env {
 			flags = append(flags, "--env", entry)
