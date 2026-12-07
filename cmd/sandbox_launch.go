@@ -436,10 +436,6 @@ func writeNonoProfile(ctx context.Context, policy *sandboxpolicy.Policy, contain
 	return nono, sandboxpolicy.WriteNonoProfile(ctx, nono, prof, profileFile)
 }
 
-// claudeSandboxOff turns Claude's own sandbox off for one launch: under an
-// outside sandbox it cannot nest.
-const claudeSandboxOff = `{"sandbox":{"enabled":false}}`
-
 // wrapped returns the full command line of the plan: under a sandbox
 // backend, the backend's command around argv, with its profile written to
 // profileFile.
@@ -454,7 +450,7 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 		return argv, nil
 	}
 	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
-		argv = append([]string{argv[0], "--settings", claudeSandboxOff}, argv[1:]...)
+		argv = append([]string{argv[0], "--settings", agent.ClaudeSandboxOff}, argv[1:]...)
 	}
 	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env(), p.broker.shimDir(), argv)
 	if err != nil {

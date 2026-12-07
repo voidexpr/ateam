@@ -297,8 +297,9 @@ agent "claude" {
   model_docs    = "https://platform.claude.com/docs/en/models/overview"
 
   // Inside a container the container is the isolation: skip the
-  // permission prompts and drop the sandbox settings file. Outside, the
-  // sandbox above applies. Derived agents inherit the block.
+  // permission prompts and drop the sandbox settings file (ateam then
+  // passes --settings with the sandbox turned off). Outside, the sandbox
+  // above applies. Derived agents inherit the block.
   inside_container {
     args_append = ["--dangerously-skip-permissions"]
     sandbox     = ""

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -508,6 +509,8 @@ func (r *AgentExecutor) ExecutePrepared(ctx context.Context, prepared *PreparedR
 			return failEarly(fmt.Errorf("cannot create settings file: %w", serr))
 		}
 		extraArgs = append(extraArgs, "--settings", settingsFile)
+	} else {
+		extraArgs = append(extraArgs, r.SandboxOffArgs(extraArgs)...)
 	}
 
 	// Clone the container so per-run template resolution and name refresh
@@ -1068,6 +1071,26 @@ func (r *AgentExecutor) finalizeCall(ctx context.Context, callID int64, summary 
 			fmt.Fprintf(os.Stderr, "Warning: call tracking update failed: %v\n", err)
 		}
 	}
+}
+
+// SandboxOffArgs returns the arguments that turn the agent's own sandbox
+// off: for a claude run that carries no settings file and whose boundary
+// is outside the agent (a container, a sandbox backend, or an ateam that
+// itself runs inside one). Without them Claude follows the settings.json
+// of its config dir, which may enable a sandbox that cannot nest. A
+// --settings already among the agent's arguments is left alone.
+func (r *AgentExecutor) SandboxOffArgs(extraArgs []string) []string {
+	if r.Sandbox.Settings != "" || r.Agent == nil || r.Agent.Name() != agent.NameClaude {
+		return nil
+	}
+	launched := r.Container != nil && r.Container.Type() != "none"
+	if !launched && !container.IsInContainer() {
+		return nil
+	}
+	if _, args := r.Agent.DebugCommandArgs(extraArgs); slices.Contains(args, "--settings") {
+		return nil
+	}
+	return []string{"--settings", agent.ClaudeSandboxOff}
 }
 
 // renderSettingsJSON unmarshals, merges, and re-marshals sandbox settings.

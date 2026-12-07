@@ -78,6 +78,8 @@ func printDryRunInfo(r *runner.AgentExecutor, env *root.ResolvedEnv, blocks *res
 	copy(fullArgs, resolvedExtraArgs)
 	if r.Sandbox.Settings != "" {
 		fullArgs = append(fullArgs, "--settings", "<logs>/<exec_id>/settings.json")
+	} else {
+		fullArgs = append(fullArgs, r.SandboxOffArgs(fullArgs)...)
 	}
 
 	// Resolved command

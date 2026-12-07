@@ -18,6 +18,10 @@ import (
 // parseClaudeLine delegates to the shared streamutil parser.
 var parseClaudeLine = streamutil.ParseClaudeLine
 
+// ClaudeSandboxOff is a --settings value that turns Claude's own sandbox
+// off for one launch: under an outside sandbox or container it cannot nest.
+const ClaudeSandboxOff = `{"sandbox":{"enabled":false}}`
+
 // ClaudeAgent executes prompts using the Claude CLI.
 type ClaudeAgent struct {
 	Command      string            // e.g. "claude"
@@ -76,7 +80,8 @@ func (c *ClaudeAgent) run(ctx context.Context, req Request, ch chan<- StreamEven
 	// sandbox settings: on the host they are the only boundary. A run a
 	// container wraps (docker, nono), or one started by an ateam that is
 	// itself inside a container or sandbox, has its boundary outside the
-	// agent and carries no settings file.
+	// agent and carries no settings file, or the inline one that turns
+	// Claude's sandbox off.
 	if configDir := resolveConfigDir(c.Env, req.Env); configDir != "" {
 		if err := os.MkdirAll(configDir, 0755); err != nil {
 			ch <- errorEvent(fmt.Errorf("cannot create config dir %s: %w", configDir, err), ErrorSourceAteamInternal, -1)

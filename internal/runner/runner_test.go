@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/calldb"
+	"github.com/ateam/internal/container"
 )
 
 func TestRunnerWithMockAgent(t *testing.T) {
@@ -760,4 +762,42 @@ func TestExecutePreparedSandboxSettingsArg(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestSandboxOffArgs covers the explicit "sandbox off" a claude run gets
+// when its boundary is outside the agent and it carries no settings file.
+func TestSandboxOffArgs(t *testing.T) {
+	off := []string{"--settings", agent.ClaudeSandboxOff}
+	claude := &agent.ClaudeAgent{Args: []string{"-p"}}
+	sandboxed := &container.SandboxContainer{Kind: "nono"}
+	cases := []struct {
+		name      string
+		agent     agent.Agent
+		container container.Container
+		settings  string
+		extraArgs []string
+		inSandbox bool
+		want      []string
+	}{
+		{name: "host", agent: claude},
+		{name: "launched sandbox", agent: claude, container: sandboxed, want: off},
+		{name: "ateam inside a sandbox", agent: claude, inSandbox: true, want: off},
+		{name: "settings file", agent: claude, container: sandboxed, settings: `{"sandbox":{"enabled":true}}`},
+		{name: "own --settings", agent: claude, container: sandboxed, extraArgs: []string{"--settings", "x.json"}},
+		{name: "another agent", agent: &agent.MockAgent{}, container: sandboxed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ATEAM_IN_CONTAINER", "")
+			t.Setenv("ATEAM_IN_SANDBOX", "")
+			if tc.inSandbox {
+				t.Setenv("ATEAM_IN_SANDBOX", "1")
+			}
+			r := &AgentExecutor{Agent: tc.agent, Container: tc.container}
+			r.Sandbox.Settings = tc.settings
+			if got := r.SandboxOffArgs(tc.extraArgs); !slices.Equal(got, tc.want) {
+				t.Errorf("SandboxOffArgs = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

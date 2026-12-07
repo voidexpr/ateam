@@ -167,7 +167,7 @@ ateam exec "review the diff" --profile sandbox/nono/open,dev/go --read ~/.ssh/co
 - `exec`, `parallel`, `report`, `review` and `verify` take the profile composition and the rule flags of the attended commands: `--profile a,b`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`. They apply to every run the command starts, on top of each run's profile. `ateam code` and `ateam run-all` do not have the rule flags: their `--profile` names the profile of the sub-runs their supervisor starts.
 - With or without a project: a run outside a project is sandboxed the same way.
 
-- The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped).
+- The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped). Claude is also started with `--settings '{"sandbox":{"enabled":false}}'`, so a `settings.json` of its config directory that enables its sandbox does not apply.
 - The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes. An unattended run says every rule an override replaced on stderr, the agent profile's too (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
 - The agent's profile is used above the profiles selected: its `override` lines reach them. See [CONFIG.md → Filters](CONFIG.md#filters), the order of use.
 - When one of those lies inside the user's ateam directory (the agent's config folder, the output of a run without a project), it is opened inside that directory, which stays closed as a whole: its configuration, secrets, state database, logs and the other agents' folders.
@@ -535,6 +535,8 @@ agent "claude" {
 |---------|---------|-------------|
 | Host (no container, no outer sandbox detected/applied) | Applied | Required |
 | Container or outer sandbox detected (see [Detection](#detection-of-an-outer-sandbox-or-container)) | Skipped (outer layer is the sandbox) | Skipped |
+
+A claude run in container mode that has no sandbox settings gets `--settings '{"sandbox":{"enabled":false}}'`: without it Claude would follow the `settings.json` of its config directory, which may enable a sandbox that cannot nest. An agent that passes its own `--settings`, or sets `sandbox` in its `inside_container` block, is left alone. Managed settings were not checked against this.
 
 Override by writing a custom agent:
 
