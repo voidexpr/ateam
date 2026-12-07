@@ -4,6 +4,7 @@
 # what the sandbox allowed and refused. Works on macOS and Linux.
 #
 # Run: make test-sandbox            (nono and ateam-fence)
+#      make test-sandbox-many       (the same, plus the slow suite "many")
 #      make test-sandbox-nono
 #      make test-sandbox-ateam-fence
 #      make test-sandbox-docker     (ateam-fence on Linux, in a container)
@@ -23,6 +24,8 @@
 #   SANDBOX_PROBE_DRY_RUN=1    print each launch (ateam --dry-run), run nothing
 #   SANDBOX_PROBE_TIMEOUT=N    seconds a launch may take before it is stopped
 #                              (default 900; 180 for each step of "many")
+#   SANDBOX_PROBE_MANY=1       also run the suite "many" (minutes per backend;
+#                              make test-sandbox-many)
 
 set -uo pipefail
 
@@ -516,7 +519,12 @@ EOF
     # How many expanded paths a backend takes: in steps, up to the first
     # that fails, so the run says where a backend breaks. The steps above
     # the default limit of 500 paths raise it in the profile. Each step has
-    # a timeout. Measured, not judged.
+    # a timeout. Measured, not judged, and slow (minutes per backend): only
+    # with SANDBOX_PROBE_MANY=1.
+    if [ "${SANDBOX_PROBE_MANY:-0}" != 1 ]; then
+        summary+=("$backend many: skipped (make test-sandbox-many)")
+        continue
+    fi
     cat >"$ROOT/many.hcl" <<EOF
 profile "probe/many" {
   use                  = ["sandbox/$backend/open"]

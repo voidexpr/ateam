@@ -58,7 +58,11 @@ type proc struct {
 }
 
 func (p proc) String() string {
-	return fmt.Sprintf("%d (sid %d) %s", p.pid, p.sid, p.command)
+	command := p.command
+	if len(command) > 60 {
+		command = command[:60] + "..."
+	}
+	return fmt.Sprintf("%d (sid %d) %s", p.pid, p.sid, command)
 }
 
 // lookup reads one process. ok is false when it is gone.
@@ -77,9 +81,6 @@ func lookup(pid int) (proc, bool) {
 	}
 	sid, _ := unix.Getsid(pid)
 	command := strings.Join(fields[1:], " ")
-	if len(command) > 60 {
-		command = command[:60] + "..."
-	}
 	return proc{pid: pid, ppid: ppid, sid: sid, command: command}, true
 }
 
@@ -464,24 +465,6 @@ func (e *env) project(t *testing.T, withProject bool) string {
 		}
 	}
 	return work
-}
-
-// The sandbox probes (make test-sandbox), run from here so that one target
-// covers every real launch: attended launches of a script under each
-// backend, the command broker among them. No agent, no cost.
-func TestSandboxProbes(t *testing.T) {
-	e := setup(t)
-	cmd := exec.Command("../run-probes.sh", backends()...)
-	cmd.Env = append(os.Environ(), "ATEAM="+e.ateam)
-	out, err := cmd.CombinedOutput()
-	text := string(out)
-	if i := strings.LastIndex(text, "== summary"); i >= 0 && err == nil {
-		text = text[i:]
-	}
-	t.Logf("%s", text)
-	if err != nil {
-		t.Errorf("the sandbox probes failed: %v", err)
-	}
 }
 
 // A real unattended agent under each backend: the sandbox holds for what

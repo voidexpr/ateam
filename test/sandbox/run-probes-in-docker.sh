@@ -16,7 +16,8 @@
 # Files are copied in with `docker cp`: host folders may not be shared
 # with the Docker machine.
 #
-# SANDBOX_PROBE_NET=0 skips the host checks.
+# SANDBOX_PROBE_NET=0 skips the host checks. SANDBOX_PROBE_MANY=1 also runs
+# the slow suite "many" (make test-sandbox-docker-many).
 
 set -euo pipefail
 
@@ -33,7 +34,7 @@ fi
 
 cid=$(docker create --cap-add=NET_ADMIN --cap-add=SYS_ADMIN \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-    -e SANDBOX_PROBE_NET="${SANDBOX_PROBE_NET:-1}" -e PROBE_BACKENDS="$BACKENDS" \
+    -e SANDBOX_PROBE_NET="${SANDBOX_PROBE_NET:-1}" -e SANDBOX_PROBE_MANY="${SANDBOX_PROBE_MANY:-0}" -e PROBE_BACKENDS="$BACKENDS" \
     "$IMAGE" sh /mnt/sandbox/in-docker.sh)
 trap 'docker rm -f "$cid" >/dev/null 2>&1' EXIT
 docker cp "$BINARY" "$cid:/mnt/ateam" >/dev/null

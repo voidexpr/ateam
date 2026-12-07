@@ -5,7 +5,7 @@ GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
 GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
 
-.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
+.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
 BUILD_TIME := $(shell python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)
 VERSION := $(shell cat VERSION 2>/dev/null || echo dev)
@@ -99,6 +99,11 @@ test-cli: build-binary
 test-sandbox: build-binary
 	./test/sandbox/run-probes.sh nono ateam-fence
 
+# The same with the suite "many": how many matched paths each backend
+# takes, in steps up to 5,000. Measured, not judged; minutes per backend.
+test-sandbox-many: build-binary
+	SANDBOX_PROBE_MANY=1 ./test/sandbox/run-probes.sh nono ateam-fence
+
 test-sandbox-nono: build-binary
 	./test/sandbox/run-probes.sh nono
 
@@ -109,6 +114,10 @@ test-sandbox-ateam-fence: build-binary
 # script). Runs from macOS and from an agent's sandbox.
 test-sandbox-docker: companion
 	./test/sandbox/run-probes-in-docker.sh build/ateam-linux-$(HOST_ARCH)
+
+# The same with the suite "many".
+test-sandbox-docker-many: companion
+	SANDBOX_PROBE_MANY=1 ./test/sandbox/run-probes-in-docker.sh build/ateam-linux-$(HOST_ARCH)
 
 # Real agent runs under each sandbox backend, with a cheap model (a few
 # cents): the sandbox holds for what the agent's shell tool runs, in and
@@ -138,7 +147,7 @@ test-probe: build-all
 # Every test target, the cheap ones first. Run from a plain terminal: the
 # sandbox targets cannot start inside an agent's sandbox. The live targets
 # call the API (a few cents).
-test-all: test test-cli test-sandbox test-sandbox-docker test-probe test-docker test-docker-live test-sandbox-live
+test-all: test test-cli test-sandbox-many test-sandbox-docker-many test-probe test-docker test-docker-live test-sandbox-live
 
 # Run docker integration tests inside Docker-in-Docker (no host impact).
 # Auto-detects a working buildx builder (falls back to plain docker build).
