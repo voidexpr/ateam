@@ -68,7 +68,7 @@ profile "dev" {
 	if err := os.WriteFile(filepath.Join(layer, "profiles", "dev.hcl"), []byte(hcl), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{"cat /etc/hosts @ unsandboxed"}}}
+	f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{read: readOwnBinary(t), outside: []string{"cat /etc/hosts @ unsandboxed"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ profile "dev" {
 		"a profile with no sandbox":     "true @ default",
 		"a profile that does not exist": "true @ no/such",
 	} {
-		f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{outside: []string{entry}}}
+		f := &launchFlags{profiles: []string{"dev"}, ruleFlags: ruleFlags{read: readOwnBinary(t), outside: []string{entry}}}
 		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil {
 			t.Errorf("%s (%q) must be refused when the launch is planned", name, entry)
 		}
@@ -193,6 +193,7 @@ func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
 	work := launchFixture(t)
 	shortHome(t)
 	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{
+		read:    readOwnBinary(t),
 		exclude: []string{"/etc/hosts"},
 		outside: []string{"hosts => cat /etc/hosts @ sandbox/ateam-fence/open,dev/go", "env * @ sandbox/ateam-fence/open,dev/go", "true @ unsandboxed"},
 	}}

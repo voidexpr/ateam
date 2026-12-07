@@ -21,13 +21,26 @@ func TestShimNames(t *testing.T) {
 	}
 }
 
+// readOwnBinary returns a read rule for this test binary, which the shims
+// of a launch link to: go test builds it in the temporary folder ($TMPDIR,
+// /var/folders/... on macOS), which the sandbox profiles do not make
+// readable.
+func readOwnBinary(t *testing.T) []string {
+	t.Helper()
+	own, err := ownExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{own}
+}
+
 // A launch with outside commands plans a shim folder beside its socket,
 // readable by the sandbox and first in the command's PATH; the folder and
 // its links are made when the broker starts, and removed with it.
 func TestShimsOfALaunch(t *testing.T) {
 	launchFixture(t)
 	layer := shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{outside: []string{"true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed", "./run.sh @ unsandboxed"}}}
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{read: readOwnBinary(t), outside: []string{"true @ unsandboxed", "notes => cat /etc/hosts @ unsandboxed", "./run.sh @ unsandboxed"}}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
