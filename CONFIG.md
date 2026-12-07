@@ -669,7 +669,7 @@ profile "cheap" {
 
 Use `--profile docker` to run in a fresh ateam-managed container, `--profile docker-exec` to exec into a user-managed long-lived container, or `--profile cheap` for cheaper runs. See `ateam cat --defaults` for the full list of built-in profiles.
 
-`agent_extra_args` lands last on the agent command line and `container_extra_args` on `docker run`. A nearer layer adds to either without re-listing it with `agent_extra_args_prepend` / `agent_extra_args_append` and `container_extra_args_prepend` / `container_extra_args_append`.
+`agent_extra_args` lands last on the agent command line (for `ateam chat`, before the arguments given after `--`) and `container_extra_args` on `docker run`. A nearer layer adds to either without re-listing it with `agent_extra_args_prepend` / `agent_extra_args_append` and `container_extra_args_prepend` / `container_extra_args_append`.
 
 For the resolution order when multiple profile selectors apply, see [Profile resolution order](#supervisor).
 

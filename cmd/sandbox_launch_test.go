@@ -67,6 +67,11 @@ func TestLaunchCommand(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"claude", "--model", "sonnet", "--continue"}) {
 		t.Errorf("chat with a model: %v, %v", got, err)
 	}
+	withArgs := &runtime.ProfileConfig{Name: "named", AgentExtraArgs: []string{"--name", "foobar"}}
+	got, err = launchCommand(modeChat, withArgs, ac, []string{"--continue"})
+	if err != nil || !slices.Equal(got, []string{"claude", "--name", "foobar", "--continue"}) {
+		t.Errorf("chat with agent_extra_args: %v, %v", got, err)
+	}
 	t.Setenv("SHELL", "/bin/zsh")
 	got, _ = launchCommand(modeShell, saved, ac, nil)
 	if !slices.Equal(got, []string{"/bin/zsh"}) {

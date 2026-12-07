@@ -458,7 +458,7 @@ docker run \
 Run an attended agent, a command or your shell with the access of a composed profile. See [CONFIG.md → Composable profiles](CONFIG.md#composable-profiles) for the profile fields and [ISOLATION.md → nono](ISOLATION.md#-nono-sandbox) for the sandbox.
 
 ```bash
-ateam chat  [flags] [-- AGENT_ARG...]        # the profile's agent, in this terminal
+ateam chat  [flags] [-- AGENT_ARG...]        # the profile's agent, in this terminal, after the profile's agent_extra_args
 ateam run   [flags] [-- COMMAND [ARG]...]    # a command
 ateam shell [flags]                          # $SHELL
 ```

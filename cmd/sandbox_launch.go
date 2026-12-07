@@ -315,6 +315,7 @@ func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.Age
 		if prof.Model != "" {
 			argv = append(argv, "--model", prof.Model)
 		}
+		argv = append(argv, prof.AgentExtraArgs...)
 		return append(argv, args...), nil
 	}
 	if len(prof.Command) > 0 {
