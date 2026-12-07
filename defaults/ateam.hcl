@@ -1631,6 +1631,9 @@ profile "dev/go" {
   write_filter = <<-EOF
     ~/go/pkg
     ~/{Library/Caches,.cache}/go-build
+    ~/{Library/Caches,.cache}/staticcheck
+    ~/{Library/Caches,.cache}/golangci-lint
+    ~/{Library/Caches,.cache}/gopls
   EOF
   domains = ["proxy.golang.org", "sum.golang.org", "vuln.go.dev", "golang.org", "storage.googleapis.com"]
 }
