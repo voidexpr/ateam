@@ -1,6 +1,6 @@
 # `ateam profile gen`: an agent writes a project's sandbox profile
 
-Status: design, decided with the owner 2026-12-07. Nothing here is built.
+Status: decided with the owner 2026-12-07. Built 2026-12-07 on branch `worktree-profile-gen` (steps 1, 2, 3, 5, 6). Step 4 skipped by the owner: medium effort and the $3.00 cap stay as they are. Run on minimon with Claude; Codex not run yet. See "As built" at the end.
 
 Before this: `ISOLATION.md` (the sandbox backends and the built-in profiles), `OUTSIDE_COMMANDS.md`, `cmd/profile.go` (`profile save`, `profile show`), `cmd/auto_setup.go` (an agent run that reads the project and prints its answer).
 
@@ -94,14 +94,7 @@ A new built-in profile. Also meant for its own use: auditing a code base that is
 // starting point: nothing else of the home is readable.
 profile "sandbox/ateam-fence/readonly" {
   use         = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
-  read_filter = <<-EOF
-    .
-    # secrets kept in a project
-    exclude ./**/.env
-    exclude ./**/.env.*
-    exclude ./**/*.pem
-    exclude ./**/*.key
-  EOF
+  read_filter = "."
 }
 ```
 
@@ -247,7 +240,7 @@ Claude first. Before the feature is closed:
 
 ## Steps
 
-1. `sandbox/ateam-fence/readonly` in `defaults/ateam.hcl`. Check with `ateam probe --start-sandbox`: nothing writable in the project, `.env` closed, no host but the API.
+1. `sandbox/ateam-fence/readonly` in `defaults/ateam.hcl`. Check with `ateam probe --start-sandbox`: nothing writable in the project, no host but the API.
 2. `cmd/profile_gen.go`: flags, the early file checks, the context (host facts, profile catalog, existing file), the run (the `auto-setup` pattern, scratch mode allowed), the checks, the write, `--probe`. The prompt file.
 3. Tests with the mock agent (`profile "test"`): extraction, load, flags held, attributes, lint, the existing-file table, `--dry-run`. `make test`, `make test-cli`.
 4. Real runs on three projects: minimon (Go, C, Docker), listmanager, a Node or Python project. Each at `--gen-profile` effort low and medium: compare the outputs (missed tools, unchecked paths), the cost and the time. Switch the default to low if the outputs match. Set `profile-gen`'s budget to about twice the most expensive run.
@@ -257,8 +250,7 @@ Claude first. Before the feature is closed:
 ## To check (not run yet)
 
 - A sandboxed run with nothing writable in the working folder: no code refuses it, not run.
-- WebSearch with only the API hosts open; WebFetch disabled by flag.
-- The wildcard excludes of `sandbox/ateam-fence/readonly` on a large repository: the walk limits (warning at 10,000 entries, error at 100,000) and whether `node_modules` or `.git` make a launch slow or refused.
+- WebSearch with only the API hosts open; WebFetch disabled by flag. Codex: `-c web_search=live` with only `agent/codex`'s hosts.
 - Paths of the other system (above).
 - `profile-gen`: medium against low effort, and the budget ($3.00 is a guess), in step 4.
 
@@ -275,3 +267,21 @@ Claude first. Before the feature is closed:
 ## To revisit when the work is done
 
 - `--gen-agent`: dropped because a profile's `agent_extra_args` belong to one agent. Revisit once `profile-gen/codex` exists: a `--gen-agent NAME` that picks `profile-gen/NAME`, or agent-specific arguments that do not travel with a profile (`agent_extra_args` per agent type).
+
+## As built (2026-12-07)
+
+Where the build differs from the design above, or adds to it:
+
+- `sandbox/ateam-fence/readonly` has no excludes of secret files in the project (`.env`, `*.pem`, `*.key`): dropped by the owner, secrets are not supposed to be in a project. The walk they cost at every launch drew a warning on ateam's own tree (42,000 entries, over 10,000), and the default limit (100,000) would refuse a project with a large `node_modules`.
+- `ateam probe --start-sandbox` now reads its own binary when the profile does not (a closed home: `sandbox/ateam-fence/project`, `readonly`), as a launch with outside commands does; an exclude over it still refuses. Before, it refused with a request to add `--read`, so `profile gen --probe` failed on every generated profile.
+- `profile-gen/codex`: `agent = "codex"`, `effort = "medium"`, `agent_extra_args = ["-c", "web_search=live"]`. `codex exec` has no `--search` (a TUI flag); the `web_search` config key takes `disabled`, `cached`, `indexed`, `live` (codex-cli 0.163.0, from its own error message). No `max_budget_usd`: Codex has no spend cap.
+- `-- AGENT_ARG...` is accepted, as for `profile save`: the generated profile's `agent_extra_args`, the only way `agent_extra_args` is allowed in the output.
+- The catalog given to the agent leaves out `sandbox/*` (the base is chosen on the command line and shown composed), `agent/*` (ateam adds them to every launch) and `profile-gen*`.
+- The lint also names a `*/native` profile in `use`.
+- The lint names every write include the agent added outside the project, not only those "no used profile already writes": an agent-written line is not one of a used profile's.
+- `--force` without `--out`, `--force` with `--print-only`, an `--out` not ending in `.hcl`, a profile file in `--profile`: refused before anything runs.
+- An existing `--out` file that does not parse is refused unless `--fresh`.
+- `--dry-run` prints the whole prompt, not the shortened one `exec --dry-run` prints: what ateam gathered is the point.
+- `TestBuiltinProfilesUnchangedByComposition` skips `profile-gen`: the first built-in profile without a `/` that is built on a sandbox profile on purpose.
+- Code: `cmd/profile_gen.go` (command, run, write), `cmd/profile_gen_check.go` (requirements, parse, checks, lint, extraction), `cmd/profile_gen_context.go` (prompt context, profile catalog, host facts). `saveProfile` shares `loadProfileFile`. The prompt: `defaults/prompts/profile_gen.prompt.md`.
+- Real runs, minimon, 2026-12-07, Claude with no model pinned: the first $0.89, 47 s, 5 turns (the CLI picked `claude-fable-5-2`); again with `--force` from the written file $0.23, 18 s, 2 turns (`claude-opus-5-5`). The second kept the notes, dropped the `~/go/bin` write after the prompt rule on folders of programs, and said so under Decisions. `ateam probe --start-sandbox` on the result: 0 RISK, 0 UNMET.

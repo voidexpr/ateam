@@ -156,6 +156,43 @@ func TestProbeStartSandboxRefusals(t *testing.T) {
 	}
 }
 
+// The checks of --start-sandbox are run by ateam inside the sandbox: a
+// profile that does not read its binary (a closed home) gets a read of
+// that one file; an exclude over it still refuses the probe.
+func TestProbeStartSandboxReadsAteam(t *testing.T) {
+	launchFixture(t)
+	real := ownExecutable
+	t.Cleanup(func() { ownExecutable = real })
+	t.Setenv("ATEAM_IN_SANDBOX", "")
+	place := func(path string) { ownExecutable = func() (string, error) { return path, nil } }
+
+	// Outside the home and the folders the backend reads on its own (the
+	// test's home is a temporary folder, which it may read).
+	outside := "/Users/nobody/tools/ateam"
+	place(outside)
+	o := &probeOptions{launch: launchFlags{profiles: []string{"sandbox/ateam-fence/project"}}}
+	plan, err := probeLaunchPlan(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(filepath.Dir(outside), "other")
+	if !plan.policy.Readable(outside) || plan.policy.Readable(beside) || !slices.Contains(o.launch.read, outside) {
+		t.Errorf("the binary alone must be read: binary %v, beside it %v, reads added %v", plan.policy.Readable(outside), plan.policy.Readable(beside), o.launch.read)
+	}
+
+	inHome := filepath.Join(os.Getenv("HOME"), "tools", "ateam")
+	place(inHome)
+	o = &probeOptions{launch: launchFlags{profiles: []string{"sandbox/ateam-fence/open"}}}
+	if _, err := probeLaunchPlan(o); err != nil || len(o.launch.read) > 0 {
+		t.Errorf("a profile that reads the home: %v, reads added %v", err, o.launch.read)
+	}
+
+	o = &probeOptions{launch: launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{exclude: []string{filepath.Dir(inHome)}}}}
+	if _, err := probeLaunchPlan(o); err == nil || !strings.Contains(err.Error(), "excludes the ateam binary") {
+		t.Errorf("an exclude over the binary: %v", err)
+	}
+}
+
 func TestProbePayloadRoundTrip(t *testing.T) {
 	launchFixture(t)
 	checks, err := probeChecks(probeEnvFor(t), nil, &probeOptions{}, nil, false)

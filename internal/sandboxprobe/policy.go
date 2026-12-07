@@ -136,29 +136,24 @@ func specific(p *sandboxpolicy.Policy) []sandboxpolicy.Rule {
 // specific.
 func coverPath(p *sandboxpolicy.Policy, path string) ([]Permission, string) {
 	real := sandboxpolicy.RealPath(path)
+	var expect []Permission
 	best, bestLen, why := -1, -1, ""
-	consider := func(level int, kind string, rules []sandboxpolicy.Rule) {
+	// rank decides between rules on one path: the lower wins. An exclude
+	// first, then a read-only path, then a write over a plain read (a
+	// writable path is readable too: `.` in both filters is writable).
+	consider := func(rank int, kind string, perms []Permission, rules []sandboxpolicy.Rule) {
 		for _, r := range rules {
 			covers := sandboxpolicy.Within(path, r.Path) || sandboxpolicy.Within(real, r.Path)
-			// At the same depth the closing rule wins: an exclude over a grant.
-			if covers && (len(r.Path) > bestLen || len(r.Path) == bestLen && level < best) {
-				best, bestLen, why = level, len(r.Path), ruleText(kind, r)
+			if covers && (len(r.Path) > bestLen || len(r.Path) == bestLen && rank < best) {
+				best, bestLen, why, expect = rank, len(r.Path), ruleText(kind, r), perms
 			}
 		}
 	}
-	consider(1, "readable", specific(p))
-	consider(2, "writable", p.Writable())
-	consider(1, "read-only", p.ReadOnly)
-	consider(0, "excluded", p.Exclude)
-	switch best {
-	case 0:
-		return expectExclude, why
-	case 1:
-		return expectRead, why
-	case 2:
-		return slices.Concat(expectRead, expectWrite), why
-	}
-	return nil, ""
+	consider(3, "readable", expectRead, specific(p))
+	consider(2, "writable", slices.Concat(expectRead, expectWrite), p.Writable())
+	consider(1, "read-only", expectRead, p.ReadOnly)
+	consider(0, "excluded", expectExclude, p.Exclude)
+	return expect, why
 }
 
 // coverNet expects a built-in connection to fail unless the policy lists

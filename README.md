@@ -69,6 +69,7 @@ Ateam handles the boring bits:
 A lot of work can now be offloaded, and ateam uses its own machinery to help maintain itself:
 
 - **`ateam auto-setup`**: an agent reads your project and decides which roles to enable, so you don't have to read the docs
+- **`ateam profile gen`**: an agent reads your project, read-only in a sandbox, and writes its sandbox profile (toolchains, caches, hosts, commands that run outside), with its reasons as comments
 - **`ateam report --auto-roles`**: dynamically picks which roles to run based on recent commits
 - **`ateam inspect --auto-debug`**: when an agent fails, another agent investigates the failure, proposes local fixes, and drafts a bug to file against ateam
 - **`scripts/ateam-run-all-managed.sh`**: runs a full quality pipeline and, on error, has an agent try to get it back on track
@@ -242,6 +243,10 @@ ateam probe --start-sandbox --profile sandbox/nono/open,dev/go
 # save how this project runs, then reuse it
 ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/some/other/dir
 ateam chat --profile myproject
+
+# or have an agent write it (it reads the project read-only, in a sandbox)
+ateam profile gen --out ../myproject.hcl
+ateam chat --profile ../myproject.hcl
 ```
 
 more at [COMMANDS.md](COMMANDS.md), [CONFIG.md](CONFIG.md) and [ISOLATION.md](ISOLATION.md)

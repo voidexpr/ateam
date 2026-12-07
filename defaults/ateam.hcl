@@ -1526,6 +1526,44 @@ profile "tools/ps" {
   outside_commands = ["ps * => /bin/ps @ unsandboxed"]
 }
 
+// The working folder readable, nothing writable, no host: to look at a
+// code base without changing it, one that is not trusted yet included.
+// On the closed starting point: nothing else of the home is readable. An
+// unattended run still writes its own folders (the agent's config, the
+// run's output) and reaches its agent's API: ateam adds them to every run.
+// `ateam profile gen` runs under it (profile "profile-gen").
+profile "sandbox/ateam-fence/readonly" {
+  use         = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
+  read_filter = "."
+}
+
+// The run of `ateam profile gen`: the project read-only, no host but the
+// agent's API, the agent's default model at medium effort. Declare a
+// profile "profile-gen" in ~/.ateam/ateam.hcl to change it for every run,
+// or pass --gen-profile. It must give a sandbox container.
+profile "profile-gen" {
+  use            = ["sandbox/ateam-fence/readonly"]
+  agent          = "claude"
+  effort         = "medium"
+  max_budget_usd = "3.00"
+  // WebFetch would need a host, which the sandbox does not open: disabled
+  // so the agent does not spend turns on it. Web search runs on the
+  // provider's side.
+  agent_extra_args = ["--disallowedTools", "WebFetch"]
+}
+
+// The same run with Codex: `ateam profile gen --gen-profile profile-gen/codex`.
+// No max_budget_usd: Codex has no spend cap.
+profile "profile-gen/codex" {
+  use    = ["sandbox/ateam-fence/readonly"]
+  agent  = "codex"
+  effort = "medium"
+  // Web search is off in `codex exec` unless asked for. It runs on
+  // OpenAI's side: no host to open. Accepted values (codex-cli 0.163):
+  // disabled, cached, indexed, live.
+  agent_extra_args = ["-c", "web_search=live"]
+}
+
 // What nearly everyone closes: unreadable. To reopen one path, a profile
 // that uses this one (or the command line, --read) writes
 // `override include PATH`.

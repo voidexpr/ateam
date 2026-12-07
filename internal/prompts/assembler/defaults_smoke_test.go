@@ -25,6 +25,7 @@ func TestDefaultsReachableViaAssembler(t *testing.T) {
 		"code_management.prompt.md",
 		"code_verify.prompt.md",
 		"auto_setup.prompt.md",
+		"profile_gen.prompt.md",
 		"exec_debug.prompt.md",
 		"report_auto_roles.prompt.md",
 	} {

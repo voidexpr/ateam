@@ -529,7 +529,7 @@ Nothing is started unless asked for, and the first line of the output says what 
 |------|-------------|
 | `PATH`... | Extra paths to check. |
 | `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | The launch flags of `run`. Alone they start nothing: the current environment is compared with what the profile asks for. |
-| `--start-sandbox` | Start the sandbox the profile describes and run the checks inside it. From a plain terminal: a sandbox does not start inside another. |
+| `--start-sandbox` | Start the sandbox the profile describes and run the checks inside it. From a plain terminal: a sandbox does not start inside another. The checks are run by ateam itself inside the sandbox: when the profile does not read the ateam binary (a closed home), that one file is read for the probe, and a line says so; an exclude over it refuses the probe. |
 | `--with ID` | Also run an active check, which starts something: `playwright-launch`, `docker-build`, `docker-build-expand-bind`. Repeatable, comma-separated. |
 | `--only LIST`, `--skip LIST` | Groups or check ids to run, or to leave out. Repeatable, comma-separated. |
 | `--list` | Print every group and check, whether it is on, and what an active one starts. Check nothing. |
@@ -582,6 +582,8 @@ ateam profile list
 ateam profile show [NAME|FILE]... [launch flags]
 ateam profile save NAME|FILE.hcl [launch flags] [--command "CMD"] [--name NAME] [--in-project] [--force] [-- AGENT_ARG...]
 ateam profile export [NAME|FILE]... --out DIR [--backend nono|ateam-fence]
+ateam profile gen [--out FILE.hcl] [--name NAME] [--force | --print-only] [--fresh] [launch flags] [--os darwin,linux] [--probe]
+                  [--gen-profile P] [--gen-model M] [--timeout D] [--pre-prompt TEXT] [--post-prompt TEXT] [--dry-run] [-- AGENT_ARG...]
 ```
 
 - `list`: every profile with its agent, container, `use` and rule count.
@@ -599,6 +601,28 @@ ateam chat --profile ../myproject.hcl
 ateam profile export myproject --out ~/sandboxes/myproject
 ~/sandboxes/myproject/run.sh make test
 ```
+
+#### `ateam profile gen`
+
+An agent reads the project in the current folder and writes its sandbox profile: the profiles it uses (`dev/go`...), the paths its tools read and write outside the project, the hosts they reach, the commands that run outside the sandbox. Meant to be run once per project, the file kept with the rest of your workspace configuration, outside the repository.
+
+```bash
+cd ~/projects/myproject
+ateam profile gen --out ../myproject.hcl                 # generate, print, write
+ateam chat --profile ../myproject.hcl
+ateam profile gen --out ../myproject.hcl --force         # again, from the last version
+ateam profile gen --out ../myproject.hcl --print-only    # again, without writing
+ateam profile gen --dry-run                              # the prompt, with what ateam gathered
+```
+
+- **Output**: the profile on stdout, everything else on stderr. `--out FILE.hcl` also writes it. The file starts with the agent's notes as `//` comments (Stack, Decisions, Not covered, Not verified), then the profile block, a reason on every line the agent added.
+- **An existing file**: refused before the agent starts, unless `--force` (replace it; a diff is printed on stderr) or `--print-only` (write nothing). Either way it is read back and given to the agent as the starting point; `--fresh` does not read it. A file with more than one profile is refused.
+- **The profile's content**: `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command`, `--agent`, `--model` and the arguments after `--` are the generated profile's, as for `save`: the agent keeps them and adds to them. When no profile given has a sandbox, `sandbox/ateam-fence/project` comes first. `--os` (default `darwin,linux`): the systems the paths are written for.
+- **Its name**: the project folder's name, or `--name`. A name another layer defines already is refused: the file would add to that profile.
+- **The generator's run**: `--gen-profile` (default `profile-gen`: the agent's default model at medium effort, $3.00 at most; `profile-gen/codex` for Codex), `--gen-model`, `--timeout`, `--pre-prompt`, `--post-prompt`. It must give a sandbox: `profile-gen` runs under `sandbox/ateam-fence/readonly`, the project readable, nothing writable, no host but the agent's API. Web search works (it runs on the provider's side), fetching a page does not.
+- **What ateam gives the agent**: the required content, the base composed (as `show` prints it), the profiles available, the previous file, and facts it gathers about this machine outside the sandbox and outside the project folder: the programs found in `PATH` with their versions, where Go, npm, uv and Docker keep their files, the variables that move them.
+- **Checks before anything is written**: the file holds one profile block and nothing else; it writes only `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands` (and `agent`, `model`, `agent_extra_args` when given); it holds what the command line asked for; it loads; a launch of it plans on this machine. A failure prints the agent's answer and writes nothing. A `WARNING` names each risky grant the agent added: an `override` line, a write outside the project, an include of `~` or `/`, an outside command `@ unsandboxed` or ending in `*`, a `*/open`, `*/native` or `agent/ateam` profile.
+- **Then**: it prints `ateam probe --start-sandbox --profile FILE`; `--probe` runs it.
 
 ### `ateam filter`
 

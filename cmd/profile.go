@@ -409,12 +409,8 @@ func saveProfile(target string, f *launchFlags) error {
 		return err
 	}
 	defer os.Remove(tmp)
-	cfg, err = runtime.LoadWithFiles(layers, []string{tmp})
-	if err != nil {
-		return fmt.Errorf("the profile does not load: %w", err)
-	}
-	if !slices.Contains(cfg.ProfilesDefinedIn(tmp), name) {
-		return fmt.Errorf("the profile %q did not load from %s", name, tmp)
+	if cfg, err = loadProfileFile(layers, tmp, name); err != nil {
+		return err
 	}
 	if file != "" {
 		warnProfileOverrides(cfg, tmp, dest)

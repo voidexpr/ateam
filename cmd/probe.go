@@ -298,18 +298,28 @@ func probeLaunchPlan(o *probeOptions) (*launchPlan, error) {
 	if in, source := container.IsInSandbox(); in {
 		fmt.Fprintf(os.Stderr, "ateam probe: this looks like a sandbox already (%s): a sandbox does not start inside another, the launch may fail\n", source)
 	}
-	exe, err := os.Executable()
+	real, err := ownExecutable()
 	if err != nil {
 		return nil, err
 	}
-	// The checks are run by ateam itself, inside the sandbox.
-	if real := sandboxpolicy.RealPath(exe); !plan.policy.Readable(real) {
-		return nil, fmt.Errorf("--start-sandbox: profile %s does not let a command read the ateam binary (%s), and the checks are run by ateam inside the sandbox: they could not start.\n"+
-			"Add --read %s, or measure this profile with test/sandbox/run-probes.sh, whose `native` suite needs no file of its own",
-			plan.prof.Name, real, real)
+	// The checks are run by ateam itself, inside the sandbox: where no rule
+	// reads the binary (a closed home), that one file is read for this
+	// probe, as a launch with outside commands does. An exclude over it is
+	// kept.
+	if !plan.policy.Readable(real) {
+		if rule, excluded := plan.policy.Excluded(real); excluded {
+			return nil, fmt.Errorf("--start-sandbox: profile %s excludes the ateam binary (%s, by %s in %s), and the checks are run by ateam inside the sandbox: they could not start.\n"+
+				"Add --read %s, or measure this profile with test/sandbox/run-probes.sh, whose `native` suite needs no file of its own",
+				plan.prof.Name, real, rule.Path, rule.Source, real)
+		}
+		fmt.Fprintf(os.Stderr, "ateam probe: the checks are run by ateam inside the sandbox: %s is read for this probe (--read), the profile does not read it\n", real)
+		o.launch.read = append(o.launch.read, real)
+		if plan, err = planLaunch(&o.launch, modeRun, []string{"probe"}); err != nil {
+			return nil, err
+		}
 	}
-	if plan.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux" && sandboxpolicy.Within(sandboxpolicy.RealPath(exe), "/tmp") {
-		return nil, fmt.Errorf("--start-sandbox: the ateam binary %s is under /tmp, which is private inside ateam-fence on Linux: the checks could not start there; run ateam from another folder", exe)
+	if plan.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux" && sandboxpolicy.Within(real, "/tmp") {
+		return nil, fmt.Errorf("--start-sandbox: the ateam binary %s is under /tmp, which is private inside ateam-fence on Linux: the checks could not start there; run ateam from another folder", real)
 	}
 	return plan, nil
 }

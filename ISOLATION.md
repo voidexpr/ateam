@@ -103,6 +103,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `sandbox/nono` | The closed starting point, the same as `sandbox/ateam-fence`: `sandbox/nono/native` and the rule `exclude /`. Reading is closed by default, nothing is writable by a rule of ateam's, and nono opens what a program needs to run. To start a tuned profile from |
 | `sandbox/nono/project` | The minimum a project needs, the same as `sandbox/ateam-fence/project`: `sandbox/nono`, the working folder readable and writable, git's configuration readable. Nothing else of the home. The files the global git configuration includes are readable with it, as exact paths listed at launch (never a repository's configuration, never a write). The agent's own files come from `agent/claude` or `agent/codex`, a toolchain's from `dev/*`. See [CONFIG.md → `project`](CONFIG.md#project) |
 | `sandbox/nono/open` | `sandbox/nono`, `sandbox/secrets` and `sandbox/private-files`, the home readable (`read_filter = "~"`) and the working folder writable (`write_filter = "."`) |
+| `sandbox/ateam-fence/readonly` | `sandbox/ateam-fence`, `sandbox/secrets` and `sandbox/private-files`, the working folder readable, nothing writable, no host. To look at a code base without changing it, one not trusted yet included: `ateam exec "audit this repository" --profile sandbox/ateam-fence/readonly`. An unattended run still writes its own folders and reaches its agent's API. `ateam profile gen` runs under it |
 | `sandbox/secrets` | Keys, credentials, shell histories, app data that holds logins: unreadable. Also external volumes, the folders of terminal multiplexers, and on Linux the sockets that control the machine (`/run/user`, Docker, containerd, podman, D-Bus) |
 | `sandbox/private-files` | Personal content: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders, mail, messages and calendars: unreadable. To set your own list, declare this profile in `~/.ateam/ateam.hcl` |
 | `agent/claude`, `agent/codex` | The agent's own files and API hosts. Added automatically for the agent a launch runs |
@@ -124,6 +125,13 @@ ateam run  --profile myproject -- make test
 ```
 
 `profile save` writes `profiles/myproject.hcl` in the user's ateam directory, which a sandboxed command cannot reach: a session cannot widen its own next launch. Hand-written files work the same (`--profile ./myproject.hcl`).
+
+Or have an agent write it: `ateam profile gen` reads the project under `sandbox/ateam-fence/readonly` (the project read-only, web search only) and writes a profile on `sandbox/ateam-fence/project`, with its reasons as comments. Review it before use. See [COMMANDS.md → `ateam profile gen`](COMMANDS.md#ateam-profile-gen).
+
+```bash
+cd ~/projects/myproject && ateam profile gen --out ../myproject.hcl
+ateam chat --profile ../myproject.hcl
+```
 
 ### Seeing what a profile does
 

@@ -17,6 +17,36 @@ import (
 	"github.com/ateam/internal/sandboxpolicy"
 )
 
+// Between rules on one path the probe expects what a launch gets: the
+// working folder in both filters is writable, a read-only path inside it
+// is read-only, an exclude closes. A path under the working folder (the
+// project's .claude) follows the folder.
+func TestCoverPathSamePath(t *testing.T) {
+	work := "/home/u/work"
+	rule := func(path string) sandboxpolicy.Rule { return sandboxpolicy.Rule{Path: path, Source: "p"} }
+	p := &sandboxpolicy.Policy{
+		Home:     "/home/u",
+		Read:     []sandboxpolicy.Rule{rule(work), rule(work + "/hooks"), rule(work + "/gone")},
+		Write:    []sandboxpolicy.Rule{rule(work)},
+		ReadOnly: []sandboxpolicy.Rule{rule(work + "/hooks")},
+		Exclude:  []sandboxpolicy.Rule{rule(work + "/gone")},
+	}
+	for path, want := range map[string]string{
+		work + "/.claude": "writable",
+		work:              "writable",
+		work + "/hooks":   "read-only",
+		work + "/gone":    "excludes",
+	} {
+		expect, why := coverPath(p, path)
+		if !strings.Contains(why, want) {
+			t.Errorf("%s: %q, want %q", path, why, want)
+		}
+		if want == "writable" && !slices.Contains(expect, Write) {
+			t.Errorf("%s: expects %v, want write among them", path, expect)
+		}
+	}
+}
+
 // scratch returns an Env for a scratch home with a working folder in it.
 // File permissions do not bind root: the tests that rely on them skip.
 func scratch(t *testing.T) Env {

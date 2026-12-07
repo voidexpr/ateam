@@ -243,6 +243,9 @@ func TestBuiltinProfilesUnchangedByComposition(t *testing.T) {
 		if strings.Contains(name, "/") {
 			continue // the composable sandbox profiles, checked below
 		}
+		if name == "profile-gen" {
+			continue // the run of `ateam profile gen`: built on a sandbox profile on purpose
+		}
 		if p.Agent == "" || p.Container == "" {
 			t.Errorf("built-in profile %q lost its agent or container", name)
 		}
