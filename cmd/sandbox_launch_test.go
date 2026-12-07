@@ -174,6 +174,35 @@ func TestSaveProfileRoundTrip(t *testing.T) {
 	}
 }
 
+// A chat command line saved to a file: its model and the agent's
+// arguments come back when chat loads the file.
+func TestSaveProfileToFile(t *testing.T) {
+	launchFixture(t)
+	f := &launchFlags{profiles: []string{"sandbox/nono/open"}, model: "opus", agentArgs: []string{"--name", "foobar"}}
+	if err := saveProfile("sub/mine.hcl", f); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join("sub", "mine.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `profile "mine" {`) {
+		t.Errorf("the profile is not named after its file:\n%s", data)
+	}
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sub/mine.hcl"}}, modeChat, []string{"--continue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"claude", "--model", "opus", "--name", "foobar", "--continue"}; !slices.Equal(plan.argv, want) {
+		t.Errorf("argv %v, want %v", plan.argv, want)
+	}
+	profileSaveProject = true
+	defer func() { profileSaveProject = false }()
+	if err := saveProfile("other.hcl", f); err == nil {
+		t.Error("--in-project with a file target must be refused")
+	}
+}
+
 func TestRunGuardedReportsHookChanges(t *testing.T) {
 	work := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(work, ".git", "hooks"), 0o755); err != nil {

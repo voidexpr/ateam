@@ -33,7 +33,10 @@ type launchFlags struct {
 	agent   string
 	model   string
 	command string
-	dryRun  bool
+	// agentArgs are the agent's arguments a saved profile keeps, as its
+	// agent_extra_args: `ateam profile save NAME -- ARG...`.
+	agentArgs []string
+	dryRun    bool
 	// backend replaces the profile's container with a sandbox backend, by
 	// its container name: `ateam profile export --backend`.
 	backend string
@@ -234,6 +237,7 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 	if f.command != "" {
 		extra.Command = strings.Fields(f.command)
 	}
+	extra.AgentExtraArgs = f.agentArgs
 	composed, err := cfg.ComposeProfiles(names, extra)
 	return cfg, composed, files, err
 }

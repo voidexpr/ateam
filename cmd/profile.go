@@ -226,22 +226,36 @@ func printCombinedFilters(w io.Writer, cfg *runtime.Config, p *runtime.ProfileCo
 }
 
 var profileSaveCmd = &cobra.Command{
-	Use:   "save NAME",
+	Use:   "save NAME|FILE.hcl [flags] [-- AGENT_ARG...]",
 	Short: "Save a profile built from flags",
 	Long: `Write a profile that uses the profiles given with --profile and adds the
-paths, domains and command given. Nothing is launched. A path flag becomes
+agent, model, paths, domains and command given, and the agent's arguments
+after -- as its agent_extra_args. Nothing is launched. A path flag becomes
 a line of the profile's read_filter or write_filter, with its absolute
 path: an override line when it replaces a rule of the profiles used.
 
 The file goes to the user's ateam directory (profiles/NAME.hcl), which a
 sandboxed command cannot reach, or with --in-project to the project's
-.ateam/profiles/.
+.ateam/profiles/. A target ending in .hcl is the file itself, its profile
+named after the file: load it with --profile FILE.hcl.
 
-Example:
+Replace "chat" in a chat command line with "profile save TARGET" to save it:
   ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
-  ateam chat --profile myproject`,
-	Args: cobra.ExactArgs(1),
+  ateam chat --profile myproject
+  ateam profile save ../myproject.hcl --profile sandbox/nono/open,dev/go -- --name foobar
+  ateam chat --profile ../myproject.hcl`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		dash := cmd.ArgsLenAtDash()
+		if dash == -1 {
+			return cobra.ExactArgs(1)(cmd, args)
+		}
+		if dash != 1 {
+			return fmt.Errorf("save takes one NAME or FILE.hcl, then the agent's arguments after --")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		profileSaveFlags.agentArgs = args[1:]
 		return saveProfile(args[0], &profileSaveFlags)
 	},
 }
@@ -287,13 +301,18 @@ func filterLines(flags []sandboxpolicy.AppliedFlag) (read, write []string) {
 
 // profileHCL renders one profile block from launch flags. flags are the
 // path flags as the filters of the launch resolved them.
-func profileHCL(name string, f *launchFlags, flags []sandboxpolicy.AppliedFlag) string {
+func profileHCL(name, ref string, f *launchFlags, flags []sandboxpolicy.AppliedFlag) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "// Saved by `ateam profile save`. Edit freely: see `ateam profile show %s`.\n", name)
+	fmt.Fprintf(&b, "// Saved by `ateam profile save`. Edit freely: see `ateam profile show %s`.\n", ref)
 	fmt.Fprintf(&b, "profile %s {\n", strconv.Quote(name))
 	attr := func(key string, items []string) {
 		if len(items) > 0 {
 			fmt.Fprintf(&b, "  %-7s = %s\n", key, hclList(items))
+		}
+	}
+	scalar := func(key, value string) {
+		if value != "" {
+			fmt.Fprintf(&b, "  %-7s = %s\n", key, strconv.Quote(value))
 		}
 	}
 	filter := func(key string, lines []string) {
@@ -302,6 +321,9 @@ func profileHCL(name string, f *launchFlags, flags []sandboxpolicy.AppliedFlag) 
 		}
 	}
 	attr("use", f.profiles)
+	scalar("agent", f.agent)
+	scalar("model", f.model)
+	attr("agent_extra_args", f.agentArgs)
 	read, write := filterLines(flags)
 	filter("read_filter", read)
 	filter("write_filter", write)
@@ -314,7 +336,21 @@ func profileHCL(name string, f *launchFlags, flags []sandboxpolicy.AppliedFlag) 
 	return b.String()
 }
 
-func saveProfile(name string, f *launchFlags) error {
+// saveProfile writes the profile of a launch's flags to target: a profile
+// name, saved under a layer's profiles/, or a FILE.hcl, the profile named
+// after the file.
+func saveProfile(target string, f *launchFlags) error {
+	name, file := target, ""
+	if strings.HasSuffix(target, ".hcl") {
+		if profileSaveProject {
+			return fmt.Errorf("--in-project saves by name, not to a file: %s", target)
+		}
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return err
+		}
+		name, file = strings.TrimSuffix(filepath.Base(abs), ".hcl"), abs
+	}
 	if name == "" || strings.ContainsAny(name, " \t\n\"") {
 		return fmt.Errorf("profile name %q: no spaces or quotes", name)
 	}
@@ -348,7 +384,10 @@ func saveProfile(name string, f *launchFlags) error {
 		}
 		dir = filepath.Join(projectDir, runtime.ProfilesSubdir)
 	}
-	dest := filepath.Join(dir, strings.ReplaceAll(name, "/", "_")+".hcl")
+	dest, ref := filepath.Join(dir, strings.ReplaceAll(name, "/", "_")+".hcl"), name
+	if file != "" {
+		dir, dest, ref = filepath.Dir(file), file, file
+	}
 	if _, err := os.Stat(dest); err == nil && !profileSaveForce {
 		return fmt.Errorf("%s exists; --force replaces it", dest)
 	}
@@ -358,7 +397,7 @@ func saveProfile(name string, f *launchFlags) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, []byte(profileHCL(name, f, filters.Flags)), 0o600); err != nil {
+	if err := os.WriteFile(tmp, []byte(profileHCL(name, ref, f, filters.Flags)), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(tmp)

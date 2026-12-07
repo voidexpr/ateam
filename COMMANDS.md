@@ -580,13 +580,13 @@ On a remote host or in a container, copy the Linux binary (`build/ateam-linux-<a
 ```bash
 ateam profile list
 ateam profile show [NAME|FILE]... [launch flags]
-ateam profile save NAME [launch flags] [--command "CMD"] [--in-project] [--force]
+ateam profile save NAME|FILE.hcl [launch flags] [--command "CMD"] [--in-project] [--force] [-- AGENT_ARG...]
 ateam profile export [NAME|FILE]... --out DIR [--backend nono|ateam-fence]
 ```
 
 - `list`: every profile with its agent, container, `use` and rule count.
 - `show`: the composed result, each value with the profile it comes from; the read and the write filter combined from every profile used, each rule as written with the profile it is written in (the lines are filter syntax, `./` being the folder printed in the heading); then the launch summary: the rules as the sandbox backend gets them, each wildcard rule with the paths it matched now, the path flags, the rules an override replaced and the warnings of the filters. Takes the same flags as a launch. The filters are also printed for a profile no sandbox runs.
-- `save`: writes `profiles/NAME.hcl` in the user's ateam directory, which a sandboxed command cannot reach (`--in-project`: the project's `.ateam/profiles/`). The profile uses the `--profile` names and adds the paths, domains and command given. A path flag becomes a line of `read_filter` or `write_filter`, with its absolute path (`~/` under the home): an `override` line when it replaces a rule of the profiles used, a plain rule otherwise. Nothing is launched; an existing file needs `--force`.
+- `save`: writes `profiles/NAME.hcl` in the user's ateam directory, which a sandboxed command cannot reach (`--in-project`: the project's `.ateam/profiles/`). A target ending in `.hcl` is the file itself, its profile named after the file (`../myproject.hcl` holds `profile "myproject"`), to load with `--profile ../myproject.hcl`. The profile uses the `--profile` names and adds the agent, model, paths, domains and command given, and the arguments after `--` as its `agent_extra_args`: replacing `chat` in a `chat` command line with `profile save TARGET` saves that launch. A path flag becomes a line of `read_filter` or `write_filter`, with its absolute path (`~/` under the home): an `override` line when it replaces a rule of the profiles used, a plain rule otherwise. Nothing is launched; an existing file needs `--force`.
 - `export`: writes the backend's own config (`profile.json` for nono, `fence.json` for ateam-fence; `--backend` picks another backend than the profile's), `run.sh` with the command line, and `RULES.md` listing every rule and its origin, and prints the command line. The files do not reference ateam: use them to troubleshoot, to reach a backend feature ateam does not expose, or to run ateam itself under rules you edited. A wildcard rule is written as the paths it matched at that moment (`RULES.md` and the command's output say so): export again after the tree changes.
 
 ```bash
@@ -594,6 +594,8 @@ ateam profile show sandbox/ateam-fence/open                    # the built-in ru
 ateam profile show sandbox/nono/open dev/go --read ~/.ssh/config
 ateam profile save myproject --profile sandbox/nono/open,dev/go --write ~/SyncDatabox/dotfiles
 ateam chat --profile myproject
+ateam profile save ../myproject.hcl --profile sandbox/ateam-fence/project,dev/go -- --name foobar
+ateam chat --profile ../myproject.hcl
 ateam profile export myproject --out ~/sandboxes/myproject
 ~/sandboxes/myproject/run.sh make test
 ```
