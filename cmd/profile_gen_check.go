@@ -371,6 +371,26 @@ func loadProfileFile(layers []string, file, name string) (*runtime.Config, error
 	return cfg, nil
 }
 
+// genAgentError reports an answer in which the agent says it could not
+// work (the prompt asks for `ERROR: what failed`), with that reason. An
+// answer that holds a profile block is not one.
+func genAgentError(output string) (string, bool) {
+	reason := ""
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "profile ") {
+			return "", false
+		}
+		if rest, ok := strings.CutPrefix(line, "ERROR:"); ok && reason == "" {
+			reason = strings.TrimSpace(rest)
+			if reason == "" {
+				reason = "no reason given"
+			}
+		}
+	}
+	return reason, reason != ""
+}
+
 // extractGenFile takes the file out of the agent's final message: the
 // fenced block when it wrapped one, from the first comment or profile
 // line to the profile block's closing brace.

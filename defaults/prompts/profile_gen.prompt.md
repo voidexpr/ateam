@@ -8,6 +8,7 @@ You write an ateam sandbox profile for the project in the current folder. The ow
 - Nothing else of the home is readable: the facts ateam gathered about this machine are given below.
 - No host is reachable but your own API. Web search works: use it to check where a tool keeps its caches, settings and state on each system. Fetching a page does not work.
 - Do not run builds, tests or installs: they would fail here, and they are not needed. Reading files is enough.
+- If you cannot read the project's files (every read or command fails), do not guess: your final message is only `ERROR: ` followed by what failed. ateam then writes nothing.
 
 ## What to find
 

@@ -307,7 +307,14 @@ func runProfileGen(o *profileGenOptions) error {
 	result := *res.Summary
 	printExecSummary(result)
 	if result.Err != nil {
+		// Why the agent stopped is in its own output, as `exec` shows it.
+		if data, err := os.ReadFile(result.StderrFilePath); err == nil && len(data) > 0 {
+			fmt.Fprintf(os.Stderr, "\nateam: profile gen: the agent's stderr (%s):\n%s", result.StderrFilePath, data)
+		}
 		return &ExitError{Code: result.ExitCode}
+	}
+	if reason, failed := genAgentError(result.Output); failed {
+		return fmt.Errorf("the agent could not read the project, nothing written: %s", reason)
 	}
 	return o.finish(extractGenFile(result.Output), req, layers, target)
 }

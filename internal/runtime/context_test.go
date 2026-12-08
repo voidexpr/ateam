@@ -27,7 +27,9 @@ func TestContextBlocksInDefaults(t *testing.T) {
 	if out := cfg.ForContext(codex, false); !slices.Contains(out.Args, "--skip-git-repo-check") {
 		t.Errorf("codex outside: %v", out.Args)
 	}
-	if in := cfg.ForContext(codex, true); slices.Contains(in.Args, "--skip-git-repo-check") {
+	// Inside, codex must not start its own sandbox: it cannot nest in an
+	// ateam sandbox, and without --sandbox codex exec starts a read-only one.
+	if in := cfg.ForContext(codex, true); !slices.Contains(in.Args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(in.Args, "--sandbox") {
 		t.Errorf("codex inside: %v", in.Args)
 	}
 	tmux := cfg.Agents["codex-tmux"]

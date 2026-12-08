@@ -596,7 +596,7 @@ agent "claude-with-sandbox" {
 }
 ```
 
-The `codex` agent similarly adapts: `--sandbox workspace-write` sits in its `outside_container` block and is omitted inside containers. See [CONFIG.md → Agents](CONFIG.md#agents) for what the blocks accept.
+The `codex` agent similarly adapts: `--sandbox workspace-write` sits in its `outside_container` block, and inside a container or an ateam sandbox it gets `--dangerously-bypass-approvals-and-sandbox` instead. Without a `--sandbox` flag `codex exec` still starts its default read-only sandbox, which cannot start inside an ateam sandbox (Seatbelt does not nest). See [CONFIG.md → Agents](CONFIG.md#agents) for what the blocks accept.
 
 ## Secrets
 

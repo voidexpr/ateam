@@ -23,6 +23,22 @@ func TestExtractGenFile(t *testing.T) {
 	}
 }
 
+func TestGenAgentError(t *testing.T) {
+	for output, want := range map[string]string{
+		"ERROR: every read fails: sandbox_apply: Operation not permitted": "every read fails: sandbox_apply: Operation not permitted",
+		"I could not read the files.\n\nERROR: no file readable\n":        "no file readable",
+		"ERROR:":                       "no reason given",
+		"// # p\nprofile \"p\" {\n}\n": "",
+		"// ERROR: in a note\nprofile \"p\" {\n}\n":    "",
+		"ERROR: first\nprofile \"p\" {\n  use = []\n}": "",
+	} {
+		reason, failed := genAgentError(output)
+		if reason != want || failed != (want != "") {
+			t.Errorf("genAgentError(%q) = %q, %v; want %q", output, reason, failed, want)
+		}
+	}
+}
+
 func TestFilterLineKey(t *testing.T) {
 	for line, want := range map[string]string{
 		"~/x":                                  "include ~/x",

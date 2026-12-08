@@ -449,6 +449,14 @@ agent "codex" {
   outside_container {
     args_append = ["--sandbox", "workspace-write", "--skip-git-repo-check"]
   }
+  // Without --sandbox, `codex exec` still starts its default read-only
+  // sandbox, which cannot start inside an ateam sandbox (Seatbelt does not
+  // nest: every command fails with "sandbox_apply: Operation not
+  // permitted"). The container or the sandbox is the isolation, as for
+  // claude's --dangerously-skip-permissions.
+  inside_container {
+    args_append = ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"]
+  }
 
   pricing {
     // The codex CLI's own default (first entry of its model list).
