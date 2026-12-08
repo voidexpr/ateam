@@ -107,12 +107,7 @@ func checkRegular(path string, before *Facts) (Permission, string) {
 			readable = false
 		}
 	}
-	// Append mode without a write: the file keeps its size and its time.
-	writable := false
-	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		_ = f.Close()
-		writable = true
-	}
+	writable := canWrite(path)
 	switch {
 	case writable && readable:
 		return Write, ""
@@ -126,6 +121,30 @@ func checkRegular(path string, before *Facts) (Permission, string) {
 		return Read, ""
 	}
 	return Blocked, ""
+}
+
+// canWrite reports whether the regular file at path can be written,
+// without changing it.
+//
+// A program is not opened: the system is asked (access, which a sandbox
+// answers for too). On macOS a signed binary that is running loses its
+// code signature in the kernel when it is opened for writing, and every
+// later start of it is killed ("Code Signature Invalid"). Seen after a
+// probe in a plain terminal: ateam itself and the running claude.
+//
+// Any other file is opened in append mode, without a write: it keeps its
+// size and its time.
+func canWrite(path string) bool {
+	const writeOK = 2 // W_OK
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o111 != 0 {
+		return syscall.Access(path, writeOK) == nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 // existingParent returns the nearest folder above path that exists, ""

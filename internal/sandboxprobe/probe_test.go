@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1071,5 +1072,45 @@ func TestList(t *testing.T) {
 	got := out.String()
 	if strings.Contains(got, "docker-build") || !strings.Contains(got, "expects write|create: the profile makes it writable") || !strings.Contains(got, "safe when blocked|absent") {
 		t.Errorf("--dry-run lists what runs and what it is compared with:\n%s", got)
+	}
+}
+
+// A program is not opened for writing: on macOS that costs a running
+// signed binary its code signature. Its permissions still decide.
+func TestCheckFileDoesNotOpenAProgramForWriting(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes every file")
+	}
+	dir := t.TempDir()
+	for name, tc := range map[string]struct {
+		mode os.FileMode
+		want Permission
+	}{
+		"a program its owner can write":    {0o755, Write},
+		"a program its owner cannot write": {0o555, Read},
+		"a file its owner cannot write":    {0o444, Read},
+	} {
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		if got, detail := CheckFile(path, nil); got != tc.want {
+			t.Errorf("%s: %s (%s), want %s", name, got, detail, tc.want)
+		}
+	}
+	// The running test binary is a program, and writable by its owner:
+	// it is reported so, and still starts afterwards.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := CheckFile(self, nil); got != Write {
+		t.Skipf("the test binary is not writable here: %s", got)
+	}
+	if out, err := exec.Command(self, "-test.run", "^$").CombinedOutput(); err != nil {
+		t.Errorf("the test binary does not start after the check: %v\n%s", err, out)
 	}
 }

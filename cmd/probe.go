@@ -437,7 +437,10 @@ func probeCommand(plan *launchPlan, payload probePayload) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	exe, err := os.Executable()
+	// By where it really is, the path made readable above: through a link
+	// (~/projects kept in a synced folder) the name leads nowhere inside a
+	// sandbox that does not read the link's folder.
+	exe, err := ownExecutable()
 	if err != nil {
 		return nil, err
 	}
