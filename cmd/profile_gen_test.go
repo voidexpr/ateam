@@ -136,6 +136,9 @@ func writeGen(t *testing.T, answer string) string {
 
 func TestCheckGenerated(t *testing.T) {
 	work := launchFixture(t)
+	// The profiles under test have outside commands: the broker's socket
+	// needs a short path, which a test's temporary folder may not give.
+	shortHome(t)
 	layers := envLayers(nil)
 	f := &launchFlags{profiles: []string{"dev/go"}, ruleFlags: ruleFlags{domains: []string{"example.com"}, outside: []string{"make release @ unsandboxed"}}}
 	req, err := genRequirements(f, "myproj", layers, work)
