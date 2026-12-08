@@ -77,7 +77,7 @@ func TestOutsideCommandForRealInDockerRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := planOutsideBroker(cfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, "p")
+	o, _, err := planOutsideBroker(cfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ profile "inbox" {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := planOutsideBroker(cfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, "p")
+	o, _, err := planOutsideBroker(cfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
