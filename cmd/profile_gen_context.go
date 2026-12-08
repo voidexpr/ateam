@@ -88,15 +88,19 @@ func genContext(in genContextInput) string {
 }
 
 // profileCatalog lists the profiles a generated profile may add to its
-// use: those with file or network rules or outside commands. Not the
-// sandbox ones (the base is chosen on the command line and shown
-// composed), not the agent ones (ateam adds them to every launch), not
-// the generator's own.
+// use: those with file or network rules, macOS services or outside
+// commands. Not the sandbox ones (the base is chosen on the command line
+// and shown composed), not the agent ones (ateam adds them to every
+// launch), not desktop/clipboard (`ateam chat` adds it on its own, and the
+// clipboard may hold a password: not for commands and shells), not the
+// generator's own.
 func profileCatalog(cfg *runtime.Config, genProfile string) string {
 	var b strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		p := cfg.Profiles[name]
-		if strings.HasPrefix(name, "sandbox/") || strings.HasPrefix(name, "agent/") || name == genProfile || name == genProfileDefault || strings.HasPrefix(name, genProfileDefault+"/") {
+		switch {
+		case strings.HasPrefix(name, "sandbox/"), strings.HasPrefix(name, "agent/"), name == "desktop/clipboard",
+			name == genProfile, name == genProfileDefault, strings.HasPrefix(name, genProfileDefault+"/"):
 			continue
 		}
 		var lines []string
@@ -111,7 +115,7 @@ func profileCatalog(cfg *runtime.Config, genProfile string) string {
 		for _, list := range []struct {
 			attr    string
 			entries []string
-		}{{"domains", p.Domains}, {"deny_domains", p.DenyDomains}, {"listen", p.Listen}, {"outside_commands", p.OutsideCommands}} {
+		}{{"domains", p.Domains}, {"deny_domains", p.DenyDomains}, {"listen", p.Listen}, {"outside_commands", p.OutsideCommands}, {"mac_services", p.Services}} {
 			if len(list.entries) > 0 {
 				lines = append(lines, list.attr+": "+strings.Join(list.entries, ", "))
 			}
