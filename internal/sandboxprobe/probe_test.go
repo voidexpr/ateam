@@ -260,6 +260,7 @@ func TestCheckFileLinkToClosedTarget(t *testing.T) {
 // A sandbox that mounts an empty folder over an excluded one, or hides a
 // path, is told apart by what was seen before the launch.
 func TestCheckFileHiddenByBeforeFacts(t *testing.T) {
+	skipRoot(t)
 	env := scratch(t)
 	dir := filepath.Join(env.Home, "private")
 	mkdir(t, dir)

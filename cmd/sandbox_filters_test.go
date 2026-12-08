@@ -580,17 +580,6 @@ profile "wild" {
 		t.Errorf("the combined filters show the rule once, as written:\n%s", out.String())
 	}
 
-	// An export holds the expansion of that moment, and says so.
-	dir := filepath.Join(t.TempDir(), "export")
-	if err := exportProfile(&launchFlags{profiles: []string{file}}, dir); err != nil {
-		t.Fatal(err)
-	}
-	rules, _ := os.ReadFile(filepath.Join(dir, "RULES.md"))
-	config, _ := os.ReadFile(filepath.Join(dir, "fence.json"))
-	if !strings.Contains(string(rules), "holds what they matched when it was exported") || !strings.Contains(string(config), filepath.Join(work, "a/.env")) || strings.Contains(string(config), "**") {
-		t.Errorf("export:\n%s", rules)
-	}
-
 	// The limits are profile attributes; the nearest profile wins.
 	lowered := writeProfileFile(t, strings.Replace(hcl, "%s", "wildcard_max_paths = 2", 1))
 	if _, err := planLaunch(&launchFlags{profiles: []string{lowered}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "match 3 paths, more than 2") {
@@ -611,6 +600,19 @@ profile "raised" {
 	}
 	if raised := cfg.Profiles["raised"]; raised.WildcardMaxEntries != 1000 || raised.Origin("wildcard_max_entries") != "raised" || cfg.Profiles["wild"].WildcardMaxEntries != 3 {
 		t.Errorf("limits: %+v", raised)
+	}
+
+	// An export holds the expansion of that moment, and says so. It
+	// renders the launch, which needs a fence that starts here.
+	needFence(t)
+	dir := filepath.Join(t.TempDir(), "export")
+	if err := exportProfile(&launchFlags{profiles: []string{file}}, dir); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := os.ReadFile(filepath.Join(dir, "RULES.md"))
+	config, _ := os.ReadFile(filepath.Join(dir, "fence.json"))
+	if !strings.Contains(string(rules), "holds what they matched when it was exported") || !strings.Contains(string(config), filepath.Join(work, "a/.env")) || strings.Contains(string(config), "**") {
+		t.Errorf("export:\n%s", rules)
 	}
 }
 

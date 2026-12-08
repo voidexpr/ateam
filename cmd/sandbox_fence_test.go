@@ -28,7 +28,7 @@ func needFence(t *testing.T) {
 // it would be a rule dropped. The profile is only generated here, not run.
 func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
+		t.Skip("the Seatbelt profile is macOS's")
 	}
 	work := launchFixture(t)
 	home := os.Getenv("HOME")
@@ -112,9 +112,7 @@ func fenceProfileOf(t *testing.T, wrapped string) string {
 // folder) is denied where it really is: the check before a launch must not
 // take the link's own spelling for an open path.
 func TestFenceCheckFollowsLinks(t *testing.T) {
-	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
-	}
+	needFence(t)
 	launchFixture(t)
 	home := os.Getenv("HOME")
 	real := filepath.Join(home, "synced", ".claude")

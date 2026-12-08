@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -183,8 +184,18 @@ func TestProbeStartSandboxReadsAteam(t *testing.T) {
 	inHome := filepath.Join(os.Getenv("HOME"), "tools", "ateam")
 	place(inHome)
 	o = &probeOptions{launch: launchFlags{profiles: []string{"sandbox/ateam-fence/open"}}}
-	if _, err := probeLaunchPlan(o); err != nil || len(o.launch.read) > 0 {
-		t.Errorf("a profile that reads the home: %v, reads added %v", err, o.launch.read)
+	_, err = probeLaunchPlan(o)
+	// On Linux the test's home is usually under /tmp, which ateam-fence
+	// makes private: the binary could not start there.
+	if goruntime.GOOS == "linux" && sandboxpolicy.Within(inHome, "/tmp") {
+		if err == nil || !strings.Contains(err.Error(), "is under /tmp") {
+			t.Errorf("a binary under /tmp on Linux: %v", err)
+		}
+	} else if err != nil {
+		t.Errorf("a profile that reads the home: %v", err)
+	}
+	if len(o.launch.read) > 0 {
+		t.Errorf("a profile that reads the home: reads added %v", o.launch.read)
 	}
 
 	o = &probeOptions{launch: launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{exclude: []string{filepath.Dir(inHome)}}}}

@@ -139,6 +139,12 @@ func TestCheckGenerated(t *testing.T) {
 	// The profiles under test have outside commands: the broker's socket
 	// needs a short path, which a test's temporary folder may not give.
 	shortHome(t)
+	// An outside command's program must be in PATH: gh may not be installed.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	layers := envLayers(nil)
 	f := &launchFlags{profiles: []string{"dev/go"}, ruleFlags: ruleFlags{domains: []string{"example.com"}, outside: []string{"make release @ unsandboxed"}}}
 	req, err := genRequirements(f, "myproj", layers, work)

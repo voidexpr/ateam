@@ -303,9 +303,7 @@ func TestRejectUnenforcedPolicy(t *testing.T) {
 // A fence launch needs no other program: the command line is ateam itself
 // with the configuration file, and the policy is the one nono gets.
 func TestPlanLaunchFence(t *testing.T) {
-	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
-	}
+	needFence(t)
 	work := launchFixture(t)
 	home := os.Getenv("HOME")
 	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "dev/rust"}}
@@ -381,9 +379,7 @@ func TestPlanLaunchFence(t *testing.T) {
 // fence has paths it never lets be written: a write grant of one is an
 // error naming the rule, found by asking fence about the rendered file.
 func TestCheckFenceConfigRefusesWhatFenceNeverWrites(t *testing.T) {
-	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
-	}
+	needFence(t)
 	launchFixture(t)
 	home := os.Getenv("HOME")
 	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{write: []string{"~/.gitconfig"}}}
@@ -414,9 +410,7 @@ func TestFenceExecRefusesToNest(t *testing.T) {
 // An unattended run on a fence container wraps the agent in ateam's own
 // fence-exec, with the chat rules plus what the run itself writes.
 func TestBuildFenceContainerForUnattendedRun(t *testing.T) {
-	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
-	}
+	needFence(t)
 	work := launchFixture(t)
 	cfg, err := runtime.Load(nil)
 	if err != nil {
@@ -574,9 +568,7 @@ profile "withdb" {
 // Without a project (scratch mode) a sandbox backend is still launched:
 // the runner must not fall back to the host and drop the profile's rules.
 func TestScratchRunKeepsSandboxBackend(t *testing.T) {
-	if goruntime.GOOS != "darwin" {
-		t.Skip("the fence backend is macOS only for now")
-	}
+	needFence(t)
 	work := launchFixture(t)
 	cfg, err := runtime.Load(nil)
 	if err != nil {
