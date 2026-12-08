@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ateam/internal/runtime"
 )
 
 func TestExtractGenFile(t *testing.T) {
@@ -19,6 +21,38 @@ func TestExtractGenFile(t *testing.T) {
 	} {
 		if got := extractGenFile(output); got != file {
 			t.Errorf("%s: got\n%q\nwant\n%q", name, got, file)
+		}
+	}
+}
+
+func TestGenRun(t *testing.T) {
+	launchFixture(t)
+	cfg, err := runtime.Load(envLayers(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ agent, profile, onTop string }{
+		{"", genProfileDefault, ""},
+		{"claude", genProfileDefault, ""},
+		{"codex", genProfileDefault + "/codex", ""},
+		{"claude-isolated", genProfileDefault, "claude-isolated"}, // a claude agent: profile-gen's arguments fit it
+	} {
+		profile, onTop, err := genRun(cfg, genProfileDefault, tc.agent, false)
+		if err != nil || profile != tc.profile || onTop != tc.onTop {
+			t.Errorf("--gen-agent %q: %q + %q, %v; want %q + %q", tc.agent, profile, onTop, err, tc.profile, tc.onTop)
+		}
+	}
+	for name, tc := range map[string]struct {
+		agent      string
+		profileSet bool
+		want       string
+	}{
+		"another type, no profile of its own": {"codex-tmux", false, `profile "profile-gen/codex-tmux"`},
+		"no such agent":                       {"nope", false, "no such agent"},
+		"with --gen-profile":                  {"codex", true, "choose one"},
+	} {
+		if _, _, err := genRun(cfg, genProfileDefault, tc.agent, tc.profileSet); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want an error with %q", name, err, tc.want)
 		}
 	}
 }

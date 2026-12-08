@@ -1,6 +1,6 @@
 # `ateam profile gen`: an agent writes a project's sandbox profile
 
-Status: decided with the owner 2026-12-07. Built 2026-12-07 on branch `worktree-profile-gen` (steps 1, 2, 3, 5, 6). Step 4 skipped by the owner: medium effort and the $3.00 cap stay as they are. Run on minimon with Claude and with Codex. See "As built" at the end.
+Status: decided with the owner 2026-12-07. Built 2026-12-07 on branch `worktree-profile-gen`. Run on minimon with Claude and with Codex. See "As built" at the end.
 
 Before this: `ISOLATION.md` (the sandbox backends and the built-in profiles), `OUTSIDE_COMMANDS.md`, `cmd/profile.go` (`profile save`, `profile show`), `cmd/auto_setup.go` (an agent run that reads the project and prints its answer).
 
@@ -22,7 +22,7 @@ The generator itself runs under a strict sandbox: it reads the current folder on
 - It prints the profile on stdout. `--out FILE.hcl` also writes it.
 - The file is the profile plus its reasoning: markdown in `//` comment lines above the block, a `# reason` on filter lines. A later run reads it back and starts from it.
 - Every launch flag (`--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command`, `--agent`, `--model`) is about the generated profile, as in `profile save`. They are content the output must hold; the agent adds to them.
-- The generator's own run is chosen with `--gen-profile` and `--gen-model`.
+- The generator's own run is chosen with `--gen-profile` or `--gen-agent`, and `--gen-model`.
 - Default base of the output: `sandbox/ateam-fence/project`.
 - The output covers macOS and Linux by default (`--os`).
 - ateam checks the result before writing: it loads, it holds the flags given, a lint names the risky grants, the launch plans on this machine.
@@ -36,7 +36,7 @@ ateam profile gen [--out FILE.hcl] [--name NAME] [--force | --print-only] [--fre
                   [--domain HOST]... [--deny-domain HOST]... [--listen PORT]...
                   [--outside-command "ASKED [=> RUN] @ WHERE"]... [--agent A] [--model M]
                   [--os darwin,linux] [--probe]
-                  [--gen-profile P] [--gen-model M] [--timeout MIN]
+                  [--gen-profile P | --gen-agent A] [--gen-model M] [--timeout MIN]
                   [--pre-prompt TEXT] [--post-prompt TEXT] [--dry-run]
 ```
 
@@ -50,7 +50,7 @@ ateam profile gen [--out FILE.hcl] [--name NAME] [--force | --print-only] [--fre
 | Launch flags | What the generated profile must hold. Registered with `addLaunchFlags`, as for `profile save` |
 | `--os` | The systems the profile is written for. Default `darwin,linux` |
 | `--probe` | After writing, run `ateam probe --start-sandbox --profile FILE` and print its table |
-| `--gen-profile`, `--gen-model` | The generator's run. Default `--gen-profile profile-gen` |
+| `--gen-profile`, `--gen-agent`, `--gen-model` | The generator's run. Default `--gen-profile profile-gen`; `--gen-agent NAME` picks `profile-gen/NAME` |
 | `--dry-run` | Print the assembled prompt, with the context ateam gathered, and run nothing |
 
 ### The base profile
@@ -125,10 +125,10 @@ profile "profile-gen" {
 
 - The container comes from `use` (`ateam-fence`), not from a `container` line.
 - A `--gen-profile` that resolves to no sandbox container (nono or ateam-fence) is an error: the generator reads the project and must not run unsandboxed. ateam checks nothing more of its rules: a user profile that opens more is the user's choice. `--dry-run` prints them.
-- No `--gen-agent`: `agent_extra_args` belong to one agent, and `--gen-agent codex` on top of `profile-gen` would pass Claude's `--disallowedTools` to Codex. Another agent is another profile (`profile-gen/codex`, step 6), chosen with `--gen-profile`. To revisit (below).
+- `--gen-agent NAME`: `profile-gen/NAME` when that profile exists (`codex`); else `profile-gen`, for its own agent or another agent of the same type (`claude-isolated`) put on top. Another type without a profile of its own is an error that shows the profile to declare: `agent_extra_args` belong to one agent type, and `profile-gen`'s `--disallowedTools` would reach Codex. `--gen-agent` with `--gen-profile` is refused.
 - No model pinned: the agent CLI's default, which follows its releases.
 - Medium, not low: the output is a sandbox configuration. Low effort tends to stop at the first build file and to write paths it has not checked; the scripts, CI files and Dockerfiles are where the grants beyond the toolchain come from, and the other system's paths need care. The run happens once per project, so the cost difference is small.
-- `max_budget_usd` is a ceiling against a runaway run, not an expected cost. $3.00 is a guess until step 4.
+- `max_budget_usd` is a ceiling against a runaway run, not an expected cost. The runs on minimon cost $0.89 and $0.23.
 - A profile of its own: the generator is tuned in one place without changing a profile other commands use.
 
 ### Web access: search only
@@ -243,16 +243,13 @@ Claude first. Before the feature is closed:
 1. `sandbox/ateam-fence/readonly` in `defaults/ateam.hcl`. Check with `ateam probe --start-sandbox`: nothing writable in the project, no host but the API.
 2. `cmd/profile_gen.go`: flags, the early file checks, the context (host facts, profile catalog, existing file), the run (the `auto-setup` pattern, scratch mode allowed), the checks, the write, `--probe`. The prompt file.
 3. Tests with the mock agent (`profile "test"`): extraction, load, flags held, attributes, lint, the existing-file table, `--dry-run`. `make test`, `make test-cli`.
-4. Real runs on three projects: minimon (Go, C, Docker), listmanager, a Node or Python project. Each at `--gen-profile` effort low and medium: compare the outputs (missed tools, unchecked paths), the cost and the time. Switch the default to low if the outputs match. Set `profile-gen`'s budget to about twice the most expensive run.
-5. Docs: COMMANDS.md, ISOLATION.md (Profiles: `sandbox/ateam-fence/readonly` in the built-in table, with the audit use), CONFIG.md, README.md (one line).
-6. Codex.
+4. Docs: COMMANDS.md, ISOLATION.md (Profiles: `sandbox/ateam-fence/readonly` in the built-in table, with the audit use), CONFIG.md, README.md (one line).
+5. Codex.
 
 ## To check (not run yet)
 
-- A sandboxed run with nothing writable in the working folder: no code refuses it, not run.
 - WebSearch with only the API hosts open; WebFetch disabled by flag. Codex: `-c web_search=live` with only `agent/codex`'s hosts.
 - Paths of the other system (above).
-- `profile-gen`: medium against low effort, and the budget ($3.00 is a guess), in step 4.
 
 ## Related, later
 
@@ -263,10 +260,6 @@ Claude first. Before the feature is closed:
   Until then the generator writes `@ unsandboxed` for Docker and the lint names it.
 - A nono variant of the generator's sandbox (`sandbox/nono/readonly`).
 - A fix-up turn on a failed check.
-
-## To revisit when the work is done
-
-- `--gen-agent`: dropped because a profile's `agent_extra_args` belong to one agent. Revisit once `profile-gen/codex` exists: a `--gen-agent NAME` that picks `profile-gen/NAME`, or agent-specific arguments that do not travel with a profile (`agent_extra_args` per agent type).
 
 ## As built (2026-12-07)
 
@@ -288,3 +281,4 @@ Where the build differs from the design above, or adds to it:
 - Codex on minimon, 2026-12-07. Two problems, outside `profile gen` itself:
   - The owner's `~/.codex/config.toml` sets `default_permissions = "locked"`, whose rules name `/Volumes/safe2023`. Codex resolves those paths at startup; `sandbox/secrets` closes `/Volumes`, so Codex stopped ("failed to normalize file:///Volumes/safe2023: Operation not permitted"). Unattended Codex used `~/.codex` because no `config_dir` was set for it. Fixed by the owner with `ateam setup --agent-config home --agent codex && ateam login --agent codex`. The same separate dir also avoids `sandbox/secrets` closing `~/.codex/auth.json`. With `--agent-config none` that file stays closed: `agent/codex` has no `override include ~/.codex/auth.json` (open question).
   - Codex then ran, but every command failed with `sandbox-exec: sandbox_apply: Operation not permitted`: without a `--sandbox` flag `codex exec` starts its default read-only sandbox, which cannot nest in ateam-fence. It wrote a profile with only the base and "Stack: Unknown", which the checks accepted. Fixed: the `codex` agent's `inside_container` block adds `--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check` (every Codex run inside a container or an ateam sandbox; Docker modes included: `make test-docker` to run). And the prompt asks an agent that cannot read the project to answer `ERROR: ...`, which ateam refuses instead of writing a profile.
+- `--gen-agent` built (it was left out of the first version, to revisit once `profile-gen/codex` existed): see "Its profile: `profile-gen`".

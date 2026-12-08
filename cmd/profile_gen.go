@@ -43,12 +43,15 @@ type profileGenOptions struct {
 	systems    []string
 	probe      bool
 	genProfile string
-	genModel   string
-	timeout    string
-	prePrompt  string
-	postPrompt string
-	dryRun     bool
-	verbose    bool
+	// genProfileSet: --gen-profile was given, not its default.
+	genProfileSet bool
+	genAgent      string
+	genModel      string
+	timeout       string
+	prePrompt     string
+	postPrompt    string
+	dryRun        bool
+	verbose       bool
 }
 
 var profileGenOpts profileGenOptions
@@ -73,7 +76,9 @@ Without a sandbox in --profile, the profile starts from
 sandbox/ateam-fence/project.
 
 The agent runs under --gen-profile (default profile-gen): the project
-read-only, no host but the agent's API, web search only. Before writing,
+read-only, no host but the agent's API, web search only. --gen-agent NAME
+picks profile-gen/NAME (profile-gen/codex), or profile-gen with that agent
+when it is of profile-gen's agent's type. Before writing,
 ateam checks that the file loads, holds the flags given, writes only the
 attributes a sandbox profile needs, and plans a launch on this machine;
 a WARNING names each risky grant.
@@ -82,6 +87,7 @@ Example:
   ateam profile gen --out ../myproject.hcl
   ateam profile gen --out ../myproject.hcl --profile dev/github --outside-command "make release @ unsandboxed"
   ateam profile gen --out ../myproject.hcl --force --probe
+  ateam profile gen --out ../myproject.hcl --gen-agent codex
   ateam chat --profile ../myproject.hcl`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		switch dash := cmd.ArgsLenAtDash(); dash {
@@ -95,6 +101,7 @@ Example:
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		profileGenOpts.launch.agentArgs = args
+		profileGenOpts.genProfileSet = cmd.Flags().Changed("gen-profile")
 		return runProfileGen(&profileGenOpts)
 	},
 }
@@ -110,6 +117,7 @@ func init() {
 	f.StringSliceVar(&profileGenOpts.systems, "os", genSystems, "systems the profile is written for: darwin, linux")
 	f.BoolVar(&profileGenOpts.probe, "probe", false, "then run `ateam probe --start-sandbox` on the profile")
 	f.StringVar(&profileGenOpts.genProfile, "gen-profile", genProfileDefault, "profile of the generator's own run; it must give a sandbox")
+	f.StringVar(&profileGenOpts.genAgent, "gen-agent", "", "agent of the generator's run: picks profile-gen/AGENT, or profile-gen for an agent of its agent's type")
 	f.StringVar(&profileGenOpts.genModel, "gen-model", "", "model of the generator's run, replacing its profile's")
 	f.StringVar(&profileGenOpts.timeout, "timeout", "", "wall-clock timeout of the generator's run (Go duration, e.g. 10m)")
 	addPromptWrapFlags(profileGenCmd, &profileGenOpts.prePrompt, &profileGenOpts.postPrompt)
@@ -222,8 +230,13 @@ func runProfileGen(o *profileGenOptions) error {
 		return fmt.Errorf("cannot find ateam's user directory: %w", err)
 	}
 
+	genProfile, genAgent, err := genRun(req.cfg, o.genProfile, o.genAgent, o.genProfileSet)
+	if err != nil {
+		return err
+	}
 	r, blocks, err := buildRunner(env, RunnerSpec{
-		Profile:   o.genProfile,
+		Profile:   genProfile,
+		Agent:     genAgent,
 		Action:    genAction,
 		Overrides: RunnerOverrides{Model: o.genModel},
 	})
@@ -231,13 +244,13 @@ func runProfileGen(o *profileGenOptions) error {
 		return err
 	}
 	if blocks.cc == nil || !runtime.IsSandboxBackend(blocks.cc.Type) {
-		return fmt.Errorf("--gen-profile %s gives no sandbox (container %q): the generator reads the project and must run in a sandbox", o.genProfile, containerName(blocks.cc))
+		return fmt.Errorf("--gen-profile %s gives no sandbox (container %q): the generator reads the project and must run in a sandbox", genProfile, containerName(blocks.cc))
 	}
 
 	facts := hostFacts(runHostCommand)
 	contextText := genContext(genContextInput{
 		req: req, name: name, target: target, systems: o.systems, grantDir: grantDir,
-		catalog: profileCatalog(req.cfg, o.genProfile), facts: facts,
+		catalog: profileCatalog(req.cfg, genProfile), facts: facts,
 	})
 
 	timeoutOverride, err := parseTimeoutFlag(o.timeout)
@@ -287,7 +300,7 @@ func runProfileGen(o *profileGenOptions) error {
 	r.CallDB = db
 	ctx, stop := cmdContext()
 	defer stop()
-	fmt.Fprintf(os.Stderr, "ateam: profile gen: %s reads %s\n", o.genProfile, grantDir)
+	fmt.Fprintf(os.Stderr, "ateam: profile gen: %s reads %s\n", r.Profile, grantDir)
 	res := flow.RunBundle(bundle, flow.RuntimeEnv{Executor: r, WorkDir: env.WorkDir, Action: genAction}, flow.RunCtx{
 		Ctx:      ctx,
 		DB:       db,
@@ -377,6 +390,38 @@ func (o *profileGenOptions) finish(answer string, req *genRequired, layers []str
 		return &ExitError{Code: exitErr.ExitCode()}
 	}
 	return err
+}
+
+// genRun picks the profile of the generator's run and the agent put on top
+// of it ("" for the profile's own). Without --gen-agent: --gen-profile.
+// With it: profile-gen/AGENT when that profile exists; else profile-gen,
+// for its own agent or another of the same type (its agent_extra_args are
+// written for that type).
+func genRun(cfg *runtime.Config, genProfile, genAgent string, profileSet bool) (profile, agent string, err error) {
+	if genAgent == "" {
+		return genProfile, "", nil
+	}
+	if profileSet {
+		return "", "", fmt.Errorf("--gen-agent and --gen-profile: choose one (--gen-agent %s picks %s/%s)", genAgent, genProfileDefault, genAgent)
+	}
+	ac, ok := cfg.Agents[genAgent]
+	if !ok {
+		return "", "", fmt.Errorf("--gen-agent %s: no such agent", genAgent)
+	}
+	if _, ok := cfg.Profiles[genProfileDefault+"/"+genAgent]; ok {
+		return genProfileDefault + "/" + genAgent, "", nil
+	}
+	base := cfg.Profiles[genProfileDefault]
+	if base.Agent == genAgent {
+		return genProfileDefault, "", nil
+	}
+	if own, ok := cfg.Agents[base.Agent]; ok && own.TypeName() == ac.TypeName() {
+		return genProfileDefault, genAgent, nil
+	}
+	return "", "", fmt.Errorf("--gen-agent %s: no profile %s/%s, and %s is a %s agent where %s runs %s; declare one:\n"+
+		"  profile %q {\n    use   = [\"sandbox/ateam-fence/readonly\"]\n    agent = %q\n  }",
+		genAgent, genProfileDefault, genAgent, genAgent, ac.TypeName(), genProfileDefault, base.Agent,
+		genProfileDefault+"/"+genAgent, genAgent)
 }
 
 // writeGenerated writes the file through a scratch file in its folder,
