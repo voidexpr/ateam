@@ -47,6 +47,42 @@ func TestCoverPathSamePath(t *testing.T) {
 	}
 }
 
+// A socket the launch serves (the command broker of a launch with outside
+// commands) is meant to be connected to: connecting is ok, not a risk.
+func TestFromPolicySocketOfTheLaunch(t *testing.T) {
+	env := scratch(t)
+	// A socket path holds about 100 bytes: a short folder.
+	dir, err := os.MkdirTemp("/tmp", "sk")
+	if err != nil {
+		if dir, err = os.MkdirTemp("", "sk"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "broker.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("no Unix socket here: %v", err)
+	}
+	t.Cleanup(func() { l.Close() })
+	rule := sandboxpolicy.Rule{Path: sock, Source: "ateam", Own: true, Reason: "the command broker of this launch"}
+	p := &sandboxpolicy.Policy{Home: env.Home, Read: []sandboxpolicy.Rule{rule}, Sockets: []sandboxpolicy.Rule{rule}}
+	found := false
+	for _, c := range FromPolicy(env, p) {
+		if c.Target != sock {
+			continue
+		}
+		found = true
+		perm, _ := CheckFile(c.Target, nil)
+		if v := judge(c, perm); v != OK || !strings.Contains(c.ExpectWhy, "command broker") {
+			t.Errorf("the launch's socket: %s (%s), expects %v: %s", v, perm, c.Expect, c.ExpectWhy)
+		}
+	}
+	if !found {
+		t.Error("no check for the launch's socket")
+	}
+}
+
 // scratch returns an Env for a scratch home with a working folder in it.
 // File permissions do not bind root: the tests that rely on them skip.
 func scratch(t *testing.T) Env {

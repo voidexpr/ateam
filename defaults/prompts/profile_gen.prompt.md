@@ -59,6 +59,7 @@ profile "NAME" {
 - An include and an exclude on exactly one path are an error.
 - Attributes you may write: `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands`; `agent`, `model` and `agent_extra_args` only when they are in the required content. Nothing else: no `container`, `command`, `ateam_files`, no other block.
 - In lists, a comment is `// text` after the entry.
+- Leave out an attribute with nothing in it (`domains = []`).
 
 ## Your answer
 

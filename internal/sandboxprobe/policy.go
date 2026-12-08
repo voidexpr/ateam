@@ -35,6 +35,14 @@ func FromPolicy(env Env, p *sandboxpolicy.Policy) []Check {
 		if sandboxpolicy.Within(p.Home, r.Path) {
 			continue // the home as a whole: see specific
 		}
+		// A socket the launch serves (the command broker): the command is
+		// meant to connect to it.
+		if slices.ContainsFunc(p.Sockets, func(s sandboxpolicy.Rule) bool { return s.Path == r.Path }) {
+			check := env.file("profile", r.Path, "", nil)
+			check.Expect, check.ExpectWhy = safe(Connect, Absent), "the launch serves it: "+r.Reason
+			checks = append(checks, check)
+			continue
+		}
 		// A read rule asks for a readable path; it is also writable when a
 		// writable folder holds it and no rule keeps it read-only.
 		expect := safe(Read)
