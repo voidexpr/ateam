@@ -147,7 +147,7 @@ When something is refused inside the sandbox, nono names the path or host at the
 - A build tool's cache: `--write PATH`, or the matching `dev/` profile.
 - A server the command starts, to reach from your browser: `--listen PORT` (needed under ateam-fence on Linux).
 - A host: `--domain HOST`. A server on this machine: `--domain localhost:PORT` (ateam-fence on Linux), `--domain localhost` (macOS).
-- Your shell's own startup writes (a history log, `~/.pyenv/shims`): a personal profile, `ateam profile save shell --write ~/.pyenv/shims`.
+- Your shell's own startup writes: stop the write where you can, and do not open a folder that is on your `PATH`. pyenv refreshes `~/.pyenv/shims` at every shell start and prints `cannot rehash` when it is refused: the message is harmless, and `eval "$(pyenv init - --no-rehash)"` in the shell's startup file ends it. A sandboxed command that could write there could plant a `git` or a `python` that runs later in your own shell, outside any sandbox, as with `.git/hooks`.
 
 ### Attended launches: `chat`, `run`, `shell`
 
