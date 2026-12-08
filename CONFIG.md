@@ -703,6 +703,7 @@ profile "myproject" {
 | `domains` | What is reachable: hosts, `localhost` or `localhost:PORT`. With none, a sandbox backend closes the network. See [Network rules](#network-rules). |
 | `deny_domains` | Hosts refused even when a `domains` entry covers them. |
 | `listen` | Ports the command serves on, for others to reach: `"3000"` or `"127.0.0.1:3000"` (this machine only), `"0.0.0.0:3000"` (other machines too). |
+| `mac_services` | macOS system services the command may reach, by group: `"clipboard"`, `"disks"`, `"authorization"`. A group no profile of the launch lists is closed. See [ISOLATION.md → System services](ISOLATION.md#system-services-macos). |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |
 | `backend_defaults` | `"SOFTWARE VERSION SYSTEM"` (`"nono 0.82.0 darwin"`): the profile's filters describe what a sandbox does on its own, and are not sent to it. For the built-in `native` profiles; see [`native`, the closed starting point and `open`](#native-the-closed-starting-point-and-open). Not merged through `use`. |

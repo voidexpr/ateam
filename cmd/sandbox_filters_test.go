@@ -691,3 +691,55 @@ func TestNativeUnderFenceIsNotQuiet(t *testing.T) {
 		t.Errorf("native with --write: decides %v, %v", plan.policy.DecidesRead, err)
 	}
 }
+
+// The clipboard is a system service an attended agent gets and nothing
+// else does: `chat` adds desktop/clipboard, `run` and `shell` do not.
+func TestChatGetsTheClipboard(t *testing.T) {
+	launchFixture(t)
+	for _, backend := range []string{"nono", "ateam-fence"} {
+		open := "sandbox/" + backend + "/open"
+		chat, err := planLaunch(&launchFlags{profiles: []string{open}}, modeChat, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(chat.policy.Services, []string{"clipboard"}) || chat.prof.EntryOrigin("mac_services", "clipboard") != runtime.ChatProfile {
+			t.Errorf("%s chat: services %v from %q", backend, chat.policy.Services, chat.prof.EntryOrigin("mac_services", "clipboard"))
+		}
+		run, err := planLaunch(&launchFlags{profiles: []string{open}}, modeRun, []string{"true"})
+		if err != nil || len(run.policy.Services) != 0 {
+			t.Errorf("%s run: services %v, %v", backend, run.policy.Services, err)
+		}
+		info, err := planLaunch(&launchFlags{profiles: []string{open, "desktop/system-info"}}, modeRun, []string{"true"})
+		if err != nil || !slices.Equal(info.policy.Services, []string{"authorization", "disks"}) {
+			t.Errorf("%s with desktop/system-info: %v, %v", backend, info.policy.Services, err)
+		}
+		if goruntime.GOOS != "darwin" {
+			continue
+		}
+		var out bytes.Buffer
+		chat.describe(&out)
+		if !strings.Contains(out.String(), "mac_services clipboard\n") {
+			t.Errorf("%s chat: the summary does not name the services:\n%s", backend, out.String())
+		}
+	}
+	if goruntime.GOOS != "darwin" {
+		return
+	}
+	// fence loads what ateam writes for it.
+	chat, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open"}}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := sandboxpolicy.RenderFence(chat.policy, goruntime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(t.TempDir(), "fence.json")
+	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadFenceConfig(configFile)
+	if err != nil || !slices.Equal(cfg.MacOS.Mach.Lookup, []string{"com.apple.pasteboard.1"}) {
+		t.Errorf("fence reads the services: %v, %v", cfg, err)
+	}
+}

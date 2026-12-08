@@ -162,7 +162,7 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		// only).
 		AllowParentOfProtected: slices.ContainsFunc(grants, func(g Rule) bool { return wide(g.Path) }),
 	}
-	prof.UnsafeSeatbelt = readOnlyRules(p)
+	prof.UnsafeSeatbelt = append(readOnlyRules(p), closedServiceRules(p)...)
 	if err := p.checkListenWithoutPrivateNetwork("nono on macOS"); err != nil {
 		return nil, err
 	}
@@ -235,7 +235,11 @@ func sortedStrings(in []string) []string {
 // allowCwd: the profile gives the working folder (workdir.access is not
 // none), and nono must not ask before sharing it.
 func NonoPrefix(nono, profileFile, workDir string, silent, allowCwd bool) []string {
-	args := []string{nono, "run"}
+	// nono offers, when a command ends after a refusal, to save a grant
+	// for it in a profile of its own: rules live in ateam profiles only.
+	// suppress_save_prompt covers paths; a refused system service is
+	// offered as a raw Seatbelt rule, which only this variable turns off.
+	args := []string{"/usr/bin/env", "NONO_NO_SAVE_PROMPT=1", nono, "run"}
 	if silent {
 		args = append(args, "--silent")
 	}

@@ -295,6 +295,9 @@ type ProfileConfig struct {
 	// Listen lists the ports the command serves on for others to reach:
 	// "PORT" or "127.0.0.1:PORT" (this machine only), "0.0.0.0:PORT".
 	Listen []string
+	// Services lists the groups of macOS system services the command may
+	// reach ("clipboard"): sandboxpolicy.ServiceGroups.
+	Services []string
 	// OutsideCommands lists the command lines a sandboxed command may have
 	// run with no sandbox, through ateam's command broker: "COMMAND", or
 	// "ASKED => COMMAND" (internal/broker).
@@ -313,7 +316,7 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen) > 0 || p.AteamFiles != ""
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services) > 0 || p.AteamFiles != ""
 }
 
 // FilterRules counts the rule lines of the profile's own filters.
@@ -472,6 +475,7 @@ type hclProfile struct {
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	Listen             []string  `hcl:"listen,optional"`
+	Services           []string  `hcl:"mac_services,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
 	Command            []string  `hcl:"command,optional"`
@@ -1236,6 +1240,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "listen":
 			p.Listen = h.Listen
 			value = renderList(h.Listen)
+		case "mac_services":
+			p.Services = h.Services
+			value = renderList(h.Services)
 		case "outside_commands":
 			p.OutsideCommands = h.OutsideCommands
 			value = renderList(h.OutsideCommands)

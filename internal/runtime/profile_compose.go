@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -128,6 +129,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("domains", &dst.Domains, src.Domains)
 	set("deny_domains", &dst.DenyDomains, src.DenyDomains)
 	set("listen", &dst.Listen, src.Listen)
+	set("mac_services", &dst.Services, src.Services)
 	set("outside_commands", &dst.OutsideCommands, src.OutsideCommands)
 	// Arguments may repeat on purpose, so they are not deduplicated.
 	dst.AgentExtraArgs = append(dst.AgentExtraArgs, src.AgentExtraArgs...)
@@ -254,6 +256,29 @@ func (c *Config) profileLayers(name string) []string {
 	}
 	slices.Sort(layers)
 	return layers
+}
+
+// ChatProfile names the profile an attended agent gets on top of its own:
+// what a person at the terminal uses and an unattended run does not (the
+// clipboard, to paste an image or copy an answer).
+const ChatProfile = "desktop/clipboard"
+
+// WithChatProfile returns prof with the services of ChatProfile added,
+// when that profile exists.
+func (c *Config) WithChatProfile(prof ProfileConfig) ProfileConfig {
+	own, ok := c.Profiles[ChatProfile]
+	if !ok {
+		return prof
+	}
+	prof.From = maps.Clone(prof.From)
+	prof.Services = slices.Clone(prof.Services)
+	for _, group := range own.Services {
+		if !slices.Contains(prof.Services, group) {
+			prof.Services = append(prof.Services, group)
+			prof.From[originKey("mac_services", group)] = own.From[originKey("mac_services", group)]
+		}
+	}
+	return prof
 }
 
 // AgentProfilePrefix names the profiles holding what an agent type needs

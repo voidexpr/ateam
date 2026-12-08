@@ -405,8 +405,8 @@ func TestNonoPinsFoldersAboveExcludes(t *testing.T) {
 			t.Errorf("nono lacks %s", rule)
 		}
 	}
-	if len(prof.UnsafeSeatbelt) != len(pinned) {
-		t.Errorf("%d Seatbelt rules for %d pins: %v", len(prof.UnsafeSeatbelt), len(pinned), prof.UnsafeSeatbelt)
+	if rules := fileRules(prof.UnsafeSeatbelt); len(rules) != len(pinned) {
+		t.Errorf("%d Seatbelt rules for %d pins: %v", len(rules), len(pinned), rules)
 	}
 	// fence refuses the rename itself (macOS) or follows the file with its
 	// mount (Linux): no pin there.
@@ -421,7 +421,7 @@ func TestNonoPinsFoldersAboveExcludes(t *testing.T) {
 	if p, err = bare.build(); err != nil || len(p.PinnedAboveExcludes()) != 0 {
 		t.Errorf("pins without an exclude in a writable folder: %v, %v", p.PinnedAboveExcludes(), err)
 	}
-	if prof, err = RenderNono(p, NonoInfo{}, "darwin"); err != nil || len(prof.UnsafeSeatbelt) != 0 {
+	if prof, err = RenderNono(p, NonoInfo{}, "darwin"); err != nil || len(fileRules(prof.UnsafeSeatbelt)) != 0 {
 		t.Errorf("Seatbelt rules: %v, %v", prof.UnsafeSeatbelt, err)
 	}
 	// Above the count nono was run with, the launch says what was seen.

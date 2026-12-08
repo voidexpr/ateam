@@ -277,7 +277,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	// Under a sandbox backend, an attended agent also needs its own files
 	// and API hosts: the agent/<type> profile.
 	if mode == modeChat && cc.EnforcesPolicy() {
-		if prof, ac, cc, err = cfg.ResolveComposed(cfg.WithAgentProfile(composed, ac.TypeName())); err != nil {
+		if prof, ac, cc, err = cfg.ResolveComposed(cfg.WithAgentProfile(cfg.WithChatProfile(composed), ac.TypeName())); err != nil {
 			return nil, err
 		}
 	}
@@ -367,7 +367,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
 		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded,
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
-		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen,
+		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
@@ -541,6 +541,13 @@ func (p *launchPlan) describe(w io.Writer) {
 	fmt.Fprintf(w, "network    %s\n", networkSummary(p.policy, fence && goruntime.GOOS == "linux"))
 	for _, l := range p.policy.Listen {
 		fmt.Fprintf(w, "serves     %s\n", l.Addr())
+	}
+	if goruntime.GOOS == "darwin" {
+		services := "none of " + strings.Join(sandboxpolicy.ServiceGroups(), ", ")
+		if len(p.policy.Services) > 0 {
+			services = strings.Join(p.policy.Services, ", ")
+		}
+		fmt.Fprintf(w, "mac_services %s\n", services)
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)
 	printRules(w, "socket    ", p.policy.Sockets)

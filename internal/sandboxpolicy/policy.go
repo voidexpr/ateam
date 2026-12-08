@@ -125,6 +125,11 @@ type Policy struct {
 	// Listen lists the ports the command serves on, for this machine or
 	// for other machines to reach.
 	Listen []ListenPort
+	// Services lists the groups of macOS system services the command may
+	// reach (serviceGroups), sorted. The groups left out are closed under
+	// both backends; a service ateam has no group for stays as the backend
+	// leaves it. No effect on Linux.
+	Services []string
 	// Sockets lists the Unix sockets the command may connect to. Each is
 	// also a read: a backend needs the path visible. No other socket can
 	// be connected to on macOS; on Linux the fence backend has no rule on
@@ -185,6 +190,8 @@ type Input struct {
 	// Listen entries: "PORT", "localhost:PORT", "127.0.0.1:PORT" (this
 	// machine only) or "0.0.0.0:PORT" (every interface).
 	Listen []string
+	// Services entries: the names of serviceGroups ("clipboard").
+	Services []string
 
 	// Sockets are the Unix sockets the launch itself serves for the command
 	// (the command broker's), by path: "why" says what for.
@@ -245,6 +252,9 @@ func Build(in Input) (*Policy, error) {
 		return nil, err
 	}
 	if err := p.addListen(in.Listen); err != nil {
+		return nil, err
+	}
+	if err := p.addServices(in.Services); err != nil {
 		return nil, err
 	}
 	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra,

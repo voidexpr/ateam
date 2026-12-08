@@ -14,6 +14,15 @@ type FenceConfig struct {
 	Filesystem fenceFilesystem `json:"filesystem"`
 	Command    fenceCommand    `json:"command"`
 	AllowPty   bool            `json:"allowPty"`
+	MacOS      *fenceMacOS     `json:"macos,omitempty"`
+}
+
+// fenceMacOS holds the system services (Mach lookups) a command may reach
+// besides fence's own list: fence refuses every other.
+type fenceMacOS struct {
+	Mach struct {
+		Lookup []string `json:"lookup"`
+	} `json:"mach"`
 }
 
 type fenceNetwork struct {
@@ -169,6 +178,10 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		// commands is left out, so both backends run the same commands.
 		Command:  fenceCommand{UseDefaults: false},
 		AllowPty: true,
+	}
+	if names := p.machServices(true); goos == "darwin" && len(names) > 0 {
+		cfg.MacOS = &fenceMacOS{}
+		cfg.MacOS.Mach.Lookup = names
 	}
 	cfg.Network.AllowedDomains = sortedStrings(p.Domains)
 	cfg.Network.DeniedDomains = sortedStrings(p.DeniedDomains)

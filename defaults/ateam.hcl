@@ -1489,6 +1489,29 @@ profile "sandbox/ateam-fence/open" {
   write_filter = "."
 }
 
+// macOS system services a command may reach, by group: `mac_services`. A
+// program asks such a service by name, not through a file or the network
+// (the clipboard is read that way), so it has a list of its own. The
+// groups: clipboard, disks, authorization. A group no profile of the
+// launch lists is closed under both backends.
+//
+// The clipboard holds what you copied last, a password included: it is
+// open for an attended agent only. `ateam chat` adds this profile on its
+// own (to paste an image, to copy an answer); run, shell and the
+// unattended commands do not. Redeclare it empty in ~/.ateam/ateam.hcl to
+// keep the clipboard closed in chat too.
+profile "desktop/clipboard" {
+  mac_services = ["clipboard"]
+}
+
+// What a tool that reports on the machine asks for: diskutil,
+// system_profiler, networksetup. The authorization service is the one a
+// command asks to do something as an administrator; macOS then prompts
+// you.
+profile "desktop/system-info" {
+  mac_services = ["disks", "authorization"]
+}
+
 // ps on macOS is setuid root, which no sandbox there runs. This entry has
 // ateam run it outside the sandbox (OUTSIDE_COMMANDS.md): `ps` typed in a
 // sandboxed command then lists every process, as in a plain terminal.

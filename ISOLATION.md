@@ -74,6 +74,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 | Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. With at least one host the command can use localhost (macOS: this machine's; Linux under ateam-fence: one of its own). See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
+| System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
 
 Details:
 
@@ -108,6 +109,8 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `agent/ateam` | ateam's own files, open: to run ateam inside the sandbox (below) |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/all` | Each toolchain's caches (writable) and registries (reachable) |
 | `dev/github` | github.com hosts |
+| `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
+| `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Not part of `open` or `project`: add it to the launch. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
@@ -265,6 +268,39 @@ $ ateam outside-command -- make test-sandbox        # the same request, asked fo
 ```
 
 It is a hole by design: such a command usually runs files the session can edit. What it opens, the syntax, and when a request is refused: [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md).
+
+### System services (macOS)
+
+On macOS a program gets much of what it knows by asking a system service by name: the clipboard, the list of disks, an authorization. No file rule and no network rule covers that. A profile lists the groups a command may reach:
+
+```hcl
+profile "mine" {
+  use          = ["sandbox/ateam-fence/open", "dev/go"]
+  mac_services = ["disks"]
+}
+```
+
+| Group | Services | What for |
+|---|---|---|
+| `clipboard` | `com.apple.pasteboard.1` | `pbpaste`, `pbcopy`, an image pasted into an agent. It holds what you copied last, a password included |
+| `disks` | `com.apple.DiskArbitration.diskarbitrationd`, `com.apple.storagekitd`, `com.apple.storagekitd.dm` | `diskutil list`, `system_profiler SPStorageDataType` |
+| `authorization` | `com.apple.authd` | `networksetup` asks it even to list; a command also asks it to act as an administrator, and macOS then prompts you |
+
+- **A group no profile of the launch lists is closed**, under both backends.
+- **`ateam chat` opens the clipboard**: it adds the profile `desktop/clipboard`. `run`, `shell` and the unattended commands do not. To keep it closed in chat, declare `profile "desktop/clipboard" {}` in `~/.ateam/ateam.hcl`.
+- Typing and pasting text into an attended session needs none of this: your terminal does the paste.
+- `--dry-run` and the launch summary print a `mac_services` line.
+- How each backend does it:
+  - ateam-fence refuses every service outside a fixed list of its own (logging, fonts, name lookups); the groups listed are added to it.
+  - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these three groups only.
+- The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`.
+- Run on macOS, 2026-12-07, with `ateam run`:
+  - The clipboard, both backends: `pbpaste` is refused without `desktop/clipboard` (exit 1) and prints the clipboard with it.
+  - `diskutil list` with `desktop/system-info`: works under nono. **Under ateam-fence it printed nothing**, with exit 0. The log of that run names a refused `com.apple.storagekitd`, since added to the group and not run again, and a refused device access (`iokit-open-user-client CoreStorageUserClient`), which nono refuses too without stopping it.
+  - `networksetup` and `system_profiler` were not run again with the groups open.
+  - Not run: `ateam chat` itself, pasting an image into an agent.
+- nono prints a footer after a command, "Sandbox blocked system services", that lists a refused service and `user-preference-read`, which nono refuses on its own. ateam turns off the prompt that offers to save a rule for them (`NONO_NO_SAVE_PROMPT`); the footer stays.
+- No effect on Linux.
 
 ### Terminal multiplexers
 

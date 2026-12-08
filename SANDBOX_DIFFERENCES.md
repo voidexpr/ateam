@@ -235,6 +235,23 @@ Notes:
 - Claude sandbox: listing `localhost` in `allowedDomains` only affects connections that go through the proxy; `localhost` is in `NO_PROXY`, so a plain `curl localhost` is a direct connection and is not covered by it.
 - nono's method and path rules and its key injection are not used by ateam yet (phase 3).
 
+## System services (macOS)
+
+A Mach lookup: a program reaches a system service by its name. Checked 2026-12-07.
+
+| | nono 0.82.0 | fence (both) | An ateam profile |
+|---|---|---|---|
+| Default | Every service, src (`(allow mach-lookup)` in the binary's profile text), less five keychain services | A fixed list of 20, src (`GenerateSandboxProfile`): logging, fonts, name lookups, configd, the security server | The backend's default, less the groups below |
+| The clipboard (`com.apple.pasteboard.1`) | Open, src. With ateam's deny appended: refused, **run**; without it (`mac_services` lists `clipboard`): `pbpaste` works, **run** | Refused, **run** (`pbpaste`, in the system log) | Closed unless `mac_services` lists `clipboard`; `ateam chat` lists it |
+| Disks (`diskarbitrationd`, `storagekitd`, `storagekitd.dm`), authorization (`authd`) | Open, src | Refused, **run** (`diskutil list`, `system_profiler`, `networksetup`) | Closed unless listed |
+| A setting to change it | Raw Seatbelt rules, appended after nono's own: a later deny wins, **run** | `macos.mach.lookup`: names, a prefix, or `*` | `mac_services`, by group |
+
+- ateam under nono: one `(deny mach-lookup (global-name NAME))` per service of a group not listed. Under fence: the names of the groups listed, in `macos.mach.lookup`.
+- A service outside ateam's three groups: open under nono, refused under fence.
+- `diskutil list` with the `disks` and `authorization` groups open, **run** 2026-12-07: lists the disks under nono (nono's footer names a refused `iokit-open-user-client (CoreStorageUserClient)`, which did not stop it), prints nothing under fence. The log of the fence run names `mach-lookup com.apple.storagekitd` (added to the `disks` group since, not run again), `iokit-open-user-client CoreStorageUserClient` and `sysctl-read kern.iossupportversion`.
+- A deny appended to nono's profile holds for a service, **run**: nono's footer names `mach-lookup (com.apple.pasteboard.1)` as blocked.
+- nono's source gives no reason for the open default beyond "allow service resolution"; the keychain denies were added because the open lookup went around the file rules. The clipboard is the same kind of way around.
+
 ## Upstream issues
 
 nono's tracker, all open on 2026-11-23. Only the issue texts were read, not the discussions.

@@ -157,6 +157,7 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("domains", p.Domains)
 	list("deny_domains", p.DenyDomains)
 	list("listen", p.Listen)
+	list("mac_services", p.Services)
 	list("outside_commands", p.OutsideCommands)
 }
 
