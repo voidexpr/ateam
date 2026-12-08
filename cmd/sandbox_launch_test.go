@@ -105,6 +105,28 @@ func TestPlanLaunchRefusesUnenforcedRules(t *testing.T) {
 	}
 }
 
+// Codex keeps its login in ~/.codex/auth.json, which sandbox/secrets
+// closes: a launch whose agent is codex reopens it through agent/codex, as
+// a claude launch reopens the keychain. A launch of another agent does not.
+func TestCodexLaunchReadsItsLogin(t *testing.T) {
+	launchFixture(t)
+	auth := filepath.Join(os.Getenv("HOME"), ".codex", "auth.json")
+	codex, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, agent: "codex"}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !codex.policy.Readable(auth) {
+		t.Errorf("a codex launch must read %s", auth)
+	}
+	claude, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/open"}}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claude.policy.Readable(auth) {
+		t.Errorf("a claude launch must not read %s", auth)
+	}
+}
+
 func TestPlanLaunchNono(t *testing.T) {
 	work := launchFixture(t)
 	home := os.Getenv("HOME")

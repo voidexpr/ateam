@@ -106,7 +106,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `sandbox/ateam-fence/readonly` | `sandbox/ateam-fence`, `sandbox/secrets` and `sandbox/private-files`, the working folder readable, nothing writable, no host. To look at a code base without changing it, one not trusted yet included: `ateam exec "audit this repository" --profile sandbox/ateam-fence/readonly`. An unattended run still writes its own folders and reaches its agent's API. `ateam profile gen` runs under it |
 | `sandbox/secrets` | Keys, credentials, shell histories, app data that holds logins: unreadable. Also external volumes, the folders of terminal multiplexers, and on Linux the sockets that control the machine (`/run/user`, Docker, containerd, podman, D-Bus) |
 | `sandbox/private-files` | Personal content: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders, mail, messages and calendars: unreadable. To set your own list, declare this profile in `~/.ateam/ateam.hcl` |
-| `agent/claude`, `agent/codex` | The agent's own files and API hosts. Added automatically for the agent a launch runs |
+| `agent/claude`, `agent/codex` | The agent's own files and API hosts, and its login: `agent/claude` reopens the keychain, `agent/codex` reopens `~/.codex/auth.json`, both closed by `sandbox/secrets`. Added automatically for the agent a launch runs. Listed for a launch of another agent, their reopening contradicts `sandbox/secrets`: the launch is refused |
 | `agent/ateam` | ateam's own files, open: to run ateam inside the sandbox (below) |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/all` | Each toolchain's caches (writable) and registries (reachable) |
 | `dev/github` | github.com hosts |
@@ -200,7 +200,7 @@ ateam shell --profile sandbox/nono/open,agent/ateam,agent/claude,dev/go
 $ ateam exec "ping" --model haiku        # runs inside the same sandbox
 ```
 
-The inner runs share the outer sandbox: **the outer profile's rules apply to them, not their own profile's.** ateam prints a line saying so. Add `agent/claude` (or the agent the inner runs use) to the outer launch for its files and API hosts.
+The inner runs share the outer sandbox: **the outer profile's rules apply to them, not their own profile's.** ateam prints a line saying so. Add `agent/claude` (or the agent the inner runs use) to the outer launch for its files and API hosts. For Codex, give the outer launch `--agent codex` too: `agent/codex` reopens Codex's login, which only the profile of the launch's own agent may do.
 
 For supervised coding (`ateam code`), either run the supervisor without nono and give its sub-runs a nono profile (each sub-run gets its own sandbox), or run the supervisor under `sandbox/nono/open,agent/ateam` (all of it shares one sandbox).
 

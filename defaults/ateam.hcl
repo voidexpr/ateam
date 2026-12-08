@@ -1695,7 +1695,14 @@ profile "agent/ateam" {
 // under /opt/homebrew, which both backends read. Another install (npm)
 // needs a read rule of its folder.
 profile "agent/codex" {
-  write_filter = "~/.codex"
+  // sandbox/secrets excludes exactly ~/.codex/auth.json: Codex's login when
+  // it keeps its files in ~/.codex (no config_dir of ateam's). The override
+  // opens it, read and write (Codex refreshes its token there), as
+  // agent/claude reopens the login keychain.
+  write_filter = <<-EOF
+    ~/.codex
+    override include ~/.codex/auth.json
+  EOF
   domains      = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
 }
 
