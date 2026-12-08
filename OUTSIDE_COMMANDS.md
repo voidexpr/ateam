@@ -83,6 +83,30 @@ outside_commands = [
 - Two entries that allow the same command line and answer it differently are an error: two right sides for one left side, or `gh * => glab` beside `gh issue list`.
 - The right side is hidden from the listing, not protected as a secret: do not write a token in an entry. `{{` in an entry is an error, kept for a later way to fill in a secret.
 
+## `ps` on macOS
+
+`/bin/ps` is setuid root on macOS, and Seatbelt refuses to run a setuid program: under both backends `ps` fails with `Operation not permitted`. The built-in profile `tools/ps` holds one entry for it:
+
+```hcl
+profile "tools/ps" {
+  outside_commands = ["ps * => /bin/ps @ unsandboxed"]
+}
+```
+
+```bash
+ateam chat --profile sandbox/ateam-fence/open,dev/go,tools/ps
+$ ps aux          # runs outside: every process, as in a plain terminal
+$ ps -axE         # refused, exit 126
+```
+
+- **The environment options are refused**: `-E`, `-e` and `e` print the environment of your other processes, tokens included. The broker refuses them for any entry whose program is `ps`, whoever wrote the entry. It errs on the side of refusing: `ps -ueve` is refused, `ps -u eve` runs.
+- What it opens: the list of every process of the machine with its arguments, to the session. An argument that holds a secret (`--token=...`) is in it.
+- macOS only: on Linux `ps` runs in the sandbox, and ateam leaves the entry out.
+- It is not part of `sandbox/BACKEND/open`: a launch with it starts a command broker and puts a `ps` first in `PATH`. Add it to the launch, or to a profile of your own.
+- As for every outside command: asked from the working folder or below it, no input, no terminal.
+- No warning is printed for this entry's `*`; the same entry in a profile of yours draws the usual one.
+- Checked by unit tests (the refusals, the plan of a launch). Not yet by a real launch.
+
 ## A sandbox of its own
 
 ```hcl

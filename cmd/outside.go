@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -14,6 +16,9 @@ import (
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/spf13/cobra"
 )
+
+// psProfile is the built-in profile that sends ps outside the sandbox.
+const psProfile = "tools/ps"
 
 // outsideCommands reads the outside_commands of a composed profile: the
 // command lines its sandboxed command may have run with no sandbox. An
@@ -25,6 +30,12 @@ func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	// ps is setuid root on macOS, which no sandbox there runs: the
+	// built-in profile sends it outside. On Linux it runs in the sandbox,
+	// and the entry is left out.
+	if goruntime.GOOS != "darwin" {
+		list = slices.DeleteFunc(list, func(e broker.Entry) bool { return e.Source == psProfile })
 	}
 	for _, entry := range list {
 		if _, err := exec.LookPath(entry.Run[0]); err != nil && !strings.ContainsRune(entry.Run[0], filepath.Separator) {
@@ -39,7 +50,10 @@ func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
 func outsideWarnings(list broker.List, policy *sandboxpolicy.Policy) []string {
 	var warnings []string
 	for _, entry := range list {
-		if entry.Open && entry.Where == broker.Unsandboxed {
+		// Not said for the built-in ps: every launch has it, and the broker
+		// refuses the arguments that would give more than a process list.
+		builtinPs := entry.Source == psProfile && entry.Guarded()
+		if entry.Open && entry.Where == broker.Unsandboxed && !builtinPs {
 			warnings = append(warnings, fmt.Sprintf(
 				"outside command %q runs %s with any arguments and no sandbox:\n"+
 					"  the sandboxed command has all of that program, with your access.\n"+

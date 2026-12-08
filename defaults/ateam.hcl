@@ -1489,6 +1489,19 @@ profile "sandbox/ateam-fence/open" {
   write_filter = "."
 }
 
+// ps on macOS is setuid root, which no sandbox there runs. This entry has
+// ateam run it outside the sandbox (OUTSIDE_COMMANDS.md): `ps` typed in a
+// sandboxed command then lists every process, as in a plain terminal.
+// ateam refuses the options that print the environment of processes (-E,
+// -e, e): it holds tokens. macOS only: on Linux ps runs in the sandbox and
+// ateam leaves the entry out. Not used by another built-in profile: add
+// it to a launch (--profile sandbox/ateam-fence/open,tools/ps) or to a
+// profile of your own. A launch with it starts a command broker and puts
+// a `ps` first in the command's PATH.
+profile "tools/ps" {
+  outside_commands = ["ps * => /bin/ps @ unsandboxed"]
+}
+
 // What nearly everyone closes: unreadable. To reopen one path, a profile
 // that uses this one (or the command line, --read) writes
 // `override include PATH`.

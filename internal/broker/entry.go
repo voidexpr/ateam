@@ -14,6 +14,7 @@ package broker
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -114,6 +115,59 @@ func (e Entry) answersLike(o Entry, argv []string) bool {
 // entry's words follow its Run.
 func (e Entry) runFor(argv []string) []string {
 	return slices.Concat(e.Run, argv[len(e.Asked):])
+}
+
+// Guarded reports whether the broker checks the arguments of what e runs
+// itself (refuses): an entry that runs ps.
+func (e Entry) Guarded() bool {
+	return filepath.Base(e.Run[0]) == "ps"
+}
+
+// refuses returns why the broker will not run run, the command line of a
+// matched entry, "" when it will. ps run outside a sandbox prints the
+// environment of the user's other processes with -E or -e, tokens
+// included: those are refused whatever the entry allows.
+func refuses(run []string) string {
+	if filepath.Base(run[0]) == "ps" && psShowsEnvironment(run[1:]) {
+		return "ps with an option that prints the environment of processes (-E, -e, e) is not run outside the sandbox"
+	}
+	return ""
+}
+
+// psShowsEnvironment reports whether the arguments of ps hold the option
+// E or e. Options come in groups ("-axE"), the first argument is one
+// without its dash ("aux"), and G, g, O, o, p, t, U and u take a value:
+// the rest of the group or the next argument, which is not looked at.
+// It errs on the side of refusing: the first argument without a dash is
+// read as options only, and what follows u in a group is read as options
+// too, since ps takes "aux" for the options a, u and x.
+func psShowsEnvironment(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		group, dashed := args[i], strings.HasPrefix(args[i], "-")
+		switch {
+		case group == "--":
+			return false
+		case dashed:
+			group = group[1:]
+		case i > 0:
+			continue
+		}
+		for j, option := range group {
+			if option == 'e' || option == 'E' {
+				return true
+			}
+			if !dashed || !strings.ContainsRune("GgOoptUu", option) {
+				continue
+			}
+			if j == len(group)-1 {
+				i++
+			}
+			if option != 'u' && option != 'U' {
+				break
+			}
+		}
+	}
+	return false
 }
 
 // ParseList reads the entries of a profile. source names the profile an

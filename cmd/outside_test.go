@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -317,5 +318,37 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	}
 	if _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p"); err == nil {
 		t.Error("a Docker place with file rules must be refused")
+	}
+}
+
+// The built-in tools/ps sends ps outside the sandbox on macOS only, and
+// draws no warning for its open entry: the broker guards its arguments.
+func TestBuiltinPsProfile(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	shortHome(t)
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "tools/ps"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}
+	plan, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goruntime.GOOS != "darwin" {
+		if len(plan.outside) != 0 || plan.broker != nil {
+			t.Errorf("ps runs in the sandbox here: %v", plan.outside.Asked())
+		}
+		return
+	}
+	if got := plan.outside.Asked(); !slices.Equal(got, []string{"ps *"}) || plan.outside[0].Run[0] != "/bin/ps" || plan.broker == nil {
+		t.Fatalf("outside commands = %v, broker %v", got, plan.broker)
+	}
+	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
+		if strings.Contains(warning, "any arguments") {
+			t.Errorf("the built-in ps entry draws a warning: %s", warning)
+		}
+	}
+	// The same entry written by a user is warned about.
+	own, err := broker.ParseList([]string{"ps * @ unsandboxed"}, func(string) string { return "mine" })
+	if err != nil || len(outsideWarnings(own, plan.policy)) == 0 {
+		t.Errorf("an open unsandboxed entry of a user's profile is said: %v", err)
 	}
 }

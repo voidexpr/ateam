@@ -322,6 +322,10 @@ func (b *Broker) serve(conn net.Conn) {
 		return
 	}
 	rec.Entry, rec.Ran, rec.Where = entry.Text, entry.Run, entry.Where
+	if reason := refuses(entry.Run); reason != "" {
+		refuse(rec, reason)
+		return
+	}
 
 	started := time.Now()
 	code := b.run(conn, out, entry, cwd)
