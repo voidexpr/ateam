@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,11 +71,25 @@ func outsideStateDir(ateamHome, projectDir string) string {
 }
 
 // planOutsideBroker returns the broker of a launch with these outside
-// commands, nil without any. Nothing is created.
+// commands, nil without any, and the commands it serves. Nothing is
+// created.
 //
 // A Unix socket path is short (about 100 bytes): for a project deep in
-// the tree the broker's files go to the user directory instead.
-func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
+// the tree the broker's files go to the user directory instead. Where
+// that is too deep as well, a launch whose only outside command is the
+// built-in ps goes on without it, and says so: every launch has that
+// entry on macOS, and none must fail for it.
+func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, broker.List, error) {
+	o, err := planBroker(cfg, env, list, ateamHome, projectDir, workDir, profile)
+	var tooLong *broker.SocketPathError
+	if errors.As(err, &tooLong) && !slices.ContainsFunc(list, func(e broker.Entry) bool { return e.Source != psProfile }) {
+		fmt.Fprintf(os.Stderr, "ateam: ps is not sent outside the sandbox, where macOS refuses to run it: %v\n", err)
+		return nil, nil, nil
+	}
+	return o, list, err
+}
+
+func planBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}

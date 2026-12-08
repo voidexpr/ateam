@@ -111,7 +111,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `dev/github` | github.com hosts |
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
-| `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Not part of `open` or `project`: add it to the launch. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
+| `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
@@ -296,7 +296,7 @@ profile "mine" {
 - The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`.
 - Run on macOS, 2026-12-07, with `ateam run`:
   - The clipboard, both backends: `pbpaste` is refused without `desktop/clipboard` (exit 1) and prints the clipboard with it.
-  - `diskutil list` with `desktop/system-info`: works under nono. **Under ateam-fence it printed nothing**, with exit 0. The log of that run names a refused `com.apple.storagekitd`, since added to the group and not run again, and a refused device access (`iokit-open-user-client CoreStorageUserClient`), which nono refuses too without stopping it.
+  - `diskutil list` with `desktop/system-info`: lists the disks under both backends. Under ateam-fence it first printed nothing, with exit 0, until `com.apple.storagekitd` joined the group. A device access both backends refuse (`iokit-open-user-client CoreStorageUserClient`) does not stop it.
   - `networksetup` and `system_profiler` were not run again with the groups open.
   - Not run: `ateam chat` itself, pasting an image into an agent.
 - nono prints a footer after a command, "Sandbox blocked system services", that lists a refused service and `user-preference-read`, which nono refuses on its own. ateam turns off the prompt that offers to save a rule for them (`NONO_NO_SAVE_PROMPT`); the footer stays.

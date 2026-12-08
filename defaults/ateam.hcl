@@ -1280,7 +1280,7 @@ profile "sandbox/nono" {
 // reading is closed by default. They are used so that a rule added on top
 // (--read ~, a wider profile) does not open what they close.
 profile "sandbox/nono/project" {
-  use         = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files"]
+  use         = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files", "tools/ps"]
   read_filter = <<-EOF
     .
     ~/.gitconfig
@@ -1292,7 +1292,7 @@ profile "sandbox/nono/project" {
 // The home readable except secrets and private files, the granted folder
 // writable.
 profile "sandbox/nono/open" {
-  use          = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files"]
+  use          = ["sandbox/nono", "sandbox/secrets", "sandbox/private-files", "tools/ps"]
   read_filter  = "~"
   write_filter = "."
 }
@@ -1474,7 +1474,7 @@ profile "sandbox/ateam-fence" {
 // reading is closed by default. They are used so that a rule added on top
 // (--read ~, a wider profile) does not open what they close.
 profile "sandbox/ateam-fence/project" {
-  use         = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
+  use         = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files", "tools/ps"]
   read_filter = <<-EOF
     .
     ~/.gitconfig
@@ -1484,7 +1484,7 @@ profile "sandbox/ateam-fence/project" {
 }
 
 profile "sandbox/ateam-fence/open" {
-  use          = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files"]
+  use          = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files", "tools/ps"]
   read_filter  = "~"
   write_filter = "."
 }
@@ -1517,10 +1517,11 @@ profile "desktop/system-info" {
 // sandboxed command then lists every process, as in a plain terminal.
 // ateam refuses the options that print the environment of processes (-E,
 // -e, e): it holds tokens. macOS only: on Linux ps runs in the sandbox and
-// ateam leaves the entry out. Not used by another built-in profile: add
-// it to a launch (--profile sandbox/ateam-fence/open,tools/ps) or to a
-// profile of your own. A launch with it starts a command broker and puts
-// a `ps` first in the command's PATH.
+// ateam leaves the entry out. Used by sandbox/BACKEND/open and
+// sandbox/BACKEND/project; a profile built on sandbox/BACKEND adds it
+// itself. A launch with it starts a command broker and puts a `ps` first
+// in the command's PATH; where the broker's socket path would be too long
+// the launch goes on without it and says so.
 profile "tools/ps" {
   outside_commands = ["ps * => /bin/ps @ unsandboxed"]
 }

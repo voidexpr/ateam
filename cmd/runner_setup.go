@@ -673,7 +673,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if err != nil {
 		return nil, err
 	}
-	outside, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
+	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
 	if err != nil {
 		return nil, err
 	}

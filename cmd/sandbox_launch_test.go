@@ -26,6 +26,13 @@ func launchFixture(t *testing.T) string {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv(runtime.HomeEnv, filepath.Join(home, ".ateam"))
+	// The built-in ps entry gives every open launch on macOS a broker,
+	// when the socket path is short enough: left out, so that a launch
+	// under test does not depend on the length of its temporary folder.
+	// TestBuiltinPsProfile turns it on.
+	was := psOutside
+	psOutside = false
+	t.Cleanup(func() { psOutside = was })
 	// The terminal the tests run in is not part of a launch under test.
 	for _, name := range sandboxpolicy.MultiplexerEnv() {
 		t.Setenv(name, "")

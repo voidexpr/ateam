@@ -264,10 +264,10 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := planOutsideBroker(cfg, nil, list, home, "", proj, "p"); err == nil || !strings.Contains(err.Error(), "needs a project") {
+	if _, _, err := planOutsideBroker(cfg, nil, list, home, "", proj, "p"); err == nil || !strings.Contains(err.Error(), "needs a project") {
 		t.Errorf("a Docker place without a project: %v", err)
 	}
-	o, err := planOutsideBroker(cfg, env, list, home, env.ProjectDir, proj, "p")
+	o, _, err := planOutsideBroker(cfg, env, list, home, env.ProjectDir, proj, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	// folder is the launch's, the root, not where ateam was started.
 	below := *env
 	below.WorkDir = filepath.Join(proj, "web")
-	if o, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p"); err != nil {
+	if o, _, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p"); err != nil {
 		t.Fatal(err)
 	}
 	if cmd, err = o.command(entry, filepath.Join(proj, "web")); err != nil {
@@ -316,7 +316,7 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p"); err == nil {
+	if _, _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p"); err == nil {
 		t.Error("a Docker place with file rules must be refused")
 	}
 }
@@ -327,16 +327,18 @@ func TestBuiltinPsProfile(t *testing.T) {
 	needFence(t)
 	launchFixture(t)
 	shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open", "tools/ps"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}
+	// sandbox/BACKEND/open uses tools/ps.
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}
 	plan, err := planLaunch(f, modeRun, []string{"true"})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(plan.outside) != 0 || plan.broker != nil {
+		t.Fatalf("where ps runs in the sandbox (Linux) the entry is left out: %v, %v", plan.outside.Asked(), err)
 	}
 	if goruntime.GOOS != "darwin" {
-		if len(plan.outside) != 0 || plan.broker != nil {
-			t.Errorf("ps runs in the sandbox here: %v", plan.outside.Asked())
-		}
 		return
+	}
+	psOutside = true
+	if plan, err = planLaunch(f, modeRun, []string{"true"}); err != nil {
+		t.Fatal(err)
 	}
 	if got := plan.outside.Asked(); !slices.Equal(got, []string{"ps *"}) || plan.outside[0].Run[0] != "/bin/ps" || plan.broker == nil {
 		t.Fatalf("outside commands = %v, broker %v", got, plan.broker)
@@ -350,5 +352,20 @@ func TestBuiltinPsProfile(t *testing.T) {
 	own, err := broker.ParseList([]string{"ps * @ unsandboxed"}, func(string) string { return "mine" })
 	if err != nil || len(outsideWarnings(own, plan.policy)) == 0 {
 		t.Errorf("an open unsandboxed entry of a user's profile is said: %v", err)
+	}
+	// `ateam run -- ps aux` reaches the shim: the command keeps its name.
+	f.read = readOwnBinary(t)
+	direct, err := planLaunch(f, modeRun, []string{"ps", "aux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := direct.wrapped(t.Context(), modeRun, filepath.Join(t.TempDir(), "fence.json"))
+	if err != nil || !slices.Equal(argv[len(argv)-2:], []string{"ps", "aux"}) {
+		t.Errorf("the command line ends with %v, want ps aux: %v", argv[max(0, len(argv)-2):], err)
+	}
+	// A socket path too long for the system: the launch goes on without ps.
+	t.Setenv(runtime.HomeEnv, filepath.Join(os.Getenv("HOME"), strings.Repeat("deep/", 20)))
+	if plan, err = planLaunch(f, modeRun, []string{"true"}); err != nil || plan.broker != nil || len(plan.outside) != 0 {
+		t.Errorf("a long socket path drops ps and nothing else: %v, %v", plan, err)
 	}
 }

@@ -85,7 +85,19 @@ outside_commands = [
 
 ## `ps` on macOS
 
-`/bin/ps` is setuid root on macOS, and Seatbelt refuses to run a setuid program: under both backends `ps` fails with `Operation not permitted`. The built-in profile `tools/ps` holds one entry for it:
+On macOS, `ps` typed in a sandboxed command is run outside the sandbox by ateam. It is the one outside command a launch has without asking for it.
+
+### Why
+
+- `/bin/ps` is setuid root on macOS: it needs root to read the arguments of other users' processes.
+- Seatbelt, the system's sandbox that both backends use, refuses to start a setuid program. Under nono and under ateam-fence `ps` fails with `Operation not permitted`; nono reports it as `forbidden-exec-sugid`.
+- No profile rule lifts that: a path rule does not apply, and the one Seatbelt rule that lets a setuid program start runs it with no sandbox at all.
+- Agents use `ps` all the time (is the server up, what holds the port, did the test leave a process). Without it they stall or guess.
+- On Linux `ps` is an ordinary program that reads `/proc`. It runs inside the sandbox, and none of this applies.
+
+### How it works
+
+The built-in profile `tools/ps` holds one outside command:
 
 ```hcl
 profile "tools/ps" {
@@ -93,19 +105,47 @@ profile "tools/ps" {
 }
 ```
 
+- `sandbox/BACKEND/open` and `sandbox/BACKEND/project` use `tools/ps`. A profile built on `sandbox/BACKEND` (the closed starting point) adds it itself.
+- So every launch under them starts a command broker, and gets a folder with a `ps` in it first in `PATH`: a link to ateam (a shim, see below).
+- `ps aux` in the session starts that shim. It sends the command line to the broker, which runs `/bin/ps aux` outside the sandbox and sends the output and the exit code back.
+- `ateam run --profile ... -- ps aux` goes the same way: a command that is a shim of its launch is started by its name.
+- The output is that of a plain terminal: every process of the machine.
+
 ```bash
-ateam chat --profile sandbox/ateam-fence/open,dev/go,tools/ps
+ateam chat --profile sandbox/ateam-fence/open,dev/go
 $ ps aux          # runs outside: every process, as in a plain terminal
 $ ps -axE         # refused, exit 126
 ```
 
+What ateam refuses, and what it opens:
+
 - **The environment options are refused**: `-E`, `-e` and `e` print the environment of your other processes, tokens included. The broker refuses them for any entry whose program is `ps`, whoever wrote the entry. It errs on the side of refusing: `ps -ueve` is refused, `ps -u eve` runs.
-- What it opens: the list of every process of the machine with its arguments, to the session. An argument that holds a secret (`--token=...`) is in it.
-- macOS only: on Linux `ps` runs in the sandbox, and ateam leaves the entry out.
-- It is not part of `sandbox/BACKEND/open`: a launch with it starts a command broker and puts a `ps` first in `PATH`. Add it to the launch, or to a profile of your own.
-- As for every outside command: asked from the working folder or below it, no input, no terminal.
+- **The session sees every process with its arguments.** An argument that holds a secret (`--token=...`) is in the list. A sandboxed command could not see the processes outside its sandbox before.
 - No warning is printed for this entry's `*`; the same entry in a profile of yours draws the usual one.
-- Checked by unit tests (the refusals, the plan of a launch). Not yet by a real launch.
+
+Limits, as for every outside command:
+
+- Asked from the launch's working folder or below it; `ps` typed in `/tmp` is refused.
+- No input and no terminal: the width of the output is not your terminal's (`ps auxww` for full lines).
+- `/bin/ps` typed with its path is the real program, in the sandbox: it fails as before.
+- On macOS, a `ps` left in the background by a shell that has exited is refused ([When a request is not served](#when-a-request-is-not-served)).
+- Where the broker's socket path would be too long for the system (a home or a project very deep in the tree), a launch whose only outside command is this one goes on without it and says so on stderr. `ps` then fails as it did.
+
+### Turning it off
+
+In `~/.ateam/ateam.hcl` (every project) or the project's `.ateam/ateam.hcl`:
+
+```hcl
+profile "tools/ps" {
+  outside_commands = []
+}
+```
+
+- A launch without any outside command starts no broker and gets no shim. `ps` then fails inside the sandbox with `Operation not permitted`.
+- `ateam run --dry-run` and `ateam profile show` say which it is: a line `outside    ps * => /bin/ps @ unsandboxed (tools/ps)` and a line `shims      ps`, or neither.
+- To keep `ps` for one project only, turn it off for all and add `tools/ps` to that project's profile, or the entry to `outside_commands` there.
+
+Checked by unit tests (the refusals, the plan of a launch, the long socket path) and run on macOS (2026-12-07), under nono and under ateam-fence: `ateam run --profile sandbox/BACKEND/open -- ps aux` lists about 1,500 processes, and `ps -axE` is refused with exit 126. Not run: `ps` typed in an attended agent or in `ateam shell`.
 
 ## A sandbox of its own
 

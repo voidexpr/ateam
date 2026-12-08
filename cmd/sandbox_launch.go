@@ -293,7 +293,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		if plan.broker, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
+		if plan.broker, plan.outside, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
 			return nil, err
 		}
 		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker); err != nil {
@@ -448,6 +448,13 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	argv[0] = binary
 	if p.policy == nil {
 		return argv, nil
+	}
+	// A command that is itself a shim of the launch (`ateam run -- ps
+	// aux`) keeps its name: it is found through PATH, where the shims come
+	// first. With its full path it would be the real program, inside the
+	// sandbox.
+	if p.broker != nil && slices.Contains(p.broker.names, p.argv[0]) {
+		argv[0] = p.argv[0]
 	}
 	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
 		argv = append([]string{argv[0], "--settings", agent.ClaudeSandboxOff}, argv[1:]...)

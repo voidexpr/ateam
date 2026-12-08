@@ -20,6 +20,12 @@ import (
 // psProfile is the built-in profile that sends ps outside the sandbox.
 const psProfile = "tools/ps"
 
+// psOutside: the entries of psProfile are used. ps is setuid root on
+// macOS, which no sandbox there runs; on Linux it runs in the sandbox and
+// the entries are left out. A variable for the tests, whose launches
+// would otherwise all carry a broker.
+var psOutside = goruntime.GOOS == "darwin"
+
 // outsideCommands reads the outside_commands of a composed profile: the
 // command lines its sandboxed command may have run with no sandbox. An
 // entry that cannot be read, or whose program is not found, is an error
@@ -31,10 +37,7 @@ func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
 	if err != nil {
 		return nil, err
 	}
-	// ps is setuid root on macOS, which no sandbox there runs: the
-	// built-in profile sends it outside. On Linux it runs in the sandbox,
-	// and the entry is left out.
-	if goruntime.GOOS != "darwin" {
+	if !psOutside {
 		list = slices.DeleteFunc(list, func(e broker.Entry) bool { return e.Source == psProfile })
 	}
 	for _, entry := range list {

@@ -135,10 +135,17 @@ func OutsideEnviron(environ []string) []string {
 	return append(out, OutsideEnv+"=1")
 }
 
+// SocketPathError is a socket path the system cannot bind: too long.
+type SocketPathError struct{ Path string }
+
+func (e *SocketPathError) Error() string {
+	return fmt.Sprintf("the command broker's socket path is %d bytes, more than the %d a Unix socket takes: %s", len(e.Path), maxSocketPath, e.Path)
+}
+
 // CheckSocketPath refuses a socket path the system cannot bind.
 func CheckSocketPath(path string) error {
 	if len(path) > maxSocketPath {
-		return fmt.Errorf("the command broker's socket path is %d bytes, more than the %d a Unix socket takes: %s", len(path), maxSocketPath, path)
+		return &SocketPathError{Path: path}
 	}
 	return nil
 }

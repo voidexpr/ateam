@@ -248,7 +248,7 @@ A Mach lookup: a program reaches a system service by its name. Checked 2026-12-0
 
 - ateam under nono: one `(deny mach-lookup (global-name NAME))` per service of a group not listed. Under fence: the names of the groups listed, in `macos.mach.lookup`.
 - A service outside ateam's three groups: open under nono, refused under fence.
-- `diskutil list` with the `disks` and `authorization` groups open, **run** 2026-12-07: lists the disks under nono (nono's footer names a refused `iokit-open-user-client (CoreStorageUserClient)`, which did not stop it), prints nothing under fence. The log of the fence run names `mach-lookup com.apple.storagekitd` (added to the `disks` group since, not run again), `iokit-open-user-client CoreStorageUserClient` and `sysctl-read kern.iossupportversion`.
+- `diskutil list` with the `disks` and `authorization` groups open, **run** 2026-12-07: lists the disks under nono (nono's footer names a refused `iokit-open-user-client (CoreStorageUserClient)`, which did not stop it), printed nothing under fence until `com.apple.storagekitd` joined the `disks` group, and lists them since, **run**. Still refused there without stopping it: `iokit-open-user-client CoreStorageUserClient`, `sysctl-read kern.iossupportversion`.
 - A deny appended to nono's profile holds for a service, **run**: nono's footer names `mach-lookup (com.apple.pasteboard.1)` as blocked.
 - nono's source gives no reason for the open default beyond "allow service resolution"; the keychain denies were added because the open lookup went around the file rules. The clipboard is the same kind of way around.
 
