@@ -1656,8 +1656,9 @@ profile "sandbox/private-files" {
   EOF
 }
 
-// Claude Code: its own files (it edits them) and the login keychain, which
-// it needs to sign in. A launch adds agent/<type> for the agent it runs.
+// Claude Code: its own files (it edits them) and its login, which it needs
+// to sign in: the keychain on macOS, ~/.claude/.credentials.json on Linux.
+// A launch adds agent/<type> for the agent it runs.
 profile "agent/claude" {
   // Claude's program: the launcher and the versions it leads to. Under an
   // open home these change nothing and are not sent to the backend; under
@@ -1670,14 +1671,16 @@ profile "agent/claude" {
     ~/{.claude,.claude.json,.claude.json.lock,.cache/claude,.local/state/claude}
     ~/Library/Caches/claude-cli-nodejs
 
-    # sandbox/secrets excludes exactly this path in its read filter. An
-    # include here would be an error: the override opens the folder, for
-    # reading too. It reaches sandbox/secrets because the profile of the
-    # launch's agent is used above the profiles selected. The launch
-    # summary lists it; --exclude ~/Library/Keychains closes the folder
-    # again. In a launch without sandbox/secrets it replaces nothing and
-    # says so (a warning), as in `ateam profile show agent/claude`.
+    # sandbox/secrets excludes exactly these paths in its read filter. An
+    # include here would be an error: the override opens them, for
+    # reading too (Claude refreshes its token there). It reaches
+    # sandbox/secrets because the profile of the launch's agent is used
+    # above the profiles selected. The launch summary lists it; --exclude
+    # closes the path again. In a launch without sandbox/secrets it
+    # replaces nothing and says so (a warning), as in `ateam profile show
+    # agent/claude`.
     override include ~/Library/Keychains
+    override include ~/.claude/.credentials.json
   EOF
   // mcp-proxy: the claude.ai connectors. Telemetry hosts are left closed.
   domains = ["api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"]
