@@ -3,9 +3,12 @@
 Status, 2026-12-08: **investigation; the whole chain was run once by
 hand on macOS and works** ("The chain, run by hand"). Nothing is designed
 for good, and nothing is built beyond the two commits listed in "Built so
-far". Direction after the experiments: **smolvm as the VM, behind
-ateam's sandbox places and the capability model.** Written from one day
-of experiments with the owner. Each fact below says how it is known:
+far". Direction after the experiments of 2026-12-08: smolvm as the VM,
+behind ateam's sandbox places and the capability model. **Reopened on
+2026-12-09** by the owner's shortlist (`plans/agent-vm-shortlist.md`) and
+by DevVM: the same network control can be had with plain Lima confined by
+a host sandbox, which ateam already has. See "DevVM, and Lima confined by
+ateam's own sandbox". Written from experiments with the owner. Each fact below says how it is known:
 **run** (the owner ran it that day, on macOS, Apple Silicon), **read**
 (a config file or help text on the owner's machine), or **research** (web
 pages read by a sub-agent on 2026-12-08, not run by us).
@@ -300,6 +303,86 @@ a tutorial by Cylab. No adversarial review found.
 - Pin a version and review before upgrading, rather than following
   several releases a day.
 
+### DevVM, and Lima confined by ateam's own sandbox (read 2026-12-09)
+
+`plans/agent-vm-shortlist.md` is the owner's wider survey (smolvm, DevVM,
+a gateway VM, Incus or libvirt, QEMU with a proxy, OpenShell). This
+section is what was read of DevVM's repository on 2026-12-09
+(https://github.com/devvmhq/devvm, its README and
+`docs/content/docs/internals/lima.md`). Nothing of it was run.
+
+**What it is.** A Go program (MIT) that gives each project folder a
+Lima VM, the agent running inside it. It uses Lima directly, not Colima,
+in a Lima home of its own.
+
+**How it confines a VM's network**, which is the part of interest:
+
+- All of a Lima VM's traffic leaves the host through one host process.
+  On macOS (`vz`) it is Lima's hostagent; on Linux it is QEMU.
+- macOS: DevVM starts the hostagent under `sandbox-exec`, with a Seatbelt
+  profile that lets it connect to the VM's ssh port, to DevVM's proxy on
+  the loopback and to the unix sockets of the VM's Lima folder, and
+  nowhere else. Root in the guest cannot change that: the rule is on a
+  host process.
+- Linux: a wrapper adds `restrict=on` to QEMU's network and one
+  `guestfwd` address that leads to the proxy.
+- The proxy on the host applies the rules, by host name. The guest gets
+  proxy variables; a "transparent mode" (0.2.0-rc.1) sends tools that
+  ignore them to the proxy too, by TLS server name, on ports 80 and 443
+  and a few listed ones. Other ports and UDP are refused.
+- Stated limits: the macOS profile limits the network only, so a
+  compromised hostagent still writes the user's files; `sandbox-exec` is
+  deprecated; on Linux a build with the internet reaches the host's
+  localhost.
+
+**Its Docker.** A `docker` layer gives the VM a real Docker engine. No
+socket on the host: DevVM turns off Lima's own forwards and has its own
+forwarder for TCP ports. The shortlist proposes an ssh relay of the
+guest's socket.
+
+**The project.** Created 2026-11-06, one author (849 of 852 commits),
+882 stars, stable 0.1.0 and four release candidates in a month. Releases
+are signed (minisign). No published advisory yet. Younger than smolvm,
+and as much one person's work.
+
+**Why it matters here: the technique, more than the tool.** ateam
+already has the two parts DevVM adds to Lima:
+
+| DevVM's part | ateam's |
+|---|---|
+| A Seatbelt profile around the VM's host process | An ateam-fence (or nono) launch: `ateam run --profile ... -- limactl ...` |
+| A proxy on the host that filters by host name | The proxy fence runs for `domains` |
+| QEMU `restrict=on` on Linux | Not there: ateam-fence on Linux would have to confine QEMU, to be looked at |
+
+So a third candidate, beside smolvm and DevVM: **plain Lima, its
+hostagent started inside an ateam sandbox.** The VM's network rules are
+then an ateam profile's `domains`, enforced by a tool ateam already
+ships, around a VM tool that is mature and widely used. It also answers
+the smolvm worry of #2288 from the other side: the host process of the
+VM is confined by us, files included, since an ateam profile limits
+files too, which DevVM's profile does not.
+
+What is not known, and decides it:
+
+- Does a Lima VM start and run when its hostagent is inside ateam-fence
+  or nono? Virtualization.framework, the ssh master, the sockets of the
+  Lima folder all have to work there.
+- Does all guest traffic really leave through that one process with the
+  default `vz` network? Colima's `user-v2` network uses a separate
+  process shared between VMs, which is why Lima itself and not Colima.
+- fence's proxy is an HTTP proxy: the guest must be told to use it
+  (Docker daemon included), or something like DevVM's transparent mode
+  is needed for tools that ignore proxy variables.
+- The Docker socket: Lima forwards a guest socket to a host socket by
+  itself (`portForwards` with `guestSocket` and `hostSocket`, which is
+  how Colima's `docker.sock` exists). Inside the sandbox that forward
+  must be allowed to listen in the Lima folder.
+
+**OpenShell** (shortlist, not read by us): a VM with no network card
+and a host supervisor, rich policy, but workloads must be non-root with
+no capabilities, so no Docker daemon in it. The owner's reading, shared:
+less aligned, more complex, and it lacks the Docker part.
+
 ### QEMU, driven directly
 
 - `restrict=on`: the guest reaches neither the host nor the outside. All
@@ -476,6 +559,12 @@ Still to find out. Scripts for 1 to 3 are in
    the VM).
 5. smolvm's VMM inside an ateam sandbox on macOS (issue #2288,
    `SMOLVM_BOOT_BINARY`): does a machine still start and run Docker?
+6. **Lima's hostagent inside an ateam sandbox** (see "DevVM, and Lima
+   confined by ateam's own sandbox"): does the VM start, is its traffic
+   held to the profile's `domains`, does the Docker socket forward work?
+   The first thing to try next: it would make the VM tool a mature one
+   and the network rules ateam's own.
+7. DevVM as it is, for comparison: its checks of the same list.
 
 Then, to build in ateam:
 
