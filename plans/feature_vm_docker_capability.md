@@ -114,7 +114,7 @@ The owner's machine: Colima 0.10.3, Lima 2.2.1, `vmType: vz`, network
 
 A throwaway instance was created with
 `colima start ateam-test --activate=false --cpu 2 --memory 4 --disk 20 --mount none --port-forwarder none`
-and checked (script: the session's scratchpad, `colima-check.sh`; all
+and checked (script: `plans/vm_docker_experiments/colima-check.sh`; all
 **run**):
 
 | Check | Result |
@@ -199,7 +199,7 @@ Against it:
 smolvm 1.40.8 from Homebrew (`brew install smol-machines/tap/smolvm`),
 macOS, Apple Silicon. A machine created with
 `smolvm machine create --name ateam-test --image docker:dind -v /var/lib/docker -v /var/lib/containerd --docker-socket --block-private`
-(script: the session's scratchpad, `smolvm-check.sh`; all **run**):
+(script: `plans/vm_docker_experiments/smolvm-check.sh`; all **run**):
 
 | Check | Result |
 |---|---|
@@ -221,6 +221,84 @@ macOS, Apple Silicon. A machine created with
 - So the two things Colima leaves open (the Mac's localhost, an allow
   list of hosts) are closed here, from the host side, and its kernel runs
   what `make test-docker` needs.
+
+### smolvm's security record (research, 2026-12-08)
+
+Read by a sub-agent from the repository's advisories, issues and docs,
+the company's pages and public commentary. Not checked by us beyond that.
+
+**Advisories.** 112 published between 2026-10-23 and 2026-12-07, none
+with a CVE id: 6 critical, 43 high, 46 medium, 17 low. Four batches (3,
+9, 37, 63). Most come from an automated scan: the project enrolled in
+Anthropic's OSS Scanner in November (issue #2037), whose reports are
+model-generated; 18 are from people. Many concern parts an agent's Docker
+machine does not use (packs, checkpoints, `smolvm serve`, the Kubernetes
+shim). Those that concern our use:
+
+| Area | Examples | Patched in |
+|---|---|---|
+| Host files through a mounted folder (virtio-fs), macOS included | GHSA-3f3h-2j75-mchp (escape via a symlink inode), GHSA-rh4q-5gf2-g3hf (guest-made symlinks reach host files outside the share), GHSA-pm5r-23wh-2j8m (read-only mounts enforced only in the guest), GHSA-9m3q-66qm-h7xr (host memory mapped through virtio-fs) | 1.3.7 to 1.35.5 |
+| The host's localhost | GHSA-6333-qp4g-mgvf (the guest dials its gateway address) | 1.36.0. Our run on 1.40.8 tried exactly this: refused |
+| The allow list | GHSA-8335-r3c5-xf6w, GHSA-pfvc-wf36-hxvv, GHSA-8gg6-m89x-hph3, GHSA-996j-299v-2647 and about 15 more bypasses | 1.36.0 to 1.38.0 |
+| The Docker socket bridge | No advisory mentions it | |
+
+Each is at `https://github.com/smol-machines/smolvm/security/advisories/GHSA-...`.
+
+**Open issues.**
+
+- #2288: **on macOS the VMM process is not confined.** It runs as the
+  user who started it, so a bug of the VMM reachable from the guest gives
+  that user's account. On Linux it has seccomp, Landlock and a uid per
+  VM, all recent. The reporter confined it on macOS with `sandbox-exec`
+  through `SMOLVM_BOOT_BINARY`, at about 30 ms a start. No reply from the
+  maintainers.
+- #2282: the allow list is by address, so another site on the same CDN
+  passes. Open, no fix. `smolvm-allowlist.sh` checks it.
+- #2223: five claims of escape and host damage; the maintainer accepts
+  some, a fix PR is open.
+- #960: macOS binaries are not signed by a developer id nor notarized.
+
+**The project's own model** (`SECURITY.md`, `docs/security-model.md`):
+guest root is untrusted by design; the user account, the host system and
+libkrun are trusted. Out of scope: whatever is reached through what was
+handed over (a mount, the network, a port), and unsigned releases. A
+private disclosure channel exists. No bounty, no third-party audit.
+
+**Who.** smol machines, Y Combinator Spring 2026, team size 1 by YC's
+page. Founder BinBin He (`BinSquare`), formerly AWS ECS/Fargate by the
+YC bio, about 90 % of the commits. A hosted product, smol cloud, billed
+by use; the engine is Apache-2.0.
+
+**What it stands on.** libkrun (Red Hat maintainers, since 2020, used by
+Podman's `krun` runtime). libkrun's own security model says the VM alone
+is not the boundary: the VMM is a proxy for the guest, and a virtio-fs
+share is not a sandbox for it; it asks for a confined VMM. smolvm ships
+**forks** of libkrun (433 commits ahead, 457 behind) and of its kernel.
+
+**Releases.** 234 since January, several a day, only the latest
+supported. Not signed: a checksum beside the binary. The Homebrew formula
+takes its hashes from the release by a scheduled job.
+
+**Commentary by others** is thin: the HN launch thread
+(https://news.ycombinator.com/item?id=47808268, where the same point
+about libkrun is made), a functional note by Simon Willison
+(https://simonwillison.net/2026/Aug/19/smolmachines-untrusted-sandbox/),
+a tutorial by Cylab. No adversarial review found.
+
+**What this means for the design.**
+
+- The network rules worked in our runs, and their bypasses get found and
+  fixed fast. They are not proven: treat the allow list as a strong
+  filter, not a guarantee.
+- A mounted folder is the riskiest thing to give a machine. Mount as
+  little as possible; `docker build` and `docker cp` need no mount.
+- The macOS gap of #2288 is one ateam can close itself: **run the VMM
+  inside an ateam sandbox**, as the reporter did with `sandbox-exec`. A
+  guest that breaks out of the VMM then lands in a sandbox that reads
+  and writes only the machine's own files. To try before relying on
+  smolvm on macOS.
+- Pin a version and review before upgrading, rather than following
+  several releases a day.
 
 ### QEMU, driven directly
 
@@ -382,19 +460,22 @@ whole chain by hand with smolvm. Not done: `make test-docker` against a
 Colima instance with buildx (it stopped on the credential helper, which
 is not Colima's doing; dropped, since smolvm is the candidate).
 
-Still to find out:
+Still to find out. Scripts for 1 to 3 are in
+`plans/vm_docker_experiments/` (README there), ready for the owner to run:
 
 1. smolvm with an allow list on the machine that runs `make test-docker`:
    which hosts a real build needs (registries, package mirrors, the Go
    proxy), and whether the CDN weakness (#2282) matters for them.
-2. A folder of the project mounted in the machine (`-v`), for the
-   targets that bind-mount it (`test-sandbox-docker`).
+2. A folder of the project mounted in the machine (`-v`), for what
+   bind-mounts it (ateam's `docker` container mode, listmanager).
+   `test-sandbox-docker` does not: it copies its files in with
+   `docker cp`.
 3. Linux: the same checks on a Linux host.
 4. What smolvm leaves reachable for a session: its own files and
    commands must not be in the place's rules (the agent must not manage
    the VM).
-5. A read of smolvm's advisories and open escape issues, before it is
-   the boundary.
+5. smolvm's VMM inside an ateam sandbox on macOS (issue #2288,
+   `SMOLVM_BOOT_BINARY`): does a machine still start and run Docker?
 
 Then, to build in ateam:
 

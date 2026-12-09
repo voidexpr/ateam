@@ -341,7 +341,7 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 - Checked by unit tests (the rules sent to each backend, the exclude replaced, the config folder) and run on macOS (2026-12-08):
   - `docker ps` through Colima's socket with `--socket`, under nono and ateam-fence, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone.
   - A sandboxed `make test-docker` served as an outside command in a place of its own, with the socket, a Docker config folder of its own and `auth.docker.io`: built with buildx, the tests pass, exit 0. That run set the variables through the entry (`=> env DOCKER_CONFIG=... make test-docker`), before the profile could.
-  - Not yet run: `tools/docker` as it is now, with the folder ateam makes.
+  - The same with `tools/docker` as it is now (`make test-docker @ sandbox/ateam-fence/project,tools/docker`), the folder made by ateam: exit 0.
 
 ### Terminal multiplexers
 
