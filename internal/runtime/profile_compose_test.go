@@ -273,8 +273,10 @@ func TestBuiltinSandboxProfilesCompose(t *testing.T) {
 		if cc.Type != backend {
 			t.Errorf("container type = %q", cc.Type)
 		}
-		if !slices.Contains(prof.Domains, "api.anthropic.com") {
-			t.Errorf("domains lack api.anthropic.com: %v", prof.Domains)
+		for _, host := range []string{"api.anthropic.com", "platform.claude.com"} {
+			if !slices.Contains(prof.Domains, host) {
+				t.Errorf("domains lack %s: %v", host, prof.Domains)
+			}
 		}
 		filters, err := cfg.FilterSource().Resolve(sandboxpolicy.Launch{Profiles: prof.FilterUses, Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded}, work, home)
 		if err != nil {

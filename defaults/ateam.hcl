@@ -1720,8 +1720,11 @@ profile "agent/claude" {
     override include ~/Library/Keychains
     override include ~/.claude/.credentials.json
   EOF
-  // mcp-proxy: the claude.ai connectors. Telemetry hosts are left closed.
-  domains = ["api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"]
+  // mcp-proxy: the claude.ai connectors. platform.claude.com: the login's
+  // tokens; without it Claude does not start right after a login (seen
+  // under sandbox/ateam-fence/project, 2026-12-09). Telemetry hosts are
+  // left closed.
+  domains = ["api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com"]
 }
 
 // For a command that runs ateam itself inside the sandbox (a shell you
