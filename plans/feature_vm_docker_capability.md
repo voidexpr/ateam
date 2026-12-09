@@ -383,6 +383,178 @@ and a host supervisor, rich policy, but workloads must be non-root with
 no capabilities, so no Docker daemon in it. The owner's reading, shared:
 less aligned, more complex, and it lacks the Docker part.
 
+### DevVM's code: use, copy or reimplement (read 2026-12-09)
+
+A sub-agent read the checkout `~/imports/devvm` (main at `406ce535`, 58
+commits past `v0.2.0-rc.1`). Not built, not run. fence's proxy was read
+by us the same day.
+
+**Size and making.** 113,700 lines of Go without tests, 134,800 of
+tests, about 2,100 of guest shell scripts. MIT. `go 1.27.4`. 852 commits
+in under six weeks by one author, 846 of them co-authored by a coding
+agent. More tests than code, real-VM end-to-end tests, a structure test
+that enforces package boundaries. Young, fast, one maintainer.
+
+**What ateam has to compare.** fence's proxy: an HTTP and a SOCKS proxy,
+about 2,300 lines with tests, allow or refuse by host name. No TLS
+decryption, no log of requests, no password, nothing for tools that
+ignore proxy variables. On macOS ateam opens localhost as a whole or not
+at all; DevVM's profile opens single ports.
+
+| Part of DevVM | Where, size | What it gives | For us |
+|---|---|---|---|
+| Lima handling and confinement | `internal/backend/lima`, 5,200; the mechanism itself about 600 (Seatbelt template 20 lines, QEMU wrapper 294) | Own Lima home, clone, start under `sandbox-exec`, `restrict=on` on Linux, a check that the VM still runs on the confined process | **Reimplement** on plain Lima, taking the profile template and the QEMU argument rewrite |
+| Host proxy | `internal/proxy`, 11,100, standard library only, 5 small leaf packages (2,350) | A proxy per VM with a password; rules by host, wildcard, port, method and path; a JSON log of allowed and blocked requests; two processes, the one that parses guest traffic sandboxed | **Copy, or grow fence's.** The main decision, see below |
+| Transparent mode | `assets/guest/transparent.sh` 493 (dnsmasq, nftables, socat in the guest), proxy side about 350 | Tools that ignore proxy variables, Docker containers included, on ports 80, 443 and listed ones, judged by TLS server name | **Copy**, with the proxy. Not a boundary: guest root can remove it, the host confinement holds |
+| A CA per VM | `internal/trust/ca.go` 177, leaf signing in the proxy | TLS decrypted only for hosts with a secret or a path rule | **Reimplement**, small. Containers do not trust it: unsolved there too |
+| Secret injection | proxy side `proxy/secrets.go` 1,114; store `internal/secrets` 1,794 | The guest holds a placeholder; the proxy puts the value in one header, for bound hosts. The proxy asks for a value through one function (`Lookup`) | **Copy the proxy side, write our own store** behind that function: keyit, the broker, Touch ID. With DevVM as a tool there is no hook |
+| SSH agent relay | `proxy/agent.go` 210 | A socket that passes only "list keys" and "sign" to an agent of chosen keys | **Copy or rewrite**: small |
+| Outbound ssh | a 20-line `ProxyCommand` script | ssh goes through the proxy with `CONNECT host:22`, by rule, logged | **Copy** |
+| Docker layer | `assets/layers/docker.sh` 61, proxy snippets for dockerd and containers | Docker in the VM, pointed at the proxy | **Copy the scripts.** The socket on the host is ours to add: DevVM has none and resets Lima's forwards |
+| Port forwarder | `internal/vmssh`, `internal/ports`, 3,500 | VM ports on the host's loopback | **Skip**: we need one socket |
+| Browser, Playwright | none | | Nothing to take |
+
+**Depending on DevVM as a tool does not fit.** It assumes the agent
+lives in the VM (over 40,000 lines serve that), has no Docker socket on
+the host and treats host sockets as something to keep away, and keeps
+its own state, policy format and secret store, where ours could not
+plug in.
+
+**The owner's four features, and where each lands.** They are mostly
+about the proxy and the broker on the host, not about the VM:
+
+| Feature | Needs |
+|---|---|
+| Secrets encrypted to a project identity (keyit), opened by the broker after Touch ID, never seen by the agent | A store in ateam's broker. For HTTP APIs: a proxy that decrypts TLS for the bound host and substitutes a placeholder (DevVM's proxy side). The client must trust a CA |
+| Playwright server held to some domains, with a log | A filtering proxy with a request log. fence's filters and does not log. The browser can run in a host sandbox or in the VM |
+| Outbound ssh to chosen hosts, with only that project's key | An agent socket served by the broker with the one decrypted key, and a rule for `host:22`. No VM needed. DevVM's relay is the model |
+| Injected secrets instead of `.env` files | By kind: HTTP header through the proxy; an outside command; a variable of the place or of the VM |
+
+So the proxy decision serves the host sandboxes as much as the VM. Two
+ways:
+
+- **Grow fence's proxy**: a request log, single localhost ports, a
+  password, then TLS decryption and substitution. We know the code; the
+  hard parts (interception, transparent mode) are still to write.
+- **Take DevVM's proxy into ateam** as a process of its own, used for
+  VMs first. It has those parts, tested. It is 11,000 young lines to
+  own, and five sub-features to strip (Nix cache, Cursor, token capture,
+  links, company proxy). fence has an `upstreamProxy` setting: host
+  sandboxes could later go through the same proxy. Not checked.
+
+Not decided.
+
+**Lima under a sandbox: run on the owner's Mac, 2026-12-09**
+(`plans/vm_docker_experiments/lima-sandbox-check.sh`, Lima 2.2.1, `vz`,
+the template `docker-rootful`, no mount).
+
+| Step | Result |
+|---|---|
+| 1. Lima as it comes | Docker through the host socket: ok. Lima forwards the guest's `/var/run/docker.sock` to `LIMA_HOME/NAME/sock/docker.sock` by itself. The Mac's localhost reached from the VM and from a container, on both test ports. The internet open |
+| 2. `limactl start` under `sandbox-exec`, DevVM's kind of profile: all network refused but the VM's ssh port, the sockets of its Lima folder and one port of the Mac's localhost | **Works.** The VM starts in 6 s. Docker through the host socket: ok, so the socket forward lives inside the sandbox. The allowed port answers (200), the other does not, from the VM and from a container. No internet |
+| 3. The same under `ateam run`, nono | Not started: nono wants a socket file for `--socket`, and was given the VM's folder |
+| 3. The same under `ateam run`, ateam-fence | Not started: Lima reads two sysctl values (`sysctl.proc_translated`, the boot session id) that the fence profile refuses |
+
+What it says:
+
+- **The technique holds on plain Lima**, with ten lines of profile and no
+  code of DevVM's. Root in the VM reaches one chosen port of the Mac and
+  nothing else.
+- **Lima picks a new ssh port at each start** unless `ssh.localPort` is
+  set: the first try of step 2 hung on it for ten minutes. The port must
+  be fixed per VM, as DevVM does.
+- **ateam's two backends are the wrong tool for the VM's host process.**
+  They close everything and open by rule; Lima and Virtualization need
+  much that is not listed. The profile for a VM is of the other kind:
+  everything allowed, the network closed, then tightened (writes outside
+  the VM's folder, reads of the secrets). So: a small profile of its own,
+  written by ateam and run with `sandbox-exec`, not a launch through
+  ateam-fence or nono. Step 3 is not pursued.
+- **Step 4, the proxy side: run, passes.** A small allow-list proxy
+  with a log (`allow-proxy.py`) on the one allowed port; Lima started
+  with the proxy variables; Docker's daemon in the VM given them by a
+  systemd drop-in; the `docker` command given them in the `proxies` of
+  its `config.json`.
+
+| Check (step 4) | Result |
+|---|---|
+| Lima hands the proxy to the VM | By itself (`propagateProxyEnv`), with `127.0.0.1` rewritten to `192.168.5.2` |
+| From the VM: a listed host, an unlisted one | 200; blocked and logged |
+| Docker's daemon pulls an image | ok, through the proxy |
+| From a container: a listed host by https and http, an unlisted one | 200, 200; blocked. The container gets the proxy from the `docker` command, nothing set by hand |
+| A container told to ignore the proxy | No answer |
+| `make test-docker` (buildx build, `apk`, `go mod download`, `npm install`, then Docker-in-Docker and its tests) | **exit 0**, Makefile and Dockerfile unchanged |
+
+  The hosts that build asked for, from the proxy's log:
+  `registry-1.docker.io`, `auth.docker.io`,
+  `production.cloudfront.docker.com`, `cdn.alpinelinux.org`,
+  `dl-cdn.alpinelinux.org`, `proxy.golang.org`,
+  `storage.googleapis.com`, `registry.npmjs.org`. Eight names. The log
+  also showed the VM's own `snapd` asking for `api.snapcraft.io`,
+  blocked.
+
+- **So for a real build, proxy variables were enough**: no transparent
+  mode, no certificate, no code of DevVM's. Build steps and containers
+  take the proxy from the `docker` command's config. What this does not
+  cover, and transparent mode would: a tool in a container that ignores
+  proxy variables, and anything that is not HTTP (it simply gets no
+  network, which is the safe failure).
+- Two small things seen: BusyBox's `wget` cannot fetch an https page
+  through a proxy (a first version of the check failed on it; `curl`
+  can), and Docker Hub's file hosts are easy to get wrong by hand
+  (`cloudfront`, not `cloudflare`): the log is how the list gets built.
+
+**Where this leaves the choice.** Plain Lima, a ten-line profile and a
+filtering proxy on one port did, on the owner's Mac, what was asked of
+smolvm: a Docker of the project's own behind a host socket, the Mac's
+localhost closed, an allow list of hosts the guest's root cannot change,
+a log, and `make test-docker` passing. With a VM tool that is mature and
+no third party in the boundary. Not shown yet: the same on Linux (QEMU
+`restrict=on`), a mounted folder, and the proxy being ateam's own.
+
+### What smolvm's and OpenShell's network control have that DevVM's proxy lacks (research, 2026-12-09)
+
+A sub-agent compared the three from their docs (DevVM: the checkout;
+smolvm: its repository; OpenShell: the docs folder of its repository,
+now `ai-openshell/openshell`, Apache-2.0, Rust, since the docs site did
+not answer). Source code was mostly not read: this is what each says it
+does.
+
+The uses in mind: (i) a Docker VM per project with an allow list and a
+log; (ii) secrets put into HTTP API calls by the host, never seen by the
+sandboxed code; (iii) a Playwright browser held to some domains, with a
+log of requests; (iv) outbound ssh with one project key.
+
+| Not in DevVM's proxy | Who has it | Worth for us | Work to add |
+|---|---|---|---|
+| A secret placed in a URL query parameter or path, not only a header | OpenShell (smolvm refuses it) | **High for (ii)**: some APIs take the key in the URL (Google Maps' older web services do, by memory, to check) | Moderate |
+| A log line per request on every allowed host, not one per connection | OpenShell, which decrypts all TLS by default | **High for (iii)**. DevVM logs a request only on hosts it decrypts: those with a secret or a method/path rule | Small as policy (a method/path rule per host), moderate as a switch. The browser must trust the VM's CA |
+| A queue of blocked destinations to approve, with a call that waits for the answer | OpenShell (proposals, `rule approve`); smolvm has a hook where a host program decides each connection | Medium: a way to grow an allow list | Moderate. DevVM already rereads its rules and lists what it blocked |
+| Removing a secret's value from a response that echoes it | smolvm | Medium for (ii) | Moderate |
+| The VM's CA handed to Chromium by a policy file | smolvm | Medium for (iii) | Small, guest side |
+| Every connection judged at the network layer: any port, an address by number, no proxy settings | smolvm (a network stack in the VMM), OpenShell (seccomp in the guest) | Medium for (i): a tool that ignores proxies, a database | Not a proxy feature: a user-space network stack behind the VM's network card |
+| UDP and ICMP rules | smolvm | Low | Same |
+| Rules and log lines per program in the guest | OpenShell | Low to medium | Needs a trusted part inside the guest |
+| Rules on GraphQL operations, MCP tools, JSON-RPC, WebSocket messages, query parameters | OpenShell | Low | Large, per protocol |
+| AWS request signing, OAuth refresh on the host | OpenShell | Low for the keys listed | Large |
+| Open connections closed when their rule changes; an audit-only mode per endpoint; a CA limited to the bound hosts; caps on a connection's idle time and life | OpenShell, smolvm | Low to medium each | Small to moderate each |
+
+None of the three has byte quotas, bandwidth limits, or an ssh agent
+that filters by key.
+
+What DevVM's proxy has that the two others lack, by the same reading:
+the proxy split in two with the part that parses guest traffic
+sandboxed; the TLS server name checked against the asked host without
+decrypting, so a client that pins certificates keeps working; a secret
+scoped by path as well as method; HTTP/2 and WebSocket inside decrypted
+connections; an ssh agent relay; a check at each start that the
+confinement holds; and a small base to adopt (11,000 lines of Go on the
+standard library, MIT), with one function where a secret store plugs in.
+
+For the four uses, the two gaps that matter are the first two rows. Both
+are additions to a proxy that already decrypts and substitutes, not
+reasons to choose another base.
+
 ### QEMU, driven directly
 
 - `restrict=on`: the guest reaches neither the host nor the outside. All
@@ -565,6 +737,17 @@ Still to find out. Scripts for 1 to 3 are in
    The first thing to try next: it would make the VM tool a mature one
    and the network rules ateam's own.
 7. DevVM as it is, for comparison: its checks of the same list.
+8. **Tighten the profile of the VM's host process** (to do, owner
+   2026-12-09: later). The profile that works allows everything but the
+   network, as DevVM's does, so a host process taken over from the guest
+   still reads and writes the user's files. Add rules one at a time,
+   rerunning step 4 of `lima-sandbox-check.sh` after each: no write
+   outside the VM's Lima folder and the temporary folders; no read of
+   what `sandbox/secrets` and `sandbox/private-files` close; no start of
+   other programs than Lima's own; `network-bind` held to the ssh port
+   and the VM's sockets, as DevVM does.
+9. A project folder mounted in the Lima VM, for what bind-mounts it: the
+   checks of `smolvm-mount.sh`, on Lima.
 
 Then, to build in ateam:
 

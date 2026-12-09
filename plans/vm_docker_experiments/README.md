@@ -10,6 +10,8 @@ what it made. None is a test of ateam: they find out what a VM tool does.
 | `smolvm-check.sh` | The same checks on a smolvm machine, plus an allow list, a privileged container and buildx | macOS, 2026-12-08. Linux: not yet |
 | `smolvm-allowlist.sh` | A machine whose network is an allow list, then `make test-docker` in it; the CDN weakness of the list | not yet |
 | `smolvm-mount.sh` | A host folder mounted in a machine: read, write, read-only, what is beside it, links | not yet |
+| `lima-sandbox-check.sh` | Plain Lima with the VM's host process under a macOS sandbox (DevVM's technique). Step 1: the baseline. Step 2: `sandbox-exec` with one allowed port of the Mac's localhost. Step 3: under `ateam run`. Step 4: step 2 with a filtering proxy (`allow-proxy.py`), and `make test-docker` with `BUILD=1` | macOS, 2026-12-09: steps 1, 2 and 4 pass, `make test-docker` included; step 3 does not start (see the plan) |
+| `allow-proxy.py` | The small HTTP proxy step 4 uses: an allow list of hosts and one log line per decision. For experiments only | with step 4 |
 
 ## Installing smolvm
 
