@@ -1553,10 +1553,15 @@ profile "tools/docker" {
     "~/.docker/run/docker.sock",
     "/var/run/docker.sock",
   ]
+  // cli-plugins holds buildx, the builder `docker build` uses: without it
+  // docker falls back on its legacy builder, slower and deprecated. buildx
+  // keeps its state (builders, the current one) in ~/.docker/buildx.
   read_filter = <<-EOF
     ~/.docker/config.json
     ~/.docker/contexts
+    ~/.docker/cli-plugins
   EOF
+  write_filter = "~/.docker/buildx"
 }
 
 // The working folder readable, nothing writable, no host: to look at a

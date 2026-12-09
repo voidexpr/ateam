@@ -751,7 +751,7 @@ func TestDockerProfile(t *testing.T) {
 			}
 		}
 		if !plan.policy.Granted(filepath.Join(home, ".docker", "config.json")) || plan.policy.Granted(filepath.Join(home, ".docker", "daemon.json")) {
-			t.Errorf("%s: of ~/.docker, config.json alone must be granted", backend)
+			t.Errorf("%s: ~/.docker/config.json must be granted, and not the whole folder", backend)
 		}
 	}
 }

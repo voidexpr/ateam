@@ -114,7 +114,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
-| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), `~/.docker/config.json` and `~/.docker/contexts` readable. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
+| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), `~/.docker/config.json`, `~/.docker/contexts` and the plugins (`~/.docker/cli-plugins`, for buildx) readable, `~/.docker/buildx` writable. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
@@ -336,7 +336,8 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 - The built-in profile `tools/docker` lists the sockets of the usual installs with the two paths above.
 - A listed socket that does not exist opens nothing. nono prints a warning for it at the launch and starts.
 - Checked by unit tests (the rules sent to each backend, the exclude replaced) and run on macOS under nono and ateam-fence (2026-12-08): `docker ps` through Colima's socket lists the containers with `--socket`, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone. The same day, a sandboxed `make test-docker` served as an outside command in a place of its own (`@ sandbox/ateam-fence/project,tools/docker`): the image is built, the tests pass, exit 0.
-- In such a place `docker` builds with its legacy builder: the buildx plugin (`~/.docker/cli-plugins`) and its state (`~/.docker/buildx`) are not opened. Docker Desktop's credential helper prints an error about `~/Library/Containers` and the pull of a public image goes on.
+- `tools/docker` also opens the buildx plugin (`~/.docker/cli-plugins`, readable) and its state (`~/.docker/buildx`, writable): without them `docker build` falls back on its legacy builder, slower and deprecated, as in the run above. Not yet run with buildx.
+- Docker Desktop's credential helper prints an error about `~/Library/Containers`, which `sandbox/secrets` closes, and the pull of a public image goes on.
 
 ### Terminal multiplexers
 
