@@ -209,20 +209,44 @@ profile "myproj" {
 func TestLintGenerated(t *testing.T) {
 	req := &genRequired{use: []string{genBaseProfile}, write: []string{"include ~/given"}}
 	g := &genFile{
-		use:   []string{genBaseProfile, "sandbox/ateam-fence/open", "agent/ateam", "dev/go"},
+		use:   []string{genBaseProfile, "sandbox/ateam-fence/open", "agent/ateam", "dev/go", "dev/ios"},
 		read:  []string{"override include ~/.ssh/config # git over ssh", "~", "./docs"},
 		write: []string{"~/given", "./out", "/"},
 	}
-	joined := strings.Join(lintGenerated(g, req), "\n")
-	for _, want := range []string{"use sandbox/ateam-fence/open", "use agent/ateam", "override include ~/.ssh/config", "read_filter: include ~: the whole home", "write_filter: include /: the whole home"} {
+	cfg, err := runtime.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lintGenerated(g, req, cfg), "\n")
+	for _, want := range []string{"use sandbox/ateam-fence/open", "use agent/ateam", "override include ~/.ssh/config", "read_filter: include ~: the whole home", "write_filter: include /: the whole home",
+		`use dev/ios: outside command "xcodebuild * @ unsandboxed" runs with no sandbox`, `use dev/ios: outside command "xcrun simctl * @ unsandboxed"`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("lint lacks %q:\n%s", want, joined)
 		}
 	}
-	for _, not := range []string{"dev/go", "./docs", "./out", "~/given"} {
+	// SwiftPM runs in a sandbox of its own; ps is every launch's.
+	for _, not := range []string{"dev/go", "./docs", "./out", "~/given", "swift build", "ps *"} {
 		if strings.Contains(joined, not) {
 			t.Errorf("lint names %q, which is fine:\n%s", not, joined)
 		}
+	}
+}
+
+// The generator is told about the toolchain profiles, Xcode's included,
+// with their outside commands; not about the sandbox bases.
+func TestProfileCatalog(t *testing.T) {
+	cfg, err := runtime.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := profileCatalog(cfg, genProfileDefault)
+	for _, want := range []string{"### dev/go", "### dev/ios", "### tools/swiftpm", `xcodebuild * @ unsandboxed`, `xcrun simctl * @ unsandboxed`} {
+		if !strings.Contains(catalog, want) {
+			t.Errorf("the catalog lacks %q:\n%s", want, catalog)
+		}
+	}
+	if strings.Contains(catalog, "### sandbox/") {
+		t.Errorf("the catalog lists a sandbox base:\n%s", catalog)
 	}
 }
 

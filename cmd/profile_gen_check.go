@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/runtime"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/gohcl"
@@ -286,8 +287,9 @@ func (r *genRequired) missing(g *genFile) []string {
 }
 
 // lintGenerated names the risky grants the agent added: what the command
-// line asked for is the owner's choice and draws nothing.
-func lintGenerated(g *genFile, r *genRequired) []string {
+// line asked for is the owner's choice and draws nothing. cfg holds the
+// profiles the file uses, composed.
+func lintGenerated(g *genFile, r *genRequired, cfg *runtime.Config) []string {
 	var out []string
 	for _, use := range g.use {
 		if slices.Contains(r.use, use) {
@@ -295,6 +297,15 @@ func lintGenerated(g *genFile, r *genRequired) []string {
 		}
 		if strings.HasSuffix(use, "/open") || strings.Contains(use, "/native") || use == "agent/ateam" {
 			out = append(out, fmt.Sprintf("use %s: it opens far more than a project needs", use))
+		}
+		// What a profile used runs with no sandbox (dev/ios: xcodebuild),
+		// as for an entry the agent wrote. Not the built-in ps.
+		p := cfg.Profiles[use]
+		for _, entry := range p.OutsideCommands {
+			_, where, _ := strings.Cut(entry, "@")
+			if strings.TrimSpace(where) == broker.Unsandboxed && p.EntryOrigin("outside_commands", entry) != psProfile && !slices.Contains(r.outside, entry) {
+				out = append(out, fmt.Sprintf("use %s: outside command %q runs with no sandbox", use, entry))
+			}
 		}
 	}
 	required := map[string][]string{"read_filter": filterKeys(r.read), "write_filter": filterKeys(r.write)}
@@ -349,13 +360,14 @@ func checkGenerated(answer, scratch string, r *genRequired, layers []string) ([]
 	if miss := r.missing(g); len(miss) > 0 {
 		return nil, fmt.Errorf("it does not hold what the command line asked for:\n  %s", strings.Join(miss, "\n  "))
 	}
-	if _, err := loadProfileFile(layers, scratch, r.name); err != nil {
+	cfg, err := loadProfileFile(layers, scratch, r.name)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := planLaunch(&launchFlags{profiles: []string{scratch}}, modeShell, nil); err != nil {
 		return nil, fmt.Errorf("it plans no launch on this machine: %w", err)
 	}
-	return lintGenerated(g, r), nil
+	return lintGenerated(g, r, cfg), nil
 }
 
 // loadProfileFile loads the configuration with a profile file, and checks

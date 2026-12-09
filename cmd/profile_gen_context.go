@@ -144,6 +144,7 @@ var hostTools = []hostTool{
 	{name: "pnpm"}, {name: "yarn"}, {name: "bun"}, {name: "deno"},
 	{name: "python3"}, {name: "uv", places: [][]string{{"cache", "dir"}}}, {name: "pip3"},
 	{name: "java"}, {name: "mvn"}, {name: "gradle"},
+	{name: "xcodebuild", version: []string{"-version"}}, {name: "swift"},
 	{name: "docker", places: [][]string{{"context", "inspect", "--format", "{{.Endpoints.docker.Host}}"}}},
 	{name: "podman"},
 	{name: "git"}, {name: "gh"},
@@ -153,7 +154,7 @@ var hostTools = []hostTool{
 var hostEnv = []string{
 	"GOPATH", "GOFLAGS", "CARGO_HOME", "RUSTUP_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
 	"npm_config_cache", "PNPM_HOME", "BUN_INSTALL", "DENO_DIR", "PYENV_ROOT", "UV_CACHE_DIR", "PIP_CACHE_DIR",
-	"JAVA_HOME", "GRADLE_USER_HOME", "MAVEN_OPTS", "DOCKER_HOST", "DOCKER_CONFIG",
+	"JAVA_HOME", "GRADLE_USER_HOME", "MAVEN_OPTS", "DOCKER_HOST", "DOCKER_CONFIG", "DEVELOPER_DIR",
 }
 
 // hostCommand runs a program and returns its output.

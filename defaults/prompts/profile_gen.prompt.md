@@ -12,7 +12,7 @@ You write an ateam sandbox profile for the project in the current folder. The ow
 
 ## What to find
 
-1. The stack: languages, build tools, test tools, package managers, code generators, linters. Evidence: build files (`Makefile`, `go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`...), CI files, Dockerfiles, scripts, and the docs written for agents and contributors (`CLAUDE.md`, `AGENTS.md`, `README.md`, `CONTRIBUTING.md`). Read the scripts the build and the tests call: that is where the grants beyond the toolchain come from.
+1. The stack: languages, build tools, test tools, package managers, code generators, linters. Evidence: build files (`Makefile`, `go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`, `Package.swift`, `*.xcodeproj`, `*.xcworkspace`...), CI files, Dockerfiles, scripts, and the docs written for agents and contributors (`CLAUDE.md`, `AGENTS.md`, `README.md`, `CONTRIBUTING.md`). Read the scripts the build and the tests call: that is where the grants beyond the toolchain come from.
 2. What building, testing and developing need outside the project:
    - folders read: toolchains, their settings, installed tools
    - folders written: caches, module and package stores, tool state
