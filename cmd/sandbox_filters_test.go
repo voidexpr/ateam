@@ -732,13 +732,24 @@ func TestSocketFlag(t *testing.T) {
 }
 
 // tools/docker opens the Docker sockets of the usual installs, the one
-// sandbox/secrets closes included, on top of a closed project profile.
+// sandbox/secrets closes included, and gives docker a config folder of the
+// sandbox's own: the user's config.json stays closed, and of its content
+// only the current context is carried over.
 func TestDockerProfile(t *testing.T) {
 	launchFixture(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
 	}
+	own := filepath.Join(home, ".docker")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	theirs := `{"auths":{"ghcr.io":{"auth":"c2VjcmV0"}},"credsStore":"desktop","currentContext":"colima"}`
+	if err := os.WriteFile(filepath.Join(own, "config.json"), []byte(theirs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, dockerConfigDir)
 	for _, backend := range []string{"nono", "ateam-fence"} {
 		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project", "tools/docker"}}, modeRun, []string{"true"})
 		if err != nil {
@@ -750,9 +761,44 @@ func TestDockerProfile(t *testing.T) {
 				t.Errorf("%s: %s: excluded %v, sockets %+v", backend, real, excluded, plan.policy.Sockets)
 			}
 		}
-		if !plan.policy.Granted(filepath.Join(home, ".docker", "config.json")) || plan.policy.Granted(filepath.Join(home, ".docker", "daemon.json")) {
-			t.Errorf("%s: ~/.docker/config.json must be granted, and not the whole folder", backend)
+		if plan.policy.Granted(filepath.Join(own, "config.json")) || !plan.policy.Granted(filepath.Join(own, "contexts")) || !plan.policy.Granted(filepath.Join(dir, "config.json")) {
+			t.Errorf("%s: the user's config.json must stay closed, its contexts and the sandbox's own config folder readable", backend)
 		}
+		want := sandboxpolicy.EnvVar{Name: "DOCKER_CONFIG", Value: dir, Source: "tools/docker"}
+		if !slices.Equal(plan.policy.SetEnv, []sandboxpolicy.EnvVar{want}) {
+			t.Errorf("%s: SetEnv = %+v", backend, plan.policy.SetEnv)
+		}
+		var out bytes.Buffer
+		plan.describe(&out)
+		if !strings.Contains(out.String(), "env        DOCKER_CONFIG="+dir+" (tools/docker)\n") {
+			t.Errorf("%s: the summary does not name the variable:\n%s", backend, out.String())
+		}
+		if err := prepareDockerConfig(plan.policy); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+		if err != nil || string(data) != `{"currentContext":"colima"}` {
+			t.Errorf("%s: config.json = %s, %v", backend, data, err)
+		}
+		for _, name := range []string{"contexts", "cli-plugins"} {
+			if target, err := os.Readlink(filepath.Join(dir, name)); err != nil || target != filepath.Join(own, name) {
+				t.Errorf("%s: %s -> %q, %v", backend, name, target, err)
+			}
+		}
+	}
+
+	// A launch that does not ask for it makes no folder.
+	other := filepath.Join(home, "elsewhere")
+	t.Setenv("HOME", other)
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project"}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareDockerConfig(plan.policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(other, dockerConfigDir)); err == nil {
+		t.Error("a launch without tools/docker made the docker config folder")
 	}
 }
 

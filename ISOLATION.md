@@ -114,7 +114,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
-| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), `~/.docker/config.json`, `~/.docker/contexts` and the plugins (`~/.docker/cli-plugins`, for buildx) readable, `~/.docker/buildx` writable. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
+| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), and a Docker config folder of the sandbox's own (`DOCKER_CONFIG`), so that `~/.docker/config.json` stays closed and buildx works. One host, `auth.docker.io`. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
@@ -332,12 +332,16 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 - `--dry-run` and the launch summary print a `socket` line per entry, with the profile it comes from. The socket of the command broker is listed there too: ateam adds it.
 - **Linux, ateam-fence**: it filters no socket. Any socket the command can see can be connected to, so an entry only makes the path visible. This is why `sandbox/secrets` closes the control sockets.
 - **What a socket gives is what its service gives.** The Docker socket starts containers that mount any folder of the machine the daemon reaches: it is a grant of the daemon's access, not of one file. Give it to a place of its own (an outside command `@ PROFILE`, [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#a-sandbox-of-its-own)), not to the whole session.
-- Docker's command also reads `~/.docker/config.json` and `~/.docker/contexts` to find the socket of the current context. `config.json` can hold registry logins when no credential helper is set.
-- The built-in profile `tools/docker` lists the sockets of the usual installs with the two paths above.
+- **Docker, the profile `tools/docker`.** It lists the sockets of the usual installs and sets `DOCKER_CONFIG` to `~/.cache/ateam/docker-config`, which ateam makes at the launch:
+  - `config.json` there holds the current context of your own `~/.docker/config.json` and nothing else of it. Yours stays closed: it can hold registry logins, and a credential helper it names (Docker Desktop's) cannot run in a sandbox, on which a build with buildx stops. A pull is anonymous.
+  - `contexts` and `cli-plugins` there are links to yours, readable. The plugins hold buildx: without it `docker build` falls back on its legacy builder, slower and deprecated. buildx keeps its state in the folder's `buildx`, writable.
+  - `auth.docker.io` is open: with buildx, `docker` itself asks Docker Hub for the token of a pull. Another registry needs its token host in `domains`.
+  - Another Docker than the current context's: set `DOCKER_HOST` with the profile's `env`, and list that socket.
 - A listed socket that does not exist opens nothing. nono prints a warning for it at the launch and starts.
-- Checked by unit tests (the rules sent to each backend, the exclude replaced) and run on macOS under nono and ateam-fence (2026-12-08): `docker ps` through Colima's socket lists the containers with `--socket`, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone. The same day, a sandboxed `make test-docker` served as an outside command in a place of its own (`@ sandbox/ateam-fence/project,tools/docker`): the image is built, the tests pass, exit 0.
-- `tools/docker` also opens the buildx plugin (`~/.docker/cli-plugins`, readable) and its state (`~/.docker/buildx`, writable): without them `docker build` falls back on its legacy builder, slower and deprecated, as in the run above. Not yet run with buildx.
-- Docker Desktop's credential helper prints an error about `~/Library/Containers`, which `sandbox/secrets` closes, and the pull of a public image goes on.
+- Checked by unit tests (the rules sent to each backend, the exclude replaced, the config folder) and run on macOS (2026-12-08):
+  - `docker ps` through Colima's socket with `--socket`, under nono and ateam-fence, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone.
+  - A sandboxed `make test-docker` served as an outside command in a place of its own, with the socket, a Docker config folder of its own and `auth.docker.io`: built with buildx, the tests pass, exit 0. That run set the variables through the entry (`=> env DOCKER_CONFIG=... make test-docker`), before the profile could.
+  - Not yet run: `tools/docker` as it is now, with the folder ateam makes.
 
 ### Terminal multiplexers
 

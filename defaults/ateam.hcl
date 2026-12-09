@@ -1535,12 +1535,21 @@ profile "tools/ps" {
 }
 
 // Docker's command line, for a command that builds images or runs
-// containers (`make test-docker`): the daemon's socket, connectable, and
-// what `docker` reads to find it. The sockets of the usual installs are
-// listed (Colima, Docker Desktop, the system's): one that is absent opens
-// nothing, and nono says so with a warning at the launch.
-// ~/.docker/config.json names the current context; it also holds registry
-// logins when no credential helper is set.
+// containers (`make test-docker`): the daemon's socket, connectable, and a
+// Docker config folder of the sandbox's own. The sockets of the usual
+// installs are listed (Colima, Docker Desktop, the system's): one that is
+// absent opens nothing, and nono says so with a warning at the launch.
+//
+// DOCKER_CONFIG points docker at ~/.cache/ateam/docker-config, which ateam
+// makes at the launch: the current context of your own config.json and
+// nothing else of it, with links to your contexts and plugins (buildx,
+// the builder `docker build` uses). Your ~/.docker/config.json stays
+// closed: it may hold registry logins, and a credential helper it names
+// (Docker Desktop's) cannot run in a sandbox, on which buildx stops. So
+// a pull is anonymous here.
+// auth.docker.io: with buildx, docker itself asks Docker Hub for the
+// token of a pull. Another registry needs its own token host in `domains`.
+//
 // What it grants is the daemon's access, not one file: a container can
 // mount any folder the daemon reaches. Give it to a place of its own, not
 // to a whole session (OUTSIDE_COMMANDS.md):
@@ -1553,15 +1562,14 @@ profile "tools/docker" {
     "~/.docker/run/docker.sock",
     "/var/run/docker.sock",
   ]
-  // cli-plugins holds buildx, the builder `docker build` uses: without it
-  // docker falls back on its legacy builder, slower and deprecated. buildx
-  // keeps its state (builders, the current one) in ~/.docker/buildx.
+  env         = ["DOCKER_CONFIG=~/.cache/ateam/docker-config"]
   read_filter = <<-EOF
-    ~/.docker/config.json
+    ~/.cache/ateam/docker-config
     ~/.docker/contexts
     ~/.docker/cli-plugins
   EOF
-  write_filter = "~/.docker/buildx"
+  write_filter = "~/.cache/ateam/docker-config/buildx"
+  domains      = ["auth.docker.io"]
 }
 
 // The working folder readable, nothing writable, no host: to look at a

@@ -150,10 +150,10 @@ test-probe: build-all
 test-all: test test-cli test-sandbox-many test-sandbox-docker-many test-probe test-docker test-docker-live test-sandbox-live
 
 # Run docker integration tests inside Docker-in-Docker (no host impact).
-# Auto-detects a working buildx builder (falls back to plain docker build).
-BUILDX_BUILDER := $(shell docker buildx ls --format '{{.Name}}:{{.Status}}' 2>/dev/null | grep ':running' | head -1 | cut -d: -f1)
+# Plain `docker build`: it builds with buildx when the plugin is there, on
+# the builder of the Docker it talks to (the current context, DOCKER_HOST).
 test-docker:
-	$(if $(BUILDX_BUILDER),docker buildx build --builder $(BUILDX_BUILDER) --load,docker build) -t ateam-test-dind -f test/Dockerfile.dind .
+	docker build -t ateam-test-dind -f test/Dockerfile.dind .
 	docker run --rm --privileged ateam-test-dind
 
 # Drop into an interactive Claude Code session running inside the dind image,
@@ -165,7 +165,7 @@ test-docker:
 # Then ask Claude to: `go test -count=1 -run TestRunTmuxFakeCodexTUI ./internal/codex/`
 # Or: `./build/ateam-linux-$(HOST_ARCH) exec --agent codex-tmux "/help"`
 claude-in-docker:
-	$(if $(BUILDX_BUILDER),docker buildx build --builder $(BUILDX_BUILDER) --load,docker build) -t ateam-test-dind -f test/Dockerfile.dind .
+	docker build -t ateam-test-dind -f test/Dockerfile.dind .
 	docker run -it --rm --privileged \
 	  -v $(PWD):/src \
 	  -v $$HOME/.codex:/root/.codex \
@@ -192,7 +192,7 @@ test-docker-live: build-binary
 		echo ""; \
 		exit 1; \
 	fi; \
-	$(if $(BUILDX_BUILDER),docker buildx build --builder $(BUILDX_BUILDER) --load,docker build) -t ateam-test-dind -f test/Dockerfile.dind . && \
+	docker build -t ateam-test-dind -f test/Dockerfile.dind . && \
 	docker run --rm --privileged \
 		-e CLAUDE_CODE_OAUTH_TOKEN="$$OAUTH" \
 		-e ANTHROPIC_API_KEY="$$APIKEY" \

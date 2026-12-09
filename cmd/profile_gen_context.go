@@ -115,7 +115,7 @@ func profileCatalog(cfg *runtime.Config, genProfile string) string {
 		for _, list := range []struct {
 			attr    string
 			entries []string
-		}{{"domains", p.Domains}, {"deny_domains", p.DenyDomains}, {"listen", p.Listen}, {"outside_commands", p.OutsideCommands}, {"mac_services", p.Services}, {"sockets", p.Sockets}} {
+		}{{"domains", p.Domains}, {"deny_domains", p.DenyDomains}, {"listen", p.Listen}, {"outside_commands", p.OutsideCommands}, {"mac_services", p.Services}, {"sockets", p.Sockets}, {"env", p.Env}} {
 			if len(list.entries) > 0 {
 				lines = append(lines, list.attr+": "+strings.Join(list.entries, ", "))
 			}

@@ -74,6 +74,7 @@ agent can edit, with the owner's access. The rule that came out of it:
 |---|---|
 | `0aaec7b` | Profile attribute `sockets` and flag `--socket`: the Unix sockets a command may connect to. Built-in profile `tools/docker` (the Docker sockets of the usual installs, `~/.docker/config.json`, `~/.docker/contexts`). |
 | `aa84de9` | `tools/docker` opens buildx (`~/.docker/cli-plugins` readable, `~/.docker/buildx` writable). Run once with buildx: it stops on the owner's credential helper ("The chain, run by hand"), so `tools/docker` as it is does not build with buildx on a machine that uses Docker Desktop's helper. |
+| after `61881cc` | Profile attribute `env` (`"NAME=VALUE"`), for launches and places. `tools/docker` sets `DOCKER_CONFIG` to a folder ateam makes (`~/.cache/ateam/docker-config`: the current context, links to the contexts and plugins) and opens `auth.docker.io`; it no longer reads `~/.docker/config.json`. The Makefile uses plain `docker build`. Unit tests and dry runs; the real run is the owner's, pending. |
 
 What the runs showed (all **run**, 2026-12-08, macOS):
 
@@ -395,12 +396,11 @@ Still to find out:
 5. A read of smolvm's advisories and open escape issues, before it is
    the boundary.
 
-Then, to build in ateam, smallest first:
+Then, to build in ateam:
 
-- The Makefile: plain `docker build` (owner to confirm).
-- Environment variables set by a profile or a place.
-- `tools/docker` with a Docker config folder of its own instead of
-  reading `~/.docker`.
+- Done (see "Built so far"): the Makefile on plain `docker build`,
+  `env` in a profile, `tools/docker` with a Docker config folder of its
+  own.
 - The capability itself: create, start and name a machine per project,
   and give its socket to that project's place.
 

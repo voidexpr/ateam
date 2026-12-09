@@ -159,6 +159,7 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("listen", p.Listen)
 	list("mac_services", p.Services)
 	list("sockets", p.Sockets)
+	list("env", p.Env)
 	list("outside_commands", p.OutsideCommands)
 }
 

@@ -135,6 +135,9 @@ type Policy struct {
 	// be connected to on macOS; on Linux the fence backend has no rule on
 	// sockets and any visible one can.
 	Sockets []Rule
+	// SetEnv lists the variables the profiles set in the command's
+	// environment, as NAME=VALUE, sorted, one per name.
+	SetEnv []EnvVar
 	// Prepared lists what ateam creates for the launch between planning it
 	// and starting the command: absent when planned, there when it runs.
 	Prepared []Rule
@@ -201,6 +204,10 @@ type Input struct {
 	// the command connect to (`sockets`, --socket). Each is also a read of
 	// the launch on that path: it replaces an exclude written on it.
 	Connect []SocketEntry
+	// Env lists the variables the profiles set (`env`), "NAME=VALUE", in
+	// the order they compose: the last entry of a name wins. Source names
+	// the profile of an entry.
+	Env []EnvEntry
 	// Shims is the folder of the launch's shims, readable and not
 	// writable: links to ateam under the names of outside commands. ""
 	// without one.
@@ -229,6 +236,35 @@ type Input struct {
 type SocketEntry struct {
 	Path   string
 	Source string
+}
+
+// EnvEntry is one `env` entry, "NAME=VALUE", and the profile it comes from.
+type EnvEntry struct {
+	Entry  string
+	Source string
+}
+
+// EnvVar is a variable a launch sets for its command.
+type EnvVar struct {
+	Name, Value, Source string
+}
+
+// addEnv records the variables of a launch. A value starting with "~/" is
+// under the home, as a path of a filter is.
+func (p *Policy) addEnv(entries []EnvEntry) error {
+	for _, e := range entries {
+		name, value, ok := strings.Cut(e.Entry, "=")
+		if !ok || name == "" || strings.ContainsAny(name, " \t") {
+			return fmt.Errorf("env entry %q (%s): want NAME=VALUE", e.Entry, e.Source)
+		}
+		if value == "~" || strings.HasPrefix(value, "~/") {
+			value, _ = ExpandPath(value, p.Home)
+		}
+		p.SetEnv = slices.DeleteFunc(p.SetEnv, func(v EnvVar) bool { return v.Name == name })
+		p.SetEnv = append(p.SetEnv, EnvVar{Name: name, Value: value, Source: e.Source})
+	}
+	slices.SortFunc(p.SetEnv, func(a, b EnvVar) int { return strings.Compare(a.Name, b.Name) })
+	return nil
 }
 
 // ateamOpen is what a sandboxed command may reach in a project's .ateam:
@@ -266,6 +302,9 @@ func Build(in Input) (*Policy, error) {
 		return nil, err
 	}
 	if err := p.addServices(in.Services); err != nil {
+		return nil, err
+	}
+	if err := p.addEnv(in.Env); err != nil {
 		return nil, err
 	}
 	extra := slices.Clone(in.Extra)

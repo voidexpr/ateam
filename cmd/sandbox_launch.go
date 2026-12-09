@@ -371,6 +371,10 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	for _, path := range prof.Sockets {
 		connect = append(connect, sandboxpolicy.SocketEntry{Path: path, Source: prof.EntryOrigin("sockets", path)})
 	}
+	var env []sandboxpolicy.EnvEntry
+	for _, entry := range prof.Env {
+		env = append(env, sandboxpolicy.EnvEntry{Entry: entry, Source: prof.EntryOrigin("env", entry)})
+	}
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
@@ -379,7 +383,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
-		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect,
+		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect, Env: env,
 		Shims: outside.shimDir(), ShimTarget: shimTarget(outside), Environ: os.Getenv,
 	})
 	if err != nil {
@@ -495,7 +499,15 @@ func sandboxPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		// value known here.
 		inner = append(inner, "/bin/sh", "-c", `PATH="$0:$PATH" exec "$@"`, pathFirst)
 	}
-	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, env)
+	// The profiles' variables first: one the launch sets itself wins.
+	var set []string
+	for _, v := range policy.SetEnv {
+		set = append(set, v.Name+"="+v.Value)
+	}
+	if err := prepareDockerConfig(policy); err != nil {
+		return nil, err
+	}
+	prefix, err := backendPrefix(ctx, policy, cc, profileFile, silent, append(set, env...))
 	if err != nil {
 		return nil, err
 	}
@@ -567,6 +579,9 @@ func (p *launchPlan) describe(w io.Writer) {
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)
 	printRules(w, "socket    ", p.policy.Sockets)
+	for _, v := range p.policy.SetEnv {
+		fmt.Fprintf(w, "env        %s=%s (%s)\n", v.Name, v.Value, v.Source)
+	}
 	if len(p.policy.DropEnv) > 0 {
 		fmt.Fprintf(w, "env        removed: %s (a terminal multiplexer, closed)\n", strings.Join(p.policy.DropEnv, ", "))
 	}

@@ -536,6 +536,31 @@ func TestLaunchSocket(t *testing.T) {
 	}
 }
 
+// The `env` entries of the profiles: the last of a name wins, a value
+// under ~ is under the home, and an entry without a name is refused.
+func TestProfileEnv(t *testing.T) {
+	in := testInput(t)
+	in.Env = []EnvEntry{
+		{Entry: "DOCKER_CONFIG=~/a", Source: "one"},
+		{Entry: "B=x=y", Source: "one"},
+		{Entry: "DOCKER_CONFIG=~/b", Source: "two"},
+	}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []EnvVar{{"B", "x=y", "one"}, {"DOCKER_CONFIG", filepath.Join(in.Home, "b"), "two"}}
+	if !slices.Equal(p.SetEnv, want) {
+		t.Errorf("SetEnv = %+v", p.SetEnv)
+	}
+	for _, bad := range []string{"NOVALUE", "=x", "A B=x"} {
+		in.Env = []EnvEntry{{Entry: bad, Source: "one"}}
+		if _, err := in.build(); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}
+
 // A `sockets` entry of a profile is readable and connectable under both
 // backends, and names the profile it comes from.
 func TestProfileSocket(t *testing.T) {

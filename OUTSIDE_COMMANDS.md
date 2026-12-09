@@ -207,7 +207,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 |---|---|
 | Sandbox | The profile's sandbox or container, with `@ PROFILE`. None with `@ unsandboxed`: such a command may start sandboxes of its own |
 | Working folder | The folder it was asked from, which must be the launch's working folder or below it |
-| Environment | The one ateam was started with. Nothing from the caller: a session cannot set `PATH`, `LD_PRELOAD` or `MAKEFLAGS` for it. `ATEAM_OUTSIDE_COMMAND=1` is added |
+| Environment | The one ateam was started with, plus the `env` of the place's profile (`@ PROFILE`). Nothing from the caller: a session cannot set `PATH`, `LD_PRELOAD` or `MAKEFLAGS` for it. `ATEAM_OUTSIDE_COMMAND=1` is added |
 | Input | None, and no terminal: test runs, not interactive programs |
 | Output | Sent back as it comes, stdout and stderr apart, then the exit code |
 | When the caller stops | The command and what it started are stopped (SIGTERM, then SIGKILL) |
