@@ -555,6 +555,54 @@ For the four uses, the two gaps that matter are the first two rows. Both
 are additions to a proxy that already decrypts and substitutes, not
 reasons to choose another base.
 
+**Conclusion (2026-12-09).** Nothing in smolvm or OpenShell argues for
+another base than DevVM's proxy. The candidate is: plain Lima, the VM's
+host process under a profile of ateam's own, and DevVM's proxy taken
+into ateam, with two additions when their use comes (a secret in the
+URL, a log of every request). Useful later, in this order: Chromium
+given the VM's CA, an approval queue for blocked hosts, a secret removed
+from a response that echoes it. Not decided by the owner yet.
+
+**How the two others judge traffic that goes through no proxy** (read
+2026-12-09: smolvm's `crates/smolvm-network/src/egress.rs` header and
+`Cargo.toml`; OpenShell's `docs/about/architecture.mdx`,
+`crates/openshell-driver-podman/NETWORKING.md` and
+`crates/openshell-supervisor-network/README.md`).
+
+- **smolvm: a network stack in user space, on the host.** The guest has
+  an ordinary network card (virtio-net). Its other end is not the
+  host's network but a TCP/IP stack inside smolvm's own host process
+  (smoltcp, a Rust library, vendored). That stack ends every connection
+  of the guest, looks at the destination address and port, and only then
+  opens a real socket on the host and copies bytes between the two. A
+  refused destination never gets a host socket. Host names are handled
+  by answering the guest's DNS itself: an allowed name resolves, and the
+  addresses of the answer are allowed for a while (60 s to an hour);
+  another name gets no answer. So the rule is on addresses, which is the
+  CDN weakness of #2282. libkrun's own way of doing guest sockets (TSI)
+  is refused for a machine with rules, because its filter was found not
+  to hold them.
+- **OpenShell: no network card at all, and the system calls caught.**
+  The guest has no network device; its only way out is one authenticated
+  channel to a supervisor on the host (vsock for a VM, a Unix socket for
+  a container). Inside the guest, a "sandbox" process starts the agent
+  under seccomp user notification: the kernel stops each attempt to open
+  a TCP connection or to ask DNS and hands it to that process, which
+  identifies the calling program from `/proc` and passes the request to
+  the supervisor. The supervisor decides (rules evaluated with an
+  OPA/Rego engine), answers DNS with stand-in addresses that stand for a
+  name, and carries each allowed connection as a stream of the channel,
+  ending TLS by default to see the requests. The in-guest part relies on
+  the agent running without root and without capabilities, which is why
+  a Docker daemon does not fit in it.
+- **What it means for us.** Both are a different piece of software than
+  a proxy: a packet-level gateway for the VM, or a trusted agent inside
+  the guest. Lima's network on macOS already is a user-space stack in
+  the hostagent (gvisor-tap-vsock); a filter there is what Lima's stalled
+  PR and gvisor-tap-vsock issue #630 ask for. With the hostagent held to
+  one proxy port, traffic that ignores the proxy gets no network at all:
+  less convenient than smolvm, and as closed.
+
 ### QEMU, driven directly
 
 - `restrict=on`: the guest reaches neither the host nor the outside. All
