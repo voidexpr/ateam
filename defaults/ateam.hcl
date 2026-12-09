@@ -1825,6 +1825,64 @@ profile "dev/all" {
   use = ["dev/go", "dev/rust", "dev/python", "dev/node", "dev/deno"]
 }
 
+// Apps for macOS, with Xcode; dev/ios builds on it. macOS only: on Linux
+// the launch is refused, xcodebuild is not found.
+// xcodebuild runs outside the sandbox (OUTSIDE_COMMANDS.md): it starts
+// sandbox-exec itself (script phases, Swift package manifests and
+// plugins), which cannot run inside another sandbox, and reaches system
+// services a sandbox refuses (the simulators, signing with the keychain).
+// What it runs then runs outside too, with your access: the project's
+// script phases, package plugins and the tests of `xcodebuild test`,
+// which the sandboxed command can edit. Not in dev/all for that reason.
+// SwiftPM (swift build, test, run, package) starts sandbox-exec too, and
+// fails in a sandbox without --disable-sandbox: ateam adds the flag and
+// runs it in a sandbox of its own, with SwiftPM's folders (tools/swiftpm).
+// The other tools of Xcode stay in the session's sandbox: swiftc, `xcrun
+// xcresulttool`, `swift` with another subcommand.
+profile "dev/macos" {
+  // What xcodebuild writes outside the project: the products, logs and
+  // test results. The crash reports of the apps, a simulator's included.
+  read_filter = <<-EOF
+    ~/Library/Developer/Xcode/DerivedData
+    ~/Library/Logs/DiagnosticReports
+  EOF
+  outside_commands = [
+    "xcodebuild * @ unsandboxed",
+    "swift build * => swift build --disable-sandbox @ sandbox/ateam-fence/project,tools/swiftpm",
+    "swift test * => swift test --disable-sandbox @ sandbox/ateam-fence/project,tools/swiftpm",
+    "swift run * => swift run --disable-sandbox @ sandbox/ateam-fence/project,tools/swiftpm",
+    "swift package * => swift package --disable-sandbox @ sandbox/ateam-fence/project,tools/swiftpm",
+  ]
+}
+
+// SwiftPM's caches and settings, and the hosts of most packages. dev/macos
+// runs SwiftPM under it, in a sandbox of its own.
+profile "tools/swiftpm" {
+  use          = ["dev/github"]
+  write_filter = <<-EOF
+    ~/Library/Caches/org.swift.swiftpm
+    ~/Library/org.swift.swiftpm
+  EOF
+}
+
+// Apps for iPhone and iPad: dev/macos, the simulators and the devices.
+// simctl and devicectl run outside the sandbox: they reach the
+// CoreSimulator and CoreDevice services, which a sandbox refuses. The
+// other xcrun tools stay in it (`xcrun swiftc` is the real xcrun, in the
+// sandbox). `open -a Simulator` shows the simulators' window, which
+// `simctl boot` does not.
+profile "dev/ios" {
+  use = ["dev/macos"]
+  // The simulators' devices: an app's files, at the path
+  // `xcrun simctl get_app_container` prints.
+  read_filter = "~/Library/Developer/CoreSimulator/Devices"
+  outside_commands = [
+    "xcrun simctl * @ unsandboxed",
+    "xcrun devicectl * @ unsandboxed",
+    "open -a Simulator @ unsandboxed",
+  ]
+}
+
 // Supervisor profiles (review, code, the code supervisor itself). Empty
 // means the project default_profile, else the "default" profile.
 //   supervisor {

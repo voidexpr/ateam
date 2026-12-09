@@ -111,6 +111,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `agent/ateam` | ateam's own files, open: to run ateam inside the sandbox (below) |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/all` | Each toolchain's caches (writable) and registries (reachable) |
 | `dev/github` | github.com hosts |
+| `dev/macos`, `dev/ios` | macOS: Xcode. `xcodebuild` runs outside the sandbox, and with `dev/ios` `xcrun simctl`, `xcrun devicectl` and `open -a Simulator`. SwiftPM runs in a sandbox of its own (`tools/swiftpm`). Xcode's build products, the crash reports and the simulators' devices are readable. See [Xcode](#xcode-devmacos-and-devios) |
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
@@ -278,6 +279,40 @@ $ ateam outside-command -- make test-sandbox        # the same request, asked fo
 ```
 
 It is a hole by design: such a command usually runs files the session can edit. What it opens, the syntax, and when a request is refused: [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md).
+
+### Xcode: `dev/macos` and `dev/ios`
+
+```bash
+ateam chat --profile sandbox/ateam-fence/project,dev/ios      # an app for iPhone or iPad
+ateam chat --profile sandbox/ateam-fence/project,dev/macos    # an app for macOS
+```
+
+| | `dev/macos` | `dev/ios` adds |
+|---|---|---|
+| Run outside the sandbox, with no sandbox | `xcodebuild`, any arguments | `xcrun simctl`, `xcrun devicectl`, any arguments; `open -a Simulator` (the simulators' window, which `simctl boot` does not open) |
+| Run in a sandbox of their own | `swift build`, `swift test`, `swift run`, `swift package`, any arguments: `--disable-sandbox` is added, under `sandbox/ateam-fence/project,tools/swiftpm` | |
+| Readable | `~/Library/Developer/Xcode/DerivedData` (products, logs, test results), `~/Library/Logs/DiagnosticReports` (crash reports, a simulator's included) | `~/Library/Developer/CoreSimulator/Devices` (an app's files, at the path `simctl get_app_container` prints) |
+
+Why these run outside:
+
+- `xcodebuild` starts sandboxes of its own: for script phases, Swift package manifests and package plugins. A sandbox cannot start inside another one.
+- `xcodebuild`, `simctl` and `devicectl` reach system services a sandbox refuses: CoreSimulator, CoreDevice, the keychain to sign. In Claude Code's own Seatbelt sandbox (2026-12-09) `simctl` stops with "CoreSimulatorService connection became invalid" and `devicectl` with "Timed out waiting for CoreDeviceService".
+- SwiftPM starts a sandbox for manifests too, and fails in one (`sandbox-exec: sandbox_apply: Operation not permitted`) unless it is given `--disable-sandbox`. ateam adds the flag, so `swift build` typed as it is works: `swift build -c release` runs `swift build --disable-sandbox -c release`. Its place, `tools/swiftpm`, writes SwiftPM's `~/Library/Caches/org.swift.swiftpm` and `~/Library/org.swift.swiftpm` and reaches the hosts of `dev/github`. The session writes neither.
+
+What it opens:
+
+- **A build runs the project's code with your access**: script phases, package plugins, the tests of `xcodebuild test`. The sandboxed command can edit all of them. Against a session that tries, these profiles hold no more than your own terminal (see [OUTSIDE_COMMANDS.md → What this opens](OUTSIDE_COMMANDS.md#what-this-opens)). Each of the three open unsandboxed entries draws a WARNING at the launch.
+- SwiftPM's commands stay sandboxed: `swift test` and `swift run` run the project's code under `sandbox/ateam-fence/project`, whatever the session's backend.
+- What stays in the session's sandbox: the other tools of Xcode (`xcrun swiftc`, `xcrun xcresulttool`: `xcrun` with a tool not listed is the real one, in the sandbox) and `swift` with another subcommand.
+
+Details:
+
+- With `--disable-sandbox`, a package builds and runs inside a Seatbelt sandbox (Claude Code's, 2026-12-09). Not run yet under ateam-fence, which refuses more system services: a package that fails there names the service in the system's log (see [System services](#system-services-macos)).
+- A package fetched over SSH (`git@github.com:...`) fails in its place: `~/.ssh` is closed. A host other than GitHub needs `domains` in a profile of your own.
+- Xcode is read from `/Applications`, which both backends read. An Xcode elsewhere (`~/Applications`) needs `--read`.
+- Not listed: CocoaPods (`~/.cocoapods`, `cdn.cocoapods.org`), Carthage, fastlane, `xcrun notarytool` and `altool` (they sign in with the keychain), Instruments (`xcrun xctrace`), opening a macOS app you built (`open PATH`): add an entry of your own for it.
+- macOS only: on Linux the launch is refused, `xcodebuild` is not found.
+- Checked: the plans of the launches under both backends (`--dry-run`, a unit test). Not run yet: an agent building and running an app through them.
 
 ### System services (macOS)
 

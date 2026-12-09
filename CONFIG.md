@@ -945,6 +945,8 @@ Built-in composable profiles (`ateam profile list`):
 | `agent/claude`, `agent/codex` | The agent's own files and API hosts. `agent/claude` also reads Claude's program (`~/.local/bin/claude`, `~/.local/share/claude`) |
 | `agent/ateam` | ateam's own files open, to run ateam inside the sandbox |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes, the folders of the home it reads (`~/go`, `~/.cargo`, `~/.rustup`, `~/.nvm`...) and the hosts it reaches |
+| `dev/macos`, `dev/ios` | Xcode, macOS only. `xcodebuild` runs outside the sandbox, and with `dev/ios` `xcrun simctl`, `xcrun devicectl` and `open -a Simulator`. SwiftPM runs in a sandbox of its own, with `--disable-sandbox` added. Not in `dev/all`. See [ISOLATION.md → Xcode](ISOLATION.md#xcode-devmacos-and-devios) |
+| `tools/swiftpm` | SwiftPM's caches and settings, and `dev/github`: the place where `dev/macos` runs `swift build`, `test`, `run` and `package` |
 
 ##### `native`, the closed starting point and `open`
 
@@ -1065,6 +1067,8 @@ profile "sandbox/nono/project" {
 | `dev/python` | `~/.local/share/uv`, `~/.config/uv`, `~/.pyenv` | pip's configuration files, conda, virtualenvs outside the project |
 | `dev/node` | `~/.nvm`, `~/.bun`, `~/Library/pnpm` | `~/.npmrc` (it may hold a token), volta, fnm |
 | `dev/deno` | `~/.deno` | |
+| `dev/macos` | `~/Library/Developer/Xcode/DerivedData`, `~/Library/Logs/DiagnosticReports` | An Xcode outside `/Applications`, CocoaPods |
+| `dev/ios` | What `dev/macos` reads, `~/Library/Developer/CoreSimulator/Devices` | |
 
 - A folder or a tool of your own: `--read PATH` or `--write PATH` on the command line, or a profile:
 

@@ -8,6 +8,8 @@ Prefer a sandbox of its own: a tool that needs one host, one folder or one crede
 
 How the sandbox works: [ISOLATION.md](ISOLATION.md#-nono-sandbox). Profiles: [CONFIG.md](CONFIG.md#composable-profiles).
 
+Built-in profiles with outside commands: `tools/ps` ([below](#ps-on-macos)), `dev/macos` and `dev/ios` for Xcode ([ISOLATION.md](ISOLATION.md#xcode-devmacos-and-devios)). `dev/macos` also shows `=>` and `@ PROFILE` together: `swift build * => swift build --disable-sandbox @ sandbox/ateam-fence/project,tools/swiftpm`.
+
 ## Quick start
 
 ```hcl

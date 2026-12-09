@@ -236,6 +236,9 @@ ateam chat --profile sandbox/nono/open,dev/go
 ateam run --profile sandbox/nono/open,dev/go -- make test
 ateam shell --profile sandbox/nono/open,dev/go
 
+# an app for iPhone or iPad: xcodebuild, simctl and devicectl run outside the sandbox
+ateam chat --profile sandbox/ateam-fence/project,dev/ios
+
 # what can this environment (a terminal, a sandbox, a container) read, write and reach?
 ateam probe
 ateam probe --start-sandbox --profile sandbox/nono/open,dev/go

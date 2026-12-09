@@ -369,3 +369,73 @@ func TestBuiltinPsProfile(t *testing.T) {
 		t.Errorf("a long socket path drops ps and nothing else: %v, %v", plan, err)
 	}
 }
+
+// dev/ios sends Xcode's builds, the simulators and the devices outside
+// the sandbox, with the folders of the home Xcode writes readable, and
+// SwiftPM to a sandbox of its own with --disable-sandbox added. On Linux
+// there is no xcodebuild: the launch is refused, not planned without it.
+func TestBuiltinXcodeProfiles(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	shortHome(t)
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project", "dev/ios"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}
+	plan, err := planLaunch(f, modeChat, nil)
+	if goruntime.GOOS != "darwin" {
+		if err == nil || !strings.Contains(err.Error(), "xcodebuild is not a program in PATH") {
+			t.Errorf("dev/ios without xcodebuild: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"xcodebuild *", "swift build *", "swift test *", "swift run *", "swift package *", "xcrun simctl *", "xcrun devicectl *", "open -a Simulator"}
+	if got := plan.outside.Asked(); !slices.Equal(got, want) || plan.broker == nil {
+		t.Fatalf("outside commands = %v, broker %v", got, plan.broker)
+	}
+	if got := plan.outside.Names(); !slices.Equal(got, []string{"xcodebuild", "swift", "xcrun", "open"}) {
+		t.Errorf("shims = %v", got)
+	}
+	has := func(rules []sandboxpolicy.Rule, path string) bool {
+		return slices.ContainsFunc(rules, func(r sandboxpolicy.Rule) bool { return r.Path == path })
+	}
+	home := os.Getenv("HOME")
+	for _, dir := range []string{"Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Devices", "Library/Logs/DiagnosticReports"} {
+		if path := filepath.Join(home, dir); !has(plan.policy.Read, path) {
+			t.Errorf("%s is not readable: %v", path, plan.policy.Read)
+		}
+	}
+	// Each open unsandboxed entry is said at the launch: what it runs is
+	// the project's code, with the user's access. SwiftPM's are sandboxed.
+	var open int
+	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
+		if strings.Contains(warning, "any arguments") {
+			open++
+		}
+	}
+	if open != 3 {
+		t.Errorf("%d warnings for the open entries, want 3", open)
+	}
+	// xcrun with another tool, swift with another subcommand: the real
+	// program, in the session's sandbox.
+	for _, argv := range [][]string{{"xcrun", "swiftc", "-v"}, {"swift", "--version"}} {
+		if _, ok := plan.outside.Match(argv); ok {
+			t.Errorf("%v must not run outside the sandbox", argv)
+		}
+	}
+
+	// SwiftPM: --disable-sandbox before the caller's arguments, in a
+	// sandbox of its own that writes SwiftPM's folders; the session does not.
+	entry, ok := plan.outside.Match([]string{"swift", "build", "-c", "release"})
+	if !ok || !slices.Equal(entry.Run, []string{"swift", "build", "--disable-sandbox", "-c", "release"}) {
+		t.Fatalf("swift build runs %v", entry.Run)
+	}
+	place := plan.broker.places[entry.Where]
+	if place == nil || place.policy == nil {
+		t.Fatalf("no sandbox for %s: %v", entry.Where, plan.broker.places)
+	}
+	cache := filepath.Join(home, "Library/Caches/org.swift.swiftpm")
+	if !has(place.policy.Write, cache) || has(plan.policy.Write, cache) {
+		t.Errorf("SwiftPM's cache: written by its place %v, by the session %v", has(place.policy.Write, cache), has(plan.policy.Write, cache))
+	}
+}
