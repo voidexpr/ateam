@@ -1534,6 +1534,31 @@ profile "tools/ps" {
   outside_commands = ["ps * => /bin/ps @ unsandboxed"]
 }
 
+// Docker's command line, for a command that builds images or runs
+// containers (`make test-docker`): the daemon's socket, connectable, and
+// what `docker` reads to find it. The sockets of the usual installs are
+// listed (Colima, Docker Desktop, the system's): one that is absent opens
+// nothing, and nono says so with a warning at the launch.
+// ~/.docker/config.json names the current context; it also holds registry
+// logins when no credential helper is set.
+// What it grants is the daemon's access, not one file: a container can
+// mount any folder the daemon reaches. Give it to a place of its own, not
+// to a whole session (OUTSIDE_COMMANDS.md):
+//   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker"]
+// Linux under ateam-fence: any visible socket can be connected to, so this
+// profile only makes the sockets visible there.
+profile "tools/docker" {
+  sockets = [
+    "~/.colima/default/docker.sock",
+    "~/.docker/run/docker.sock",
+    "/var/run/docker.sock",
+  ]
+  read_filter = <<-EOF
+    ~/.docker/config.json
+    ~/.docker/contexts
+  EOF
+}
+
 // The working folder readable, nothing writable, no host: to look at a
 // code base without changing it, one that is not trusted yet included.
 // On the closed starting point: nothing else of the home is readable. An

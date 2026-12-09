@@ -62,6 +62,7 @@ type ruleFlags struct {
 	domains []string
 	denied  []string
 	listen  []string
+	sockets []string
 	outside []string
 }
 
@@ -71,6 +72,7 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 	cmd.Flags().StringArrayVar(&f.exclude, "exclude", nil, "path neither readable nor writable for this launch, replacing an include of the profile on that path; a relative path is under the current folder (repeatable)")
 	cmd.Flags().StringArrayVar(&f.domains, "domain", nil, "host, localhost or localhost:PORT reachable for this launch (repeatable)")
 	cmd.Flags().StringArrayVar(&f.listen, "listen", nil, "port the command serves on for this launch: PORT, or 0.0.0.0:PORT for other machines too (repeatable)")
+	cmd.Flags().StringArrayVar(&f.sockets, "socket", nil, "Unix socket the command may connect to for this launch, by path (the Docker socket); it is readable too (repeatable)")
 	cmd.Flags().StringArrayVar(&f.denied, "deny-domain", nil, "host refused for this launch, even when a --domain covers it (repeatable)")
 	cmd.Flags().StringArrayVar(&f.outside, "outside-command", nil, "command line the sandboxed command may have run outside its sandbox, typed as it is or through `ateam outside-command`: \"ASKED [=> COMMAND] @ WHERE\", WHERE a profile (a sandbox of its own) or `unsandboxed` (repeatable)")
 }
@@ -80,6 +82,9 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 // filters, which use the profiles'.
 func (f *ruleFlags) profile() runtime.ProfileConfig {
 	prof := runtime.ProfileConfig{Domains: f.domains, DenyDomains: f.denied, Listen: f.listen, OutsideCommands: f.outside}
+	for _, path := range f.sockets {
+		prof.Sockets = append(prof.Sockets, flagPath(path))
+	}
 	for _, flag := range []struct {
 		kind  string
 		paths []string
@@ -362,6 +367,10 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	if err != nil {
 		return nil, err
 	}
+	var connect []sandboxpolicy.SocketEntry
+	for _, path := range prof.Sockets {
+		connect = append(connect, sandboxpolicy.SocketEntry{Path: path, Source: prof.EntryOrigin("sockets", path)})
+	}
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
@@ -370,7 +379,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
-		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch",
+		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect,
 		Shims: outside.shimDir(), ShimTarget: shimTarget(outside), Environ: os.Getenv,
 	})
 	if err != nil {

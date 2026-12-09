@@ -298,6 +298,10 @@ type ProfileConfig struct {
 	// Services lists the groups of macOS system services the command may
 	// reach ("clipboard"): sandboxpolicy.ServiceGroups.
 	Services []string
+	// Sockets lists the Unix sockets the command may connect to, by path
+	// ("~/.colima/default/docker.sock"). A read rule shows a socket; only
+	// an entry here lets the command connect to it.
+	Sockets []string
 	// OutsideCommands lists the command lines a sandboxed command may have
 	// run with no sandbox, through ateam's command broker: "COMMAND", or
 	// "ASKED => COMMAND" (internal/broker).
@@ -316,7 +320,7 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services) > 0 || p.AteamFiles != ""
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sockets) > 0 || p.AteamFiles != ""
 }
 
 // FilterRules counts the rule lines of the profile's own filters.
@@ -476,6 +480,7 @@ type hclProfile struct {
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	Listen             []string  `hcl:"listen,optional"`
 	Services           []string  `hcl:"mac_services,optional"`
+	Sockets            []string  `hcl:"sockets,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
 	Command            []string  `hcl:"command,optional"`
@@ -1243,6 +1248,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "mac_services":
 			p.Services = h.Services
 			value = renderList(h.Services)
+		case "sockets":
+			p.Sockets = h.Sockets
+			value = renderList(h.Sockets)
 		case "outside_commands":
 			p.OutsideCommands = h.OutsideCommands
 			value = renderList(h.OutsideCommands)

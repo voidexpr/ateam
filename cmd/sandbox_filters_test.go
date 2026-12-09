@@ -694,6 +694,68 @@ func TestNativeUnderFenceIsNotQuiet(t *testing.T) {
 	}
 }
 
+// --socket opens a Unix socket for connecting, also one sandbox/secrets
+// closes: the exclude on that path is replaced, and no other socket opens.
+func TestSocketFlag(t *testing.T) {
+	launchFixture(t)
+	for _, backend := range []string{"nono", "ateam-fence"} {
+		project := "sandbox/" + backend + "/project"
+		closed, err := planLaunch(&launchFlags{profiles: []string{project}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, excluded := closed.policy.Excluded("/var/run/docker.sock"); !excluded || len(closed.policy.Sockets) != 0 {
+			t.Errorf("%s: without the flag: excluded %v, sockets %v", backend, excluded, closed.policy.Sockets)
+		}
+		flags := &launchFlags{profiles: []string{project}}
+		flags.sockets = []string{"/var/run/docker.sock"}
+		plan, err := planLaunch(flags, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets := plan.policy.Sockets
+		if len(sockets) != 1 || sockets[0].Path != sandboxpolicy.RealPath("/var/run/docker.sock") {
+			t.Fatalf("%s: sockets %+v", backend, sockets)
+		}
+		if _, excluded := plan.policy.Excluded(sockets[0].Path); excluded || !plan.policy.Readable(sockets[0].Path) {
+			t.Errorf("%s: the socket is excluded %v, readable %v", backend, excluded, plan.policy.Readable(sockets[0].Path))
+		}
+		if _, excluded := plan.policy.Excluded("/var/run/containerd"); !excluded {
+			t.Errorf("%s: another control socket was reopened", backend)
+		}
+		var out bytes.Buffer
+		plan.describe(&out)
+		if !strings.Contains(out.String(), "socket     "+sockets[0].Path) {
+			t.Errorf("%s: the summary does not name the socket:\n%s", backend, out.String())
+		}
+	}
+}
+
+// tools/docker opens the Docker sockets of the usual installs, the one
+// sandbox/secrets closes included, on top of a closed project profile.
+func TestDockerProfile(t *testing.T) {
+	launchFixture(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []string{"nono", "ateam-fence"} {
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project", "tools/docker"}}, modeRun, []string{"true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sock := range []string{filepath.Join(home, ".colima/default/docker.sock"), "/var/run/docker.sock"} {
+			real := sandboxpolicy.RealPath(sock)
+			if _, excluded := plan.policy.Excluded(real); excluded || !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == real && r.Source == "tools/docker" }) {
+				t.Errorf("%s: %s: excluded %v, sockets %+v", backend, real, excluded, plan.policy.Sockets)
+			}
+		}
+		if !plan.policy.Granted(filepath.Join(home, ".docker", "config.json")) || plan.policy.Granted(filepath.Join(home, ".docker", "daemon.json")) {
+			t.Errorf("%s: of ~/.docker, config.json alone must be granted", backend)
+		}
+	}
+}
+
 // The clipboard is a system service an attended agent gets and nothing
 // else does: `chat` adds desktop/clipboard, `run` and `shell` do not.
 func TestChatGetsTheClipboard(t *testing.T) {

@@ -130,6 +130,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("deny_domains", &dst.DenyDomains, src.DenyDomains)
 	set("listen", &dst.Listen, src.Listen)
 	set("mac_services", &dst.Services, src.Services)
+	set("sockets", &dst.Sockets, src.Sockets)
 	set("outside_commands", &dst.OutsideCommands, src.OutsideCommands)
 	// Arguments may repeat on purpose, so they are not deduplicated.
 	dst.AgentExtraArgs = append(dst.AgentExtraArgs, src.AgentExtraArgs...)

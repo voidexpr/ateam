@@ -197,6 +197,10 @@ type Input struct {
 	// (the command broker's), by path: "why" says what for.
 	Sockets   []string
 	SocketWhy string
+	// Connect lists the Unix sockets the profiles and the command line let
+	// the command connect to (`sockets`, --socket). Each is also a read of
+	// the launch on that path: it replaces an exclude written on it.
+	Connect []SocketEntry
 	// Shims is the folder of the launch's shims, readable and not
 	// writable: links to ateam under the names of outside commands. ""
 	// without one.
@@ -218,6 +222,13 @@ type Input struct {
 	AteamHome    string   // the user's ateam directory (~/.ateam); "" to skip
 	ProjectDir   string   // the project's .ateam directory; "" without a project
 	ProfileFiles []string // profile files given by path for this launch
+}
+
+// SocketEntry is one `sockets` entry: a path starting with ~ or /, and the
+// profile it comes from ("command line" for --socket).
+type SocketEntry struct {
+	Path   string
+	Source string
 }
 
 // ateamOpen is what a sandboxed command may reach in a project's .ateam:
@@ -257,7 +268,17 @@ func Build(in Input) (*Policy, error) {
 	if err := p.addServices(in.Services); err != nil {
 		return nil, err
 	}
-	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: in.Extra,
+	extra := slices.Clone(in.Extra)
+	var connect []Rule
+	for _, entry := range in.Connect {
+		path, err := ExpandPath(entry.Path, home)
+		if err != nil {
+			return nil, fmt.Errorf("sockets entry %q (%s): %w", entry.Path, entry.Source, err)
+		}
+		extra = append(extra, LaunchRule{Kind: LaunchRead, Path: path, Source: entry.Source + ", sockets"})
+		connect = append(connect, Rule{Path: RealPath(path), Source: entry.Source, Reason: "a socket the command may connect to"})
+	}
+	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: extra,
 		MaxPaths: in.MaxPaths, MaxEntries: in.MaxEntries, GOOS: in.GOOS}, workDir, home)
 	if err != nil {
 		return nil, err
@@ -372,6 +393,7 @@ func Build(in Input) (*Policy, error) {
 		p.Prepared = append(p.Prepared, rule)
 		p.Read = append(p.Read, rule)
 	}
+	p.Sockets = append(p.Sockets, connect...)
 	if in.Shims != "" {
 		if !filepath.IsAbs(in.Shims) {
 			return nil, fmt.Errorf("shim folder %q: not an absolute path", in.Shims)

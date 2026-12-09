@@ -158,6 +158,7 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("deny_domains", p.DenyDomains)
 	list("listen", p.Listen)
 	list("mac_services", p.Services)
+	list("sockets", p.Sockets)
 	list("outside_commands", p.OutsideCommands)
 }
 
@@ -332,6 +333,7 @@ func profileHCL(name, ref string, f *launchFlags, flags []sandboxpolicy.AppliedF
 	attr("domains", f.domains)
 	attr("deny_domains", f.denied)
 	attr("listen", f.listen)
+	attr("sockets", f.sockets)
 	attr("outside_commands", f.outside)
 	attr("command", strings.Fields(f.command))
 	b.WriteString("}\n")

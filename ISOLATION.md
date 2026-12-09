@@ -75,6 +75,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
 | System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
+| Unix sockets | On macOS, only the profile's `sockets` (and `--socket`) can be connected to: a read rule shows a socket and no more. See [Unix sockets](#unix-sockets). |
 
 Details:
 
@@ -113,6 +114,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
+| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), `~/.docker/config.json` and `~/.docker/contexts` readable. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
@@ -309,6 +311,32 @@ profile "mine" {
   - Not run: `ateam chat` itself, pasting an image into an agent.
 - nono prints a footer after a command, "Sandbox blocked system services", that lists a refused service and `user-preference-read`, which nono refuses on its own. ateam turns off the prompt that offers to save a rule for them (`NONO_NO_SAVE_PROMPT`); the footer stays.
 - No effect on Linux.
+
+### Unix sockets
+
+A program talks to a local service through a Unix socket: a file it connects to (Docker's is one). Seeing the file and connecting to it are two things on macOS.
+
+```hcl
+profile "docker-socket" {
+  sockets = ["~/.colima/default/docker.sock"]
+}
+```
+
+```bash
+ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docker.sock -- docker ps
+```
+
+- **Only a listed socket can be connected to** on macOS, under both backends. `--read` on a socket shows it and no more: `docker` then fails with `permission denied while trying to connect`.
+- An entry is a path starting with `~` or `/`. With `--socket` a relative path is under the current folder.
+- An entry is a read too, and replaces an exclude written on that path: `sandbox/secrets` closes `/var/run/docker.sock`, and `--socket /var/run/docker.sock` reopens that one path.
+- `--dry-run` and the launch summary print a `socket` line per entry, with the profile it comes from. The socket of the command broker is listed there too: ateam adds it.
+- **Linux, ateam-fence**: it filters no socket. Any socket the command can see can be connected to, so an entry only makes the path visible. This is why `sandbox/secrets` closes the control sockets.
+- **What a socket gives is what its service gives.** The Docker socket starts containers that mount any folder of the machine the daemon reaches: it is a grant of the daemon's access, not of one file. Give it to a place of its own (an outside command `@ PROFILE`, [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#a-sandbox-of-its-own)), not to the whole session.
+- Docker's command also reads `~/.docker/config.json` and `~/.docker/contexts` to find the socket of the current context. `config.json` can hold registry logins when no credential helper is set.
+- The built-in profile `tools/docker` lists the sockets of the usual installs with the two paths above.
+- A listed socket that does not exist opens nothing. nono prints a warning for it at the launch and starts.
+- Checked by unit tests (the rules sent to each backend, the exclude replaced) and run on macOS under nono and ateam-fence (2026-12-08): `docker ps` through Colima's socket lists the containers with `--socket`, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone. The same day, a sandboxed `make test-docker` served as an outside command in a place of its own (`@ sandbox/ateam-fence/project,tools/docker`): the image is built, the tests pass, exit 0.
+- In such a place `docker` builds with its legacy builder: the buildx plugin (`~/.docker/cli-plugins`) and its state (`~/.docker/buildx`) are not opened. Docker Desktop's credential helper prints an error about `~/Library/Containers` and the pull of a public image goes on.
 
 ### Terminal multiplexers
 

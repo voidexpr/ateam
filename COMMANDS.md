@@ -112,7 +112,7 @@ ateam report --auto-roles --plan-only    # print the recommendation, don't run
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
 | `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
-| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
@@ -157,7 +157,7 @@ the standard framing still composes around it.
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
 | `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
-| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
@@ -237,7 +237,7 @@ ateam verify --dry-run
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
 | `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
-| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--max-budget-usd USD` | USD spend cap for the supervisor (claude-only; errors on codex) |
 | `--verbose` | Print agent and docker commands to stderr |
@@ -473,6 +473,7 @@ ateam shell [flags]                          # $SHELL
 | `--exclude PATH` | A path neither readable nor writable for this launch: an `override exclude` line of both filters, which replaces an include of the profiles on exactly that path. Repeatable. |
 | `--domain HOST` | A reachable host, `localhost` or `localhost:PORT` for this launch. Repeatable. |
 | `--listen PORT` | A port the command serves on, to reach from outside the sandbox. `0.0.0.0:PORT` for other machines too. Repeatable. |
+| `--socket PATH` | A Unix socket the command may connect to (the Docker socket). It is readable too, and replaces an exclude of the profile on that path. Repeatable. See [ISOLATION.md → Unix sockets](ISOLATION.md#unix-sockets). |
 | `--deny-domain HOST` | A host refused for this launch, even when a `--domain` covers it. Repeatable. See [network rules](CONFIG.md#network-rules). |
 | `--outside-command "COMMAND @ WHERE"` | A command line the sandboxed command may have run outside its sandbox, typed as it is or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `--command "CMD"` | `run` only: replaces the profile's saved command (split on spaces). |
@@ -528,7 +529,7 @@ Nothing is started unless asked for, and the first line of the output says what 
 | Flag | Description |
 |------|-------------|
 | `PATH`... | Extra paths to check. |
-| `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen` | The launch flags of `run`. Alone they start nothing: the current environment is compared with what the profile asks for. |
+| `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket` | The launch flags of `run`. Alone they start nothing: the current environment is compared with what the profile asks for. |
 | `--start-sandbox` | Start the sandbox the profile describes and run the checks inside it. From a plain terminal: a sandbox does not start inside another. The checks are run by ateam itself inside the sandbox: when the profile does not read the ateam binary (a closed home), that one file is read for the probe, and a line says so; an exclude over it refuses the probe. |
 | `--with ID` | Also run an active check, which starts something: `playwright-launch`, `docker-build`, `docker-build-expand-bind`. Repeatable, comma-separated. |
 | `--only LIST`, `--skip LIST` | Groups or check ids to run, or to leave out. Repeatable, comma-separated. |
@@ -617,7 +618,7 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 - **Output**: the profile on stdout, everything else on stderr. `--out FILE.hcl` also writes it. The file starts with the agent's notes as `//` comments (Stack, Decisions, Not covered, Not verified), then the profile block, a reason on every line the agent added.
 - **An existing file**: refused before the agent starts, unless `--force` (replace it; a diff is printed on stderr) or `--print-only` (write nothing). Either way it is read back and given to the agent as the starting point; `--fresh` does not read it. A file with more than one profile is refused.
-- **The profile's content**: `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command`, `--agent`, `--model` and the arguments after `--` are the generated profile's, as for `save`: the agent keeps them and adds to them. When no profile given has a sandbox, `sandbox/ateam-fence/project` comes first. `--os` (default `darwin,linux`): the systems the paths are written for.
+- **The profile's content**: `--profile`, `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command`, `--agent`, `--model` and the arguments after `--` are the generated profile's, as for `save`: the agent keeps them and adds to them. When no profile given has a sandbox, `sandbox/ateam-fence/project` comes first. `--os` (default `darwin,linux`): the systems the paths are written for.
 - **Its name**: the project folder's name, or `--name`. A name another layer defines already is refused: the file would add to that profile.
 - **The generator's run**: `--gen-profile` (default `profile-gen`: the agent's default model at medium effort, $3.00 at most; `profile-gen/codex` for Codex), `--gen-agent NAME` (picks `profile-gen/NAME`, or `profile-gen` for an agent of its agent's type: `--gen-agent codex`, `--gen-agent claude-isolated`), `--gen-model`, `--timeout`, `--pre-prompt`, `--post-prompt`. It must give a sandbox: `profile-gen` runs under `sandbox/ateam-fence/readonly`, the project readable, nothing writable, no host but the agent's API. Web search works (it runs on the provider's side), fetching a page does not. With Codex, give it a config dir of its own (`ateam setup --agent-config home --agent codex && ateam login --agent codex`): an interactive `~/.codex/config.toml` whose permissions name a path the sandbox closes (`/Volumes/...`) stops Codex at startup.
 - **An agent that could not read the project** answers `ERROR: ...` (the prompt asks it to): ateam prints the reason and writes nothing.
@@ -668,7 +669,7 @@ When used with `--agent codex-tmux` the prompt has an extra shape: the first lin
 | `--role ROLE` | Role to run (optional — requires project context) |
 | `--action NAME` | Action label recorded for this run (default `exec`). Free-form; affects `ps`/template vars/labels, not output promotion |
 | `--profile NAME` | Runtime profile to use. Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
-| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
@@ -744,7 +745,7 @@ Each positional argument is a prompt (text or `@filepath`). Each arg dispatches 
 | `--common-prompt-last TEXT` | Deprecated alias for `--post-prompt`. |
 | `--batch ID` | Custom batch name (default: `parallel-TIMESTAMP`) |
 | `--profile NAME` | Runtime profile. Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
-| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
+| `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--model MODEL` | Model override |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |

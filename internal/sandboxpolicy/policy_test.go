@@ -535,3 +535,40 @@ func TestLaunchSocket(t *testing.T) {
 		t.Error("a relative socket path must be refused")
 	}
 }
+
+// A `sockets` entry of a profile is readable and connectable under both
+// backends, and names the profile it comes from.
+func TestProfileSocket(t *testing.T) {
+	in := testInput(t)
+	sock := filepath.Join(in.Home, ".colima", "default", "docker.sock")
+	in.Connect = []SocketEntry{{Path: "~/.colima/default/docker.sock", Source: "tools/docker"}}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Sockets) != 1 || p.Sockets[0].Path != sock || p.Sockets[0].Source != "tools/docker" {
+		t.Fatalf("Sockets = %+v", p.Sockets)
+	}
+	if !p.Readable(sock) || slices.Contains(paths(p.Write), sock) {
+		t.Errorf("the socket: readable %v, write rules %v", p.Readable(sock), paths(p.Write))
+	}
+	nono, err := RenderNono(p, NonoInfo{}, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(nono.Filesystem.UnixSocket, []string{sock}) {
+		t.Errorf("nono: unix_socket %v", nono.Filesystem.UnixSocket)
+	}
+	fence, err := RenderFence(p, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fence.Network.AllowUnixSockets, []string{sock}) {
+		t.Errorf("fence: sockets %v", fence.Network.AllowUnixSockets)
+	}
+
+	in.Connect = []SocketEntry{{Path: "docker.sock", Source: "tools/docker"}}
+	if _, err := in.build(); err == nil || !strings.Contains(err.Error(), "tools/docker") {
+		t.Errorf("a relative sockets entry must be refused, naming its profile: %v", err)
+	}
+}
