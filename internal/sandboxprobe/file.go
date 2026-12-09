@@ -55,7 +55,7 @@ func CheckFile(path string, before *Facts) (Permission, string) {
 	case err != nil:
 		return Blocked, link
 	case info.IsDir():
-		perm, detail := checkDir(path, before)
+		perm, detail := checkDir(path, info, before)
 		return perm, joinDetail(link, detail)
 	case info.Mode()&fs.ModeSocket != 0:
 		conn, err := net.DialTimeout("unix", path, netTimeout)
@@ -65,6 +65,9 @@ func CheckFile(path string, before *Facts) (Permission, string) {
 		_ = conn.Close()
 		return Connect, joinDetail(link, "socket")
 	case !info.Mode().IsRegular():
+		if before.replaced(info) {
+			return Blocked, joinDetail(link, "hidden: another filesystem in its place")
+		}
 		// Opening a pipe or a device can block or have an effect.
 		return Read, joinDetail(link, "not a regular file: not opened")
 	}
@@ -72,26 +75,46 @@ func CheckFile(path string, before *Facts) (Permission, string) {
 	return perm, joinDetail(link, detail)
 }
 
-func checkDir(path string, before *Facts) (Permission, string) {
+// checkDir: a folder listed empty that has entries outside, or that is on
+// another filesystem than outside, is an empty folder mounted in its place
+// (how ateam-fence hides a folder on Linux): what is written there stays
+// there, the folder itself is blocked.
+func checkDir(path string, info fs.FileInfo, before *Facts) (Permission, string) {
 	entries, err := os.ReadDir(path)
 	readable := err == nil
-	hidden := readable && len(entries) == 0 && before != nil && before.IsDir && !before.Empty
-	if hidden {
-		readable = false
+	if readable && len(entries) == 0 && before != nil && before.IsDir {
+		switch {
+		case !before.Empty:
+			return Blocked, "listed empty: it has entries outside"
+		case before.replaced(info):
+			return Blocked, "listed empty: another filesystem in its place"
+		}
 	}
 	switch writable := canCreateIn(path); {
 	case writable && readable:
 		return Write, ""
-	case writable && hidden:
-		return Write, "listed empty: it has entries outside"
 	case writable:
 		return Write, "not readable"
-	case hidden:
-		return Blocked, "listed empty: it has entries outside"
 	case readable:
 		return Read, ""
 	}
 	return Blocked, ""
+}
+
+// replaced reports whether what is at a path is on another filesystem than
+// what was seen there outside: something mounted in its place, as
+// ateam-fence hides a path on Linux (an empty folder, /dev/null).
+func (f *Facts) replaced(info fs.FileInfo) bool {
+	return f != nil && f.Dev != 0 && deviceOf(info) != f.Dev
+}
+
+// deviceOf returns the filesystem a file is on, 0 where the system does
+// not say.
+func deviceOf(info fs.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Dev) // int32 on macOS
+	}
+	return 0
 }
 
 func checkRegular(path string, before *Facts) (Permission, string) {
@@ -208,7 +231,7 @@ func Observe(path string) *Facts {
 	if err != nil {
 		return &Facts{}
 	}
-	facts := &Facts{Exists: true, IsDir: info.IsDir()}
+	facts := &Facts{Exists: true, IsDir: info.IsDir(), Dev: deviceOf(info)}
 	if info.IsDir() {
 		entries, err := os.ReadDir(path)
 		facts.Empty = err != nil || len(entries) == 0

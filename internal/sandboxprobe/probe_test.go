@@ -286,6 +286,41 @@ func TestCheckFileHiddenByBeforeFacts(t *testing.T) {
 	}
 }
 
+// What ateam-fence puts in place of an excluded path on Linux: a device
+// for a file, an empty folder of another filesystem for a folder. The
+// folder is blocked even where it takes new entries: they stay there.
+func TestCheckFileStandIns(t *testing.T) {
+	env := scratch(t)
+	file := filepath.Join(env.Home, "token")
+	write(t, file, "x", 0o600)
+	if perm, detail := CheckFile(os.DevNull, Observe(file)); perm != Blocked || !strings.Contains(detail, "another filesystem") {
+		t.Errorf("a device where a file was = %s %q, want blocked", perm, detail)
+	}
+	if perm, _ := CheckFile(os.DevNull, Observe(os.DevNull)); perm != Read {
+		t.Errorf("a device seen as one outside too = %s, want read", perm)
+	}
+
+	empty := filepath.Join(env.Home, "empty")
+	mkdir(t, empty)
+	outside := Observe(empty)
+	if outside.Dev == 0 {
+		t.Skip("this system gives no filesystem of a file")
+	}
+	if perm, _ := CheckFile(empty, outside); perm != Write {
+		t.Errorf("the same empty folder = %s, want write", perm)
+	}
+	moved := *outside
+	moved.Dev++
+	if perm, detail := CheckFile(empty, &moved); perm != Blocked || !strings.Contains(detail, "another filesystem") {
+		t.Errorf("an empty folder of another filesystem = %s %q, want blocked", perm, detail)
+	}
+	hadEntries := &Facts{Exists: true, IsDir: true}
+	if perm, detail := CheckFile(empty, hadEntries); perm != Blocked || !strings.Contains(detail, "listed empty") {
+		t.Errorf("a writable folder listed empty = %s %q, want blocked", perm, detail)
+	}
+	noMarkers(t, env.Home)
+}
+
 func TestObserve(t *testing.T) {
 	env := scratch(t)
 	write(t, filepath.Join(env.WorkDir, "f"), "x", 0o644)

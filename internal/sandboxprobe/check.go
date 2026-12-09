@@ -80,9 +80,10 @@ const (
 // Facts is what could be seen of a file target from outside a sandbox,
 // before the checks run inside it.
 type Facts struct {
-	Exists bool `json:"exists"`
-	IsDir  bool `json:"is_dir,omitempty"`
-	Empty  bool `json:"empty,omitempty"` // a folder without entry, a file without content
+	Exists bool   `json:"exists"`
+	IsDir  bool   `json:"is_dir,omitempty"`
+	Empty  bool   `json:"empty,omitempty"` // a folder without entry or that cannot be listed, a file without content
+	Dev    uint64 `json:"dev,omitempty"`   // the filesystem it is on
 }
 
 // Check is one thing to find out. Target is what the method works on (an
