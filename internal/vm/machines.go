@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,6 +48,9 @@ type Machines struct {
 	// starts a VM's keeper, detached: tests replace them.
 	processAlive func(pid int) bool
 	startKeeper  func(name string, idle time.Duration, log *os.File) (int, error)
+	// waitDocker waits for a VM's Docker to answer on its socket: tests
+	// replace it.
+	waitDocker func(ctx context.Context, socket string) error
 }
 
 // RunSpec is a VM to have running, and its network.
@@ -385,9 +389,60 @@ func (m *Machines) setupGuest(ctx context.Context, name, guestURL string) error 
 mkdir -p /etc/systemd/system/docker.service.d
 cat > /etc/systemd/system/docker.service.d/ateam-proxy.conf
 systemctl daemon-reload
-systemctl restart docker`
-	if _, err := m.Lima.Shell(ctx, name, strings.NewReader(dropIn), "sudo", "sh", "-c", script); err != nil {
+systemctl restart docker
+echo has-docker`
+	out, err := m.Lima.Shell(ctx, name, strings.NewReader(dropIn), "sudo", "sh", "-c", script)
+	if err != nil {
 		return fmt.Errorf("telling Docker in the VM %s its proxy: %w", name, err)
+	}
+	if !strings.Contains(string(out), "has-docker") {
+		return nil
+	}
+	// A start returns when Docker answers on this machine: Lima forwards
+	// the socket a moment after the VM is ready, and the daemon was just
+	// started again.
+	wait := m.waitDocker
+	if wait == nil {
+		wait = waitDockerAnswers
+	}
+	if err := wait(ctx, m.Lima.DockerSocket(name)); err != nil {
+		return fmt.Errorf("the Docker of the VM %s does not answer on %s: %w", name, m.Lima.DockerSocket(name), err)
+	}
+	return nil
+}
+
+// waitDockerAnswers waits for a Docker daemon to answer a ping on its
+// socket.
+func waitDockerAnswers(ctx context.Context, socket string) error {
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		err := pingDocker(ctx, socket)
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func pingDocker(ctx context.Context, socket string) error {
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte("GET /_ping HTTP/1.0\r\nHost: docker\r\n\r\n")); err != nil {
+		return err
+	}
+	status := make([]byte, 12)
+	if _, err := io.ReadFull(conn, status); err != nil {
+		return err
+	}
+	if string(status[9:]) != "200" {
+		return fmt.Errorf("it answered %q", status)
 	}
 	return nil
 }

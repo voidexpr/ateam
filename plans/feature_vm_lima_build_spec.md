@@ -713,6 +713,17 @@ profile `tools/docker-vm`.
 - Every image forwards the Docker socket; a block attribute when a
   second kind of VM (Playwright) needs another one.
 - `ateam vm doctor`: today the first use says what is missing.
+- **To revisit before closing this work** (owner, 2026-12-10):
+  - A list of hosts for the VM apart from the profile's: today the VM
+    gets the composed profile's `domains`, the command's own list. A
+    profile should be able to add hosts for the VM alone, or give it
+    fewer.
+  - Sharing between VMs to save disk and start time: Lima's clones are
+    used; read-only shares of common tools between VMs are not, nor a
+    disk shared by the clones of one image on Linux.
+  - `limactl` as a tool of the agent, brokered to the VM of its launch:
+    shell, stop and start, but no change to the VM's definition except
+    to narrow it. To spec (the second goal: a whole VM as a capability).
 - Later features, each its own spec: the `lima` container type (the
   agent inside the VM), secrets put in by the proxy (keyit, Touch ID),
   outbound ssh with a key the broker holds, a Playwright server VM.

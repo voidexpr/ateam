@@ -643,3 +643,37 @@ func TestHostagentProfile(t *testing.T) {
 		t.Errorf("profile:\n%s", p)
 	}
 }
+
+// A VM with Docker is handed over once its Docker answers on this
+// machine; one whose Docker never does is stopped.
+func TestUpWaitsForDocker(t *testing.T) {
+	lima, fake := newFakeLima(t, map[string]string{"ref": "Stopped"})
+	fake.shell = func(args []string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "systemctl restart docker") {
+			return []byte("has-docker\n"), nil
+		}
+		return goodGuest(args)
+	}
+	m, _ := confined(t, lima)
+	var waited []string
+	m.waitDocker = func(_ context.Context, socket string) error {
+		waited = append(waited, socket)
+		return nil
+	}
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(waited) != 1 || waited[0] != lima.DockerSocket("build") {
+		t.Errorf("waited for: %v", waited)
+	}
+	if err := m.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	m.waitDocker = func(context.Context, string) error { return fmt.Errorf("no such file") }
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err == nil || !strings.Contains(err.Error(), "does not answer") {
+		t.Errorf("a Docker that never answers: %v", err)
+	}
+	if fake.vms["build"] != "Stopped" {
+		t.Errorf("the VM is %s", fake.vms["build"])
+	}
+}

@@ -94,12 +94,12 @@ case "$out" in *lima-vmtest-*) pass "the place's docker answers, the VM started 
 
 echo "===== 7. ateam-vm-up, from inside a session whose VM was stopped under it"
 # shellcheck disable=SC2086
-"$ATEAM" run $SESSION -- sh -c 'sleep 20; ateam-vm-up >/dev/null 2>&1; docker info --format "{{.Name}}"' > session.out 2>&1 &
+"$ATEAM" run $SESSION -- sh -c 'sleep 20; ateam-vm-up > up.out 2>&1; echo "ateam-vm-up: exit $?" >> up.out; docker info --format "{{.Name}}"' > session.out 2>&1 &
 session=$!
 sleep 8
 "$ATEAM" vm stop "$VM" >/dev/null 2>&1
 wait "$session"
-case "$(cat session.out)" in *lima-vmtest-*) pass "docker answers again after ateam-vm-up" ;; *) fail "ateam-vm-up" "$(cat session.out)" ;; esac
+case "$(cat session.out)" in *lima-vmtest-*) pass "docker answers again after ateam-vm-up" ;; *) fail "ateam-vm-up" "$(cat up.out session.out 2>/dev/null)" ;; esac
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
