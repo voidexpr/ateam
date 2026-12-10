@@ -567,7 +567,13 @@ hosts rewrite the policy file, which the proxy reads again.
   Linux the child confines itself (Landlock, seccomp) on every thread,
   which Go does only without cgo, and `make build` built with cgo.
   `make build` now sets `CGO_ENABLED=0` on Linux, and the refusal of an
-  unconfined child says so. To run again on Linux.
+  unconfined child says so.
+- The next Linux run was refused, "none unsupported", with a build
+  without cgo: ateam had read the `proxy.confined` of the VM's earlier
+  proxy, before the new one wrote its own. The file is now removed
+  before a proxy starts. In a Linux container the same build gives
+  `partial landlock landlock-signals` (that kernel's Landlock). To run
+  again on Linux.
 - Tested with stand-ins (the wrapper's argument rules, the start's
   environment, the written program, the failed check). `_vm-qemu` run by
   hand on macOS with `echo` as QEMU. Not run on Linux by me.

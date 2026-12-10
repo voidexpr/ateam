@@ -285,6 +285,8 @@ func (m *Machines) launchProxy(ctx context.Context, config, logPath, listen stri
 		return 0, err
 	}
 	defer log.Close()
+	// What the last proxy of this VM said of its child is not this one's.
+	_ = os.Remove(proxy.ConfinedFile(config))
 	start, check := m.startProxy, func() error { return nil }
 	if start == nil {
 		check = func() error { return proxyChildConfined(config) }
@@ -315,7 +317,7 @@ func (m *Machines) launchProxy(ctx context.Context, config, logPath, listen stri
 // the VM's traffic, runs with the access of the user: the proxy itself
 // goes on in that case, and says so in the file beside its config.
 func proxyChildConfined(config string) error {
-	path := filepath.Join(filepath.Dir(config), "proxy.confined")
+	path := proxy.ConfinedFile(config)
 	var data []byte
 	var err error
 	for range 30 {
