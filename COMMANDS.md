@@ -566,7 +566,7 @@ docker
 
 ```bash
 ateam probe                                    # where am I, what is open?
-ateam probe ~/.ssh ./secrets.env --only paths
+ateam probe ~/.ssh ./secrets.env --only paths  # these paths and nothing else (one a built-in check names keeps that check's row)
 ateam probe --skip network,programs --quiet
 ateam probe --profile dev/go                   # does this environment give what dev/go needs?
 ateam probe --start-sandbox --profile sandbox/nono/open,dev/go
@@ -632,9 +632,19 @@ ateam profile gen --dry-run                              # the prompt, with what
 ateam filter list                 # every named filter and where it is defined
 ateam filter show NAME            # the filter as written
 ateam filter show NAME --paths    # the absolute paths it includes and excludes here
+ateam filter access --profile P PATH...               # what the rules give on each PATH: write, read or denied
+ateam filter access --profile P --mode write PATH...  # exit 1 unless every PATH is writable
 ```
 
 A profile holds its rules itself, in `read_filter` and `write_filter`: `ateam profile show NAME` prints them combined. A named filter (a `filter` block, a file under `filters/` of a layer) holds rules several filters share: a line `use NAME` inside a filter names one. ateam has no built-in one, so `list` prints nothing until you define one. See [CONFIG.md → Filters](CONFIG.md#filters).
+
+`access` answers from the rules alone: it builds what a launch of these profiles would give its sandbox (`--profile`, `--read`, `--write`, `--exclude`, as a launch takes them), starts nothing and opens no PATH. One line per PATH, `PATH: write` (readable too), `PATH: read` or `PATH: denied`; `--why` adds the rule that decides and the profile it is written in.
+
+- **Exit code**: 0 when every PATH gets what `--mode` asks (`read`, the default, or `write`), 1 when one does not, 2 for a usage error.
+- **A relative PATH** is under the current folder. A link is decided as the path it leads to as well: an exclude there closes it.
+- **A wildcard rule** covers what exists when the command runs, as at a launch: a path created later is decided by the other rules.
+- **Profiles with no sandbox** (`--profile dev/go` alone): a note on stderr says nothing enforces the answers.
+- To measure what a running sandbox really does, not what the rules say: `ateam probe --start-sandbox --profile P PATH... --only paths`.
 
 ### `ateam exec`
 

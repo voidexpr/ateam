@@ -878,6 +878,99 @@ func (p *Policy) Readable(path string) bool {
 	return p.Backend != backendNono
 }
 
+// The access a path gets, see Access.
+const (
+	AccessDenied = "denied"
+	AccessRead   = "read"
+	AccessWrite  = "write"
+)
+
+// Access says what the rules give the command on path: AccessWrite (it is
+// readable too), AccessRead or AccessDenied, with the rule that decides: one
+// of the launch, else one that describes the backend. The rule is zero
+// when none covers the path: the rule on "/" or the backend's own default
+// decides. As Readable, it is what the rules say, and no file is opened.
+func (p *Policy) Access(path string) (string, Rule) {
+	if !p.Readable(path) {
+		for _, at := range withRealPath(path) {
+			if rule, excluded := p.Excluded(at); excluded {
+				return AccessDenied, rule
+			}
+		}
+		return AccessDenied, p.backendRule(path)
+	}
+	rule, writable, ok := p.writeRule(path)
+	switch {
+	case writable:
+		return AccessWrite, rule
+	case ok && !containsPath(p.BackendExclude, rule.Path):
+		return AccessRead, rule
+	}
+	for _, at := range withRealPath(path) {
+		if rule, _, ok := p.nearest(at); ok {
+			return AccessRead, rule
+		}
+	}
+	return AccessRead, p.backendRule(path)
+}
+
+// backendRule returns the longest rule describing the backend that covers
+// path or where it really is, zero without one.
+func (p *Policy) backendRule(path string) Rule {
+	var best Rule
+	for _, at := range withRealPath(path) {
+		for _, r := range slices.Concat(p.BackendExclude, p.BackendRead, p.BackendWrite) {
+			if Within(at, r.Path) && len(r.Path) > len(best.Path) {
+				best = r
+			}
+		}
+	}
+	return best
+}
+
+// Sandboxed reports whether the policy is built for a sandbox backend:
+// without one nothing enforces its rules.
+func (p *Policy) Sandboxed() bool { return backendSoftware[p.Backend] != "" }
+
+// writeRule returns the rule that decides whether a readable path can be
+// written: the longest one that covers it, or where it really is, among
+// the writable folders and the paths kept read-only inside them; at the
+// same path the read-only one decides. A path that does not exist inside
+// a sealed folder cannot be created. Without a rule of the launch, the
+// backend's own writable folders count. ok is false when no rule covers
+// path.
+func (p *Policy) writeRule(path string) (rule Rule, writable, ok bool) {
+	consider := func(at string, rules []Rule, grant bool) {
+		for _, r := range rules {
+			if Within(at, r.Path) && (!ok || len(r.Path) > len(rule.Path) || len(r.Path) == len(rule.Path) && !grant) {
+				rule, writable, ok = r, grant, true
+			}
+		}
+	}
+	for _, at := range withRealPath(path) {
+		consider(at, p.Write, true)
+		consider(at, p.ReadOnly, false)
+		if !ok {
+			consider(at, p.BackendWrite, true)
+			consider(at, p.BackendExclude, false)
+		}
+		if ok && !writable {
+			return rule, false, true
+		}
+	}
+	if !writable {
+		return rule, false, ok
+	}
+	if _, err := os.Lstat(path); err != nil {
+		for _, sealed := range p.Sealed {
+			if path != sealed.Path && Within(RealPath(path), sealed.Path) {
+				return sealed, false, true
+			}
+		}
+	}
+	return rule, true, true
+}
+
 // addShimTarget makes the ateam binary readable for a launch with shims,
 // as one exact file, unless a rule reads it already or an exclude covers
 // it.

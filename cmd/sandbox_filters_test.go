@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -851,5 +852,52 @@ func TestChatGetsTheClipboard(t *testing.T) {
 	cfg, err := loadFenceConfig(configFile)
 	if err != nil || !slices.Equal(cfg.MacOS.Mach.Lookup, []string{"com.apple.pasteboard.1"}) {
 		t.Errorf("fence reads the services: %v, %v", cfg, err)
+	}
+}
+
+func TestFilterAccess(t *testing.T) {
+	work := launchFixture(t)
+	t.Chdir(work)
+	file := writeProfileFile(t, `
+profile "acc" {
+  use          = ["sandbox/ateam-fence/open"]
+  read_filter  = "exclude ./secret"
+  write_filter = "exclude ./vendor"
+}
+`)
+	run := func(mode string, paths ...string) (string, int) {
+		t.Helper()
+		var out bytes.Buffer
+		o := &filterAccessOptions{launch: launchFlags{profiles: []string{file}}, mode: mode}
+		err := runFilterAccess(&out, o, paths)
+		var exit *ExitError
+		switch {
+		case err == nil:
+			return out.String(), 0
+		case errors.As(err, &exit):
+			return out.String(), exit.Code
+		}
+		t.Fatal(err)
+		return "", 0
+	}
+	if out, code := run("read", "main.go", "vendor/x"); out != "main.go: write\nvendor/x: read\n" || code != 0 {
+		t.Errorf("read: %q, exit %d", out, code)
+	}
+	if out, code := run("read", "main.go", "./secret/key"); out != "main.go: write\n./secret/key: denied\n" || code != 1 {
+		t.Errorf("a denied path: %q, exit %d", out, code)
+	}
+	if _, code := run("write", "main.go"); code != 0 {
+		t.Errorf("--mode write on a writable path: exit %d", code)
+	}
+	if _, code := run("write", "vendor/x"); code != 1 {
+		t.Errorf("--mode write on a read-only path: exit %d", code)
+	}
+	o := &filterAccessOptions{launch: launchFlags{profiles: []string{file}}, mode: "read", why: true}
+	var out bytes.Buffer
+	if err := runFilterAccess(&out, o, []string{"vendor/x"}); err != nil || !strings.Contains(out.String(), filepath.Join(work, "vendor")) {
+		t.Errorf("--why: %q, %v", out.String(), err)
+	}
+	if err := runFilterAccess(&out, &filterAccessOptions{mode: "execute"}, []string{"x"}); err == nil {
+		t.Error("an unknown --mode is refused")
 	}
 }

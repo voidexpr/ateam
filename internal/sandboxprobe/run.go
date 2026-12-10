@@ -12,7 +12,8 @@ import (
 
 // Merge joins check lists into one. A file target that two lists name
 // (through a link or not) is checked once, under the first list's id; a
-// later expectation is kept when the first has none.
+// later expectation is kept when the first has none. A check that a path of
+// the command line names too is marked Asked.
 func Merge(lists ...[]Check) []Check {
 	var merged []Check
 	index := map[string]int{}
@@ -22,6 +23,7 @@ func Merge(lists ...[]Check) []Check {
 			key = "file:" + sandboxpolicy.RealPath(c.Target)
 		}
 		if at, dup := index[key]; dup {
+			merged[at].Asked = merged[at].Asked || c.Group == pathsGroup
 			if len(merged[at].Expect) == 0 {
 				merged[at].Expect, merged[at].ExpectWhy = c.Expect, c.ExpectWhy
 			}
@@ -50,7 +52,7 @@ func Select(checks []Check, sel Selection) (selected []Check, skipped int, err e
 		}
 	}
 	names := func(list []string, c Check) bool {
-		return slices.Contains(list, c.ID) || slices.Contains(list, c.Group)
+		return slices.Contains(list, c.ID) || slices.Contains(list, c.Group) || c.Asked && slices.Contains(list, pathsGroup)
 	}
 	for _, c := range checks {
 		switch {

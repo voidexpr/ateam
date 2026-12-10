@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// pathsGroup is the group of the paths given on the command line.
+const pathsGroup = "paths"
+
 // UserChecks returns the checks asked for on the command line: paths,
 // HOST[:PORT] destinations, URLs and [ADDR:]PORT listeners. They are
 // reported, not judged, unless a policy covers them.
@@ -23,7 +26,7 @@ func UserChecks(env Env, paths, connects, urls, listens []string) ([]Check, erro
 		case !filepath.IsAbs(path):
 			path = env.work(path)
 		}
-		checks = append(checks, env.file("paths", filepath.Clean(path), "", nil))
+		checks = append(checks, env.file(pathsGroup, filepath.Clean(path), "", nil))
 	}
 	network := func(name string, method Method, target string) {
 		checks = append(checks, Check{ID: "network:" + name, Group: "network", Type: TypeNetwork, Method: method, Target: target, Name: name})

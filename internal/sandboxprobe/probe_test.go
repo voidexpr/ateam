@@ -961,6 +961,25 @@ func TestMergeKeepsFirstIDAndLaterExpectation(t *testing.T) {
 	}
 }
 
+// A path of the command line that a built-in check names already keeps
+// that check's row, and --only paths still selects it.
+func TestOnlyPathsSelectsAskedBuiltin(t *testing.T) {
+	env := scratch(t)
+	ssh := filepath.Join(env.Home, ".ssh")
+	user, err := UserChecks(env, []string{ssh, filepath.Join(env.Home, "notes")}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin := []Check{env.file("secrets", ssh, "", closed), env.file("secrets", filepath.Join(env.Home, ".aws"), "", closed)}
+	selected, _, err := Select(Merge(builtin, user), Selection{Only: []string{"paths"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 2 || selected[0].ID != "secrets:~/.ssh" || selected[1].ID != "paths:~/notes" {
+		t.Errorf("selected = %+v", selected)
+	}
+}
+
 func sampleReport() Report {
 	result := func(group, name string, typ Type, perm Permission, verdict Verdict, detail string, quiet bool) Result {
 		return Result{Check: Check{ID: group + ":" + name, Group: group, Type: typ, Name: name, Quiet: quiet, Safe: closed},

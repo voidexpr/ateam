@@ -930,6 +930,7 @@ profile "myproject" {
 - A later layer replaces a filter of the same name whole.
 - Filters also come from files: `filters/NAME.filter` in a layer directory (`~/.ateam/filters/my/caches.filter` is the filter `my/caches`). Order: each layer's files, then that layer's `filter` blocks.
 - `ateam filter list` shows every named filter and its source; `ateam filter show NAME` prints it, `--paths` the paths it resolves to.
+- `ateam filter access --profile P PATH...` says what the rules of a profile give on each path (`write`, `read` or `denied`), without starting a sandbox; `--mode write` makes the exit code 1 unless every path is writable.
 
 Built-in composable profiles (`ateam profile list`):
 

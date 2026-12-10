@@ -114,6 +114,9 @@ type Check struct {
 	// Known is the result of a MethodKnown check.
 	Known       Permission `json:"known,omitempty"`
 	KnownDetail string     `json:"known_detail,omitempty"`
+	// Asked: the target is also a path given on the command line, so the
+	// group "paths" selects the check too.
+	Asked bool `json:"-"`
 }
 
 // Result is a check with what it found.

@@ -597,3 +597,47 @@ func TestProfileSocket(t *testing.T) {
 		t.Errorf("a relative sockets entry must be refused, naming its profile: %v", err)
 	}
 }
+
+func TestAccess(t *testing.T) {
+	in := testInput(t)
+	for _, dir := range []string{filepath.Join(in.WorkDir, ".git", "hooks"), filepath.Join(in.Home, ".ssh")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(in.Home, ".ssh"), filepath.Join(in.WorkDir, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	in.Exclude = []string{"~/.ssh"}
+	in.Read = []string{"~/docs"}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ path, want, rule string }{
+		{filepath.Join(in.WorkDir, "main.go"), AccessWrite, in.WorkDir},
+		{filepath.Join(in.WorkDir, "new", "file"), AccessWrite, in.WorkDir},
+		{filepath.Join(in.Home, "docs", "a.md"), AccessRead, filepath.Join(in.Home, "docs")},
+		{filepath.Join(in.Home, ".ssh", "id"), AccessDenied, filepath.Join(in.Home, ".ssh")},
+		// Through a link of a writable folder: where it leads decides.
+		{filepath.Join(in.WorkDir, "keys", "id"), AccessDenied, filepath.Join(in.Home, ".ssh")},
+		// Read-only inside the writable folder.
+		{filepath.Join(in.WorkDir, ".git", "hooks", "pre-commit"), AccessRead, filepath.Join(in.WorkDir, ".git", "hooks")},
+		// Sealed: what is there keeps its rule, nothing new is created.
+		{filepath.Join(in.ProjectDir, "new.md"), AccessRead, in.ProjectDir},
+	} {
+		got, rule := p.Access(c.path)
+		if got != c.want || rule.Path != c.rule {
+			t.Errorf("Access(%s) = %s by %q, want %s by %q", c.path, got, rule.Path, c.want, c.rule)
+		}
+	}
+
+	p.BackendWrite = []Rule{{Path: "/tmp"}}
+	p.BackendExclude = []Rule{{Path: "/tmp/closed"}}
+	p.BackendRead = []Rule{{Path: "/usr"}}
+	for path, want := range map[string]string{"/tmp/x": AccessWrite, "/tmp/closed/x": AccessDenied, "/usr/bin/git": AccessRead} {
+		if got, rule := p.Access(path); got != want || rule.Path == "" {
+			t.Errorf("Access(%s) = %s by %q, want %s by a rule of the backend", path, got, rule.Path, want)
+		}
+	}
+}
