@@ -1,0 +1,405 @@
+package vm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ateam/internal/vmproxy/daemon"
+	"github.com/ateam/internal/vmproxy/proxy"
+)
+
+// HostInVM is this machine as a Lima VM's default network names it: the
+// address a VM reaches its proxy at on macOS.
+const HostInVM = "192.168.5.2"
+
+// Machines runs the VMs with their network held to their proxy.
+type Machines struct {
+	Lima *Lima
+	// State is where ateam keeps what it writes for each VM, a folder a
+	// VM: its proxy's config, policy and logs, its sandbox profile, the
+	// record of its start, its Docker client config.
+	State string
+	// Self is the ateam executable, which a VM's proxy is a run of.
+	Self string
+	// GOOS is the system; "" for this one.
+	GOOS string
+	// UserDockerPlugins is the folder of the user's Docker plugins
+	// (buildx), linked into a VM's Docker client config; "" for none.
+	UserDockerPlugins string
+
+	// startProxy starts a VM's proxy, detached, and returns its pid:
+	// tests replace it.
+	startProxy func(config string, log *os.File) (int, error)
+	// waitListen waits for the proxy to listen: tests replace it.
+	waitListen func(ctx context.Context, addr string) error
+}
+
+// RunSpec is a VM to have running, and its network.
+type RunSpec struct {
+	UpSpec
+	// Allow and Deny are the hosts the VM reaches and is refused. SetHosts
+	// says they were given: without it a VM keeps the list it had.
+	Allow, Deny []string
+	SetHosts    bool
+	// Open starts the VM with Lima's own network, not confined.
+	Open bool
+}
+
+// Running is a VM that runs.
+type Running struct {
+	Instance
+	Created  bool
+	Confined bool
+	// DockerHost reaches the VM's Docker daemon from this machine.
+	DockerHost string
+	// DockerConfig is a Docker client config folder that gives the
+	// containers and builds of this VM its proxy; "" for an open VM.
+	DockerConfig string
+}
+
+func (m *Machines) dir(name string) string { return filepath.Join(m.State, name) }
+
+func (m *Machines) goos() string {
+	if m.GOOS != "" {
+		return m.GOOS
+	}
+	return hostOS
+}
+
+// Up returns the VM of spec running, cloned when it does not exist and
+// started when stopped, with its network held to its proxy unless
+// spec.Open. A confined VM that cannot be shown to be confined is stopped
+// and an error returned: it never runs with more network than asked.
+func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
+	inst, created, err := m.Lima.ensure(ctx, spec.UpSpec)
+	if err != nil {
+		return Running{}, err
+	}
+	run := Running{Instance: inst, Created: created, DockerHost: "unix://" + m.Lima.DockerSocket(inst.Name)}
+	if spec.Open {
+		if inst.Running() {
+			if m.startedByUs(inst.Name) {
+				return Running{}, fmt.Errorf("the VM %s runs confined: stop it to start it open (ateam vm stop %s)", inst.Name, inst.Name)
+			}
+			return run, nil
+		}
+		if err := m.Lima.Start(ctx, inst.Name); err != nil {
+			return Running{}, err
+		}
+		_ = os.Remove(filepath.Join(m.dir(inst.Name), "started"))
+		run.Instance, err = m.found(ctx, inst.Name)
+		return run, err
+	}
+	if m.goos() != "darwin" {
+		return Running{}, fmt.Errorf("holding a VM's network to its proxy is built for macOS only so far: on %s, start it with --open (its network is then Lima's own, not confined)", m.goos())
+	}
+	run.Confined, run.DockerConfig = true, filepath.Join(m.dir(inst.Name), "docker")
+	if inst.Running() {
+		return run, m.reuse(inst, spec)
+	}
+	if err := m.startConfined(ctx, inst, spec); err != nil {
+		return Running{}, err
+	}
+	run.Instance, err = m.found(ctx, inst.Name)
+	return run, err
+}
+
+func (m *Machines) found(ctx context.Context, name string) (Instance, error) {
+	inst, ok, err := m.Lima.Find(ctx, name)
+	if err == nil && !ok {
+		err = fmt.Errorf("the VM %q is gone after its start", name)
+	}
+	return inst, err
+}
+
+// startedByUs reports whether the VM runs on the host process ateam
+// started confined: what its pid file names now is what it named then.
+// A VM started another way (limactl start) runs unconfined.
+func (m *Machines) startedByUs(name string) bool {
+	then, err := os.ReadFile(filepath.Join(m.dir(name), "started"))
+	if err != nil || len(bytes.TrimSpace(then)) == 0 {
+		return false
+	}
+	now, err := os.ReadFile(filepath.Join(m.Lima.Dir(name), "ha.pid"))
+	return err == nil && bytes.Equal(bytes.TrimSpace(then), bytes.TrimSpace(now))
+}
+
+// reuse checks a running VM is the one ateam started confined, with its
+// proxy alive, and gives it the hosts of spec when it names some: the
+// proxy reads its policy file again by itself.
+func (m *Machines) reuse(inst Instance, spec RunSpec) error {
+	dir := m.dir(inst.Name)
+	if !m.startedByUs(inst.Name) {
+		return fmt.Errorf("the VM %s runs, and not as ateam started it: its network is not confined. Stop it (ateam vm stop %s) and start it again, or use --open", inst.Name, inst.Name)
+	}
+	cfg, err := proxy.ReadConfig(filepath.Join(dir, "proxy.json"))
+	if err != nil {
+		return fmt.Errorf("the proxy of the VM %s: %w", inst.Name, err)
+	}
+	if pid, _ := readPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
+		return fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
+	}
+	if !spec.SetHosts {
+		return nil
+	}
+	_, err = WriteProxy(ProxySpec{Name: inst.Name, Dir: dir, Listen: cfg.Listen, Allow: spec.Allow, Deny: spec.Deny, Lifeline: cfg.Lifeline})
+	return err
+}
+
+// startConfined starts a stopped VM with its network held to a proxy
+// started for it: the proxy first, then limactl under a sandbox that
+// reaches that proxy alone, then the VM told where its proxy is, then
+// the check that it holds.
+func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
+	name, dir := inst.Name, m.dir(inst.Name)
+	if inst.SSHLocalPort == 0 {
+		return fmt.Errorf("the VM %s has no fixed ssh port: it was not made by ateam (ateam vm rm %s, then up --from)", name, name)
+	}
+	listen, err := FreeLoopbackPort()
+	if err != nil {
+		return err
+	}
+	_, portText, _ := net.SplitHostPort(listen)
+	proxyPort, _ := strconv.Atoi(portText)
+	files, err := WriteProxy(ProxySpec{
+		Name: name, Dir: dir, Listen: listen, Allow: spec.Allow, Deny: spec.Deny, KeepPolicy: !spec.SetHosts,
+		Lifeline: filepath.Join(m.Lima.Dir(name), "ha.pid"),
+	})
+	if err != nil {
+		return err
+	}
+	// The proxy as the VM names it, password included.
+	guestURL := strings.Replace(files.URL, "@"+listen, "@"+net.JoinHostPort(HostInVM, portText), 1)
+
+	// The VM is told its proxy in its own config, not through limactl's
+	// environment: that one is limactl's too, on this machine.
+	env := map[string]string{
+		"HTTP_PROXY": guestURL, "HTTPS_PROXY": guestURL, "http_proxy": guestURL, "https_proxy": guestURL,
+		"NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
+	}
+	envJSON, _ := json.Marshal(env)
+	if err := m.Lima.Edit(ctx, name,
+		".propagateProxyEnv = false", ".env = "+string(envJSON),
+		// Names resolve in the proxy. Lima's own resolver for the VM would
+		// have its host process listen on this machine and ask its DNS:
+		// the sandbox refuses both, and Lima does not start without them.
+		".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`,
+		// No port of the VM is published on this machine: Lima forwards
+		// the ports a guest listens on by itself otherwise. Its socket
+		// forwards (Docker's) stay.
+		`.portForwards = ([.portForwards[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
+	); err != nil {
+		return err
+	}
+
+	profile := filepath.Join(dir, "sandbox.sb")
+	if err := writePrivate(profile, []byte(hostagentProfile(m.Lima.Dir(name), inst.SSHLocalPort, proxyPort))); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, "started"))
+
+	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(dir, "proxy.log"), listen)
+	if err != nil {
+		return err
+	}
+	if err := writePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		// Whatever went wrong, no VM is left running half confined.
+		_ = m.Lima.Stop(context.WithoutCancel(ctx), name)
+		_ = daemon.Signal(proxyPID, 15)
+		return err
+	}
+	if err := m.Lima.startUnder(ctx, name, []string{sandboxExec, "-f", profile}); err != nil {
+		return fail(err)
+	}
+	pid, err := os.ReadFile(filepath.Join(m.Lima.Dir(name), "ha.pid"))
+	if err != nil {
+		return fail(fmt.Errorf("the VM %s started and Lima's host process cannot be named: %w", name, err))
+	}
+	if err := writePrivate(filepath.Join(dir, "started"), pid); err != nil {
+		return fail(err)
+	}
+	if err := m.setupGuest(ctx, name, guestURL); err != nil {
+		return fail(err)
+	}
+	if err := m.writeDockerConfig(name, guestURL); err != nil {
+		return fail(err)
+	}
+	if err := m.selfCheck(ctx, name, guestURL); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// ignoreGuestPorts are Lima port-forward rules that forward no TCP or UDP
+// port of the guest, on any of its addresses.
+const ignoreGuestPorts = `[` +
+	`{"guestIP":"127.0.0.1","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
+	`{"guestIP":"0.0.0.0","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
+	`{"guestIP":"::","guestPortRange":[1,65535],"proto":"any","ignore":true}]`
+
+// launchProxy starts the proxy of a VM, detached, and waits for it to
+// listen.
+func (m *Machines) launchProxy(ctx context.Context, config, logPath, listen string) (int, error) {
+	log, err := proxy.OpenLog(logPath)
+	if err != nil {
+		return 0, err
+	}
+	defer log.Close()
+	start := m.startProxy
+	if start == nil {
+		start = func(config string, log *os.File) (int, error) {
+			return daemon.Detach(daemon.Cmd{Path: m.Self, Args: []string{ProxyCommand, "-config", config}, Out: log})
+		}
+	}
+	pid, err := start(config, log)
+	if err != nil {
+		return 0, fmt.Errorf("the VM's proxy: %w", err)
+	}
+	wait := m.waitListen
+	if wait == nil {
+		wait = waitListening
+	}
+	if err := wait(ctx, listen); err != nil {
+		_ = daemon.Signal(pid, 15)
+		return 0, fmt.Errorf("the VM's proxy did not start (see %s): %w", logPath, err)
+	}
+	return pid, nil
+}
+
+// ProxyCommand is the hidden ateam command that runs a VM's proxy.
+const ProxyCommand = "_vm-proxy"
+
+// waitListening waits for something to listen on addr.
+func waitListening(ctx context.Context, addr string) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			_ = c.Close()
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// setupGuest tells Docker's daemon in the VM its proxy: it reads no
+// /etc/environment, where Lima put the VM's own. A VM without Docker is
+// left as it is.
+func (m *Machines) setupGuest(ctx context.Context, name, guestURL string) error {
+	dropIn := "[Service]\nEnvironment=HTTP_PROXY=" + guestURL + " HTTPS_PROXY=" + guestURL + " NO_PROXY=localhost,127.0.0.1\n"
+	script := `command -v dockerd >/dev/null 2>&1 || exit 0
+mkdir -p /etc/systemd/system/docker.service.d
+cat > /etc/systemd/system/docker.service.d/ateam-proxy.conf
+systemctl daemon-reload
+systemctl restart docker`
+	if _, err := m.Lima.Shell(ctx, name, strings.NewReader(dropIn), "sudo", "sh", "-c", script); err != nil {
+		return fmt.Errorf("telling Docker in the VM %s its proxy: %w", name, err)
+	}
+	return nil
+}
+
+// writeDockerConfig writes the Docker client config of a VM: the docker
+// command gives the proxies it names to every container and build step
+// it starts, so a Makefile or a Dockerfile needs no change. The user's
+// plugins (buildx) are linked in.
+func (m *Machines) writeDockerConfig(name, guestURL string) error {
+	dir := filepath.Join(m.dir(name), "docker")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	cfg := map[string]any{"proxies": map[string]any{"default": map[string]string{
+		"httpProxy": guestURL, "httpsProxy": guestURL, "noProxy": "localhost,127.0.0.1",
+	}}}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := writePrivate(filepath.Join(dir, "config.json"), append(data, '\n')); err != nil {
+		return err
+	}
+	if m.UserDockerPlugins == "" {
+		return nil
+	}
+	link := filepath.Join(dir, "cli-plugins")
+	if got, err := os.Readlink(link); err == nil && got == m.UserDockerPlugins {
+		return nil
+	}
+	_ = os.Remove(link)
+	return os.Symlink(m.UserDockerPlugins, link)
+}
+
+// selfCheckHost is a name no allow list holds: the proxy must refuse it.
+const selfCheckHost = "ateam-self-check.invalid"
+
+// selfCheck shows, from inside the VM, that its network is held: a
+// connection that skips the proxy fails, and the proxy answers and
+// refuses a host that is on no list.
+func (m *Machines) selfCheck(ctx context.Context, name, guestURL string) error {
+	// By name and by number: the VM has no DNS of its own, so a name alone
+	// would fail for that reason and show nothing.
+	direct, err := m.Lima.Shell(ctx, name, nil, "sh", "-c",
+		`if curl -s -m 5 --noproxy '*' -o /dev/null https://example.com/ || curl -s -m 5 --noproxy '*' -o /dev/null http://1.1.1.1/; then echo REACHED; else echo held; fi`)
+	if err != nil {
+		return fmt.Errorf("checking the VM %s is confined: %w", name, err)
+	}
+	if !strings.Contains(string(direct), "held") {
+		return fmt.Errorf("the VM %s is NOT confined: it reached the internet without its proxy. It was stopped", name)
+	}
+	code, err := m.Lima.Shell(ctx, name, nil, "curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}",
+		"-x", guestURL, "http://"+selfCheckHost+"/")
+	if err != nil || strings.TrimSpace(string(code)) != "403" {
+		return fmt.Errorf("the VM %s does not reach its proxy as expected (got %q, want 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), errors.Join(err))
+	}
+	return nil
+}
+
+// Stop stops a VM; its proxy ends with it. A VM that does not run is left
+// as it is.
+func (m *Machines) Stop(ctx context.Context, name string) error {
+	inst, found, err := m.Lima.Find(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("no VM named %q (ateam vm ls)", name)
+	}
+	if inst.Status != "Stopped" {
+		err = m.Lima.Stop(ctx, name)
+	}
+	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
+		_ = daemon.Signal(pid, 15)
+	}
+	_ = os.Remove(filepath.Join(m.dir(name), "started"))
+	return err
+}
+
+// Remove removes a VM, its disk and what ateam kept for it.
+func (m *Machines) Remove(ctx context.Context, name string) error {
+	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
+		_ = daemon.Signal(pid, 15)
+	}
+	if err := m.Lima.Delete(ctx, name); err != nil {
+		return err
+	}
+	return os.RemoveAll(m.dir(name))
+}
+
+func readPID(path string) (int, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(b)))
+}

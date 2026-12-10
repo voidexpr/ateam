@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,7 +26,21 @@ type Lima struct {
 	// and says what it waits for); nil discards it.
 	Out io.Writer
 	// run runs limactl: tests replace it.
-	run func(ctx context.Context, home string, out io.Writer, args ...string) ([]byte, error)
+	run func(ctx context.Context, home string, c limaCall) ([]byte, error)
+}
+
+// limaCall is one run of limactl.
+type limaCall struct {
+	args []string
+	// out gets its progress lines; nil discards them.
+	out io.Writer
+	// wrap is a command to run limactl under (a sandbox's), limactl's
+	// path and arguments appended; nil for limactl itself.
+	wrap []string
+	// env is added to its environment, NAME=VALUE.
+	env []string
+	// stdin is its input; nil for none.
+	stdin io.Reader
 }
 
 // socketPathMax is what a Unix socket path holds on macOS, the shorter of
@@ -82,16 +97,21 @@ func (m Mount) flag() string {
 }
 
 func (l *Lima) exec(ctx context.Context, out io.Writer, args ...string) ([]byte, error) {
+	return l.call(ctx, limaCall{args: args, out: out})
+}
+
+func (l *Lima) call(ctx context.Context, c limaCall) ([]byte, error) {
 	if l.run != nil {
-		return l.run(ctx, l.Home, out, args...)
+		return l.run(ctx, l.Home, c)
 	}
-	return runLimactl(ctx, l.Home, out, args...)
+	return runLimactl(ctx, l.Home, c)
 }
 
 // runLimactl runs limactl with home as its Lima home and returns what it
 // wrote to its output. What it writes to its error output (its progress)
 // goes to out, and to the error when it fails.
-func runLimactl(ctx context.Context, home string, out io.Writer, args ...string) ([]byte, error) {
+func runLimactl(ctx context.Context, home string, c limaCall) ([]byte, error) {
+	args, out := c.args, c.out
 	path, err := exec.LookPath("limactl")
 	if err != nil {
 		return nil, errors.New("limactl is not installed: the VMs of ateam run on Lima (https://lima-vm.io, `brew install lima`)")
@@ -99,8 +119,10 @@ func runLimactl(ctx context.Context, home string, out io.Writer, args ...string)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = append(os.Environ(), "LIMA_HOME="+home)
+	argv := append(slices.Clone(c.wrap), path)
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...)
+	cmd.Env = append(append(os.Environ(), "LIMA_HOME="+home), c.env...)
+	cmd.Stdin = c.stdin
 	// limactl writes a REJECTED file into its working folder for a config
 	// it refuses: not into whatever folder ateam was started in.
 	cmd.Dir = home
@@ -217,15 +239,41 @@ func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPo
 	if err := os.Chmod(filepath.Join(l.Home, to, "sock"), 0o750); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_, err := l.exec(ctx, l.Out, "edit", "--tty=false", "--set", fmt.Sprintf(".ssh.localPort = %d", sshPort), to)
-	return err
+	return l.Edit(ctx, to, fmt.Sprintf(".ssh.localPort = %d", sshPort))
 }
 
 // Start starts a stopped VM and returns once it is ready.
 func (l *Lima) Start(ctx context.Context, name string) error {
-	_, err := l.exec(ctx, l.Out, "start", "--tty=false", "--timeout", "5m", name)
+	return l.startUnder(ctx, name, nil)
+}
+
+// startUnder starts a stopped VM with limactl run under wrap, a sandbox's
+// command: Lima's host process for the VM, which limactl starts and
+// leaves running, is then inside that sandbox too.
+func (l *Lima) startUnder(ctx context.Context, name string, wrap []string) error {
+	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", "5m", name}, out: l.Out, wrap: wrap})
 	return err
 }
+
+// Edit changes the config of a stopped VM, by yq expressions.
+func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
+	args := []string{"edit", "--tty=false"}
+	for _, e := range exprs {
+		args = append(args, "--set", e)
+	}
+	_, err := l.exec(ctx, l.Out, append(args, name)...)
+	return err
+}
+
+// Shell runs a command in a running VM, as its user, with stdin as its
+// input, and returns its output. A command that fails is an error.
+func (l *Lima) Shell(ctx context.Context, name string, stdin io.Reader, command ...string) ([]byte, error) {
+	args := append([]string{"shell", "--start=false", name, "--"}, command...)
+	return l.call(ctx, limaCall{args: args, stdin: stdin})
+}
+
+// Dir is the folder Lima keeps a VM in.
+func (l *Lima) Dir(name string) string { return filepath.Join(l.Home, name) }
 
 // Stop stops a running VM.
 func (l *Lima) Stop(ctx context.Context, name string) error {

@@ -29,8 +29,9 @@ holds its network to an allow list.
 
 This is being built (plans/feature_vm_lima_build_spec.md). What works
 today: ` + "`ateam vm up`" + ` clones and starts a VM whose Docker is reached from this
-machine, with its network NOT confined yet; ` + "`ateam vm proxy`" + ` runs the
-filtering proxy alone, to try an allow list.
+machine, its network held to the hosts you list (macOS; on Linux only
+--open, not confined, so far); ` + "`ateam vm proxy`" + ` runs the filtering proxy
+alone, to try an allow list.
 
 The VMs run on Lima (limactl), in a Lima home of ateam's own
 (~/.ateam/lima), apart from your own Lima and Colima VMs.`,
@@ -50,25 +51,55 @@ func vmLima() *vm.Lima {
 var vmVerbose bool
 
 var (
-	vmUpFrom   string
-	vmUpMounts []string
+	vmUpFrom    string
+	vmUpMounts  []string
+	vmUpDomains []string
+	vmUpDenied  []string
+	vmUpOpen    bool
 )
 
-var vmUpCmd = &cobra.Command{
-	Use:   "up NAME [--from VM] [--mount PATH[:w]]...",
-	Short: "Have a VM running: cloned when it does not exist, started when stopped",
-	Long: `Returns once the VM NAME runs and prints, on stdout, the DOCKER_HOST
-that reaches its Docker daemon:
+// vmMachines runs ateam's VMs: Lima's home, ateam's own state beside it,
+// and this executable for their proxies.
+func vmMachines() (*vm.Machines, error) {
+	self, err := ownExecutable()
+	if err != nil {
+		return nil, err
+	}
+	m := &vm.Machines{Lima: vmLima(), State: filepath.Join(homeDirFlag(), "state", "vm"), Self: self}
+	if home, err := os.UserHomeDir(); err == nil {
+		if plugins := filepath.Join(home, ".docker", "cli-plugins"); dirExists(plugins) {
+			m.UserDockerPlugins = plugins
+		}
+	}
+	return m, nil
+}
 
-  eval "$(ateam vm up build --from docker-ref)" && docker ps
+func dirExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+var vmUpCmd = &cobra.Command{
+	Use:   "up NAME [--from VM] [--mount PATH[:w]]... [--domain HOST]...",
+	Short: "Have a VM running: cloned when it does not exist, started when stopped",
+	Long: `Returns once the VM NAME runs and prints, on stdout, what reaches its
+Docker daemon from this machine:
+
+  eval "$(ateam vm up build --from docker-ref --domain registry-1.docker.io)" && docker ps
 
 A VM that does not exist is made as a clone of the stopped VM --from
 names, seeing the --mount folders (at the same path as on this machine)
 and nothing else. A VM that exists keeps the mounts it was made with:
 remove it to change them.
 
-Its network is not confined yet: it reaches the internet and this
-machine's localhost, as any Lima VM does.`,
+Its network is held to a proxy that allows the --domain hosts and no
+other, by a rule on this machine that root in the VM cannot change: no
+--domain, no network. The hosts given replace the VM's list, also while
+it runs; given none, it keeps the list it had. ` + "`ateam vm log NAME --blocked`" + `
+says what to add. With --open the VM gets Lima's own network instead:
+the internet and this machine's localhost.
+
+macOS only so far for the confined network: on Linux, --open.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runVMUp,
 }
@@ -87,18 +118,51 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 		}
 		mounts = append(mounts, m)
 	}
-	lima := vmLima()
-	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", args[0])
-	inst, created, err := lima.Up(cmd.Context(), vm.UpSpec{Name: args[0], From: vmUpFrom, Mounts: mounts})
+	machines, err := vmMachines()
 	if err != nil {
 		return err
 	}
-	if !created && (vmUpFrom != "" || len(mounts) > 0) {
-		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --from and --mount are not applied (ateam vm rm %s to make it again)\n", inst.Name, inst.Name)
+	setHosts := cmd.Flags().Changed("domain") || cmd.Flags().Changed("deny-domain")
+	if vmUpOpen && setHosts {
+		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
 	}
-	fmt.Fprintf(os.Stderr, "ateam: WARNING the network of the VM %s is not confined yet: it reaches the internet and this machine's localhost\n", inst.Name)
-	fmt.Printf("export DOCKER_HOST=unix://%s\n", lima.DockerSocket(inst.Name))
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", args[0])
+	run, err := machines.Up(cmd.Context(), vm.RunSpec{
+		UpSpec: vm.UpSpec{Name: args[0], From: vmUpFrom, Mounts: mounts},
+		Allow:  vmUpDomains, Deny: vmUpDenied, SetHosts: setHosts, Open: vmUpOpen,
+	})
+	if err != nil {
+		return err
+	}
+	if !run.Created && (vmUpFrom != "" || len(mounts) > 0) {
+		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
+	}
+	if run.Confined {
+		fmt.Fprintf(os.Stderr, "ateam: the network of the VM %s is held to its proxy (ateam vm log %s --blocked)\n", run.Name, run.Name)
+	} else {
+		fmt.Fprintf(os.Stderr, "ateam: WARNING the network of the VM %s is not confined: it reaches the internet and this machine's localhost\n", run.Name)
+	}
+	fmt.Printf("export DOCKER_HOST=%s\n", run.DockerHost)
+	if run.DockerConfig != "" {
+		// The docker command hands the proxy named in this config to the
+		// containers and builds it starts.
+		fmt.Printf("export DOCKER_CONFIG=%s\n", run.DockerConfig)
+	}
 	return nil
+}
+
+// vmProxyDaemonCmd is the proxy of a VM, as ateam starts it detached
+// before the VM: it runs until Lima's host process for the VM is gone.
+var vmProxyDaemonCmd = &cobra.Command{
+	Use:                vm.ProxyCommand + " [flags]",
+	Short:              "Run a VM's proxy (started by ateam vm up)",
+	Hidden:             true,
+	DisableFlagParsing: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return proxy.Main(ctx, args, vmProxyIO())
+	},
 }
 
 var vmLsCmd = &cobra.Command{
@@ -148,7 +212,11 @@ var vmStopCmd = &cobra.Command{
 		if err := vm.CheckName(args[0]); err != nil {
 			return err
 		}
-		return vmLima().Stop(cmd.Context(), args[0])
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		return machines.Stop(cmd.Context(), args[0])
 	},
 }
 
@@ -160,7 +228,11 @@ var vmRmCmd = &cobra.Command{
 		if err := vm.CheckName(args[0]); err != nil {
 			return err
 		}
-		return vmLima().Delete(cmd.Context(), args[0])
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		return machines.Remove(cmd.Context(), args[0])
 	},
 }
 
@@ -354,7 +426,10 @@ func init() {
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
 	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist")
 	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")
+	vmUpCmd.Flags().StringArrayVar(&vmUpDomains, "domain", nil, "host the VM reaches: HOST, *.HOST, or either with :PORT; replaces the VM's list (repeatable)")
+	vmUpCmd.Flags().StringArrayVar(&vmUpDenied, "deny-domain", nil, "host the VM is refused, even when a --domain covers it (repeatable)")
+	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
 	vmCmd.AddCommand(vmUpCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
-	rootCmd.AddCommand(vmCmd, vmProxyChildCmd)
+	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd)
 }

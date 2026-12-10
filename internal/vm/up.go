@@ -35,10 +35,9 @@ type UpSpec struct {
 	Mounts []Mount
 }
 
-// Up returns the VM of spec running: made as a clone of spec.From when it
-// does not exist, started when it is stopped. created says a clone was
-// made.
-func (l *Lima) Up(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
+// ensure returns the VM of spec as it is now, made as a clone of spec.From
+// when it does not exist. created says a clone was made.
+func (l *Lima) ensure(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
 	if err := CheckName(spec.Name); err != nil {
 		return Instance{}, false, err
 	}
@@ -70,18 +69,16 @@ func (l *Lima) Up(ctx context.Context, spec UpSpec) (inst Instance, created bool
 		if err := l.Clone(ctx, spec.From, spec.Name, spec.Mounts, port); err != nil {
 			return Instance{}, false, err
 		}
-		created = true
-	}
-	if !inst.Running() {
-		if err := l.Start(ctx, spec.Name); err != nil {
-			return Instance{}, created, err
+		made, ok, err := l.Find(ctx, spec.Name)
+		if err != nil {
+			return Instance{}, true, err
 		}
+		if !ok {
+			return Instance{}, true, fmt.Errorf("the VM %q is not there after its clone", spec.Name)
+		}
+		return made, true, nil
 	}
-	inst, found, err = l.Find(ctx, spec.Name)
-	if err == nil && !found {
-		err = fmt.Errorf("the VM %q is gone after its start", spec.Name)
-	}
-	return inst, created, err
+	return inst, false, nil
 }
 
 // freePort returns a TCP port of the loopback that is free now.

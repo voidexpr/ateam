@@ -1,8 +1,9 @@
 # Build spec: a Lima VM per project, with Docker and a filtering proxy
 
-Status, 2026-12-10: **reviewed with the owner; steps 1 to 3 of "Order
-of work" built** (see "Build log" at the end): the proxy alone, and a VM
-cloned and started by ateam with its network not confined yet.
+Status, 2026-12-10: **reviewed with the owner; steps 1 to 4 of "Order
+of work" built** (see "Build log" at the end): the proxy, a VM cloned
+and started by ateam, and on macOS its network held to the proxy. Step 4
+is not yet run for real.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
 this one says what to build, in what order, and what is left open.
@@ -458,3 +459,58 @@ Commands: `ateam vm up NAME [--from VM] [--mount PATH[:w]]`, `ls`,
   is now shown only with `--verbose`; a failure carries its last lines.
   And Lima's defaults for a VM made by hand are 4 CPUs and a 100 GiB
   ceiling: the image step sets them from the `vm` block.
+
+**Step 4, 2026-12-10.** `internal/vm`: `Machines.Up`, which starts a
+stopped VM confined on macOS:
+
+1. the proxy's config and policy written, a free port taken for it;
+2. the VM told its proxy in its own Lima config (`.env`, with
+   `.propagateProxyEnv = false`), as `http://devvm:PASSWORD@192.168.5.2:PORT`;
+3. the sandbox profile written (`sandbox.sb`: outbound network denied but
+   the sockets of the VM's Lima folder, its ssh port and the proxy's
+   port; binds held to the ssh port and those sockets; DNS service
+   denied);
+4. the proxy started detached (`ateam _vm-proxy -config FILE`), its
+   lifeline Lima's `ha.pid`, so it ends with the VM;
+5. `sandbox-exec -f sandbox.sb limactl start`;
+6. the pid of Lima's host process recorded (`started`);
+7. Docker's daemon in the VM given the proxy (a systemd drop-in), and a
+   Docker client config written for the host (`docker/config.json` with
+   `proxies`, the user's plugins linked);
+8. the check, from inside the VM: a connection without the proxy fails,
+   and the proxy answers 403 for a host on no list.
+
+Any failure from 5 on stops the VM and its proxy. A running VM is used
+only when its `ha.pid` is the one recorded and its proxy is alive; new
+hosts rewrite the policy file, which the proxy reads again.
+`ateam vm up` gained `--domain`, `--deny-domain` and `--open`, and prints
+`DOCKER_CONFIG` beside `DOCKER_HOST`.
+
+- Differences from the spec: on Linux `up` refuses a confined start and
+  asks for `--open` until step 5. The proxy's port changes at each start
+  of the VM (the VM is told again each time); its password does not.
+- The password is on `limactl edit`'s command line for a moment (the
+  `.env` expression): visible to the user's other processes, which can
+  read the config file anyway. DevVM writes a stand-in and patches
+  `lima.yaml` after: to do if it matters.
+- Tested with stand-ins for `limactl`, the proxy's start and the guest's
+  answers: the order of the calls, the profile, the fail-closed paths.
+- A first real run failed: Lima's host process did not start under the
+  profile (`listen udp4 127.0.0.1:0: bind: operation not permitted`).
+  That is the listener of Lima's own DNS for the VM, which the
+  experiments' profile, without `(deny network-bind)`, had let through.
+  As DevVM does, the VM's config now also gets
+  `.hostResolver.enabled = false`, `.dns = ["127.0.0.1"]` (names resolve
+  in the proxy; the VM has no DNS of its own) and port-forward rules that
+  publish no port of the guest on this machine, Docker's socket forward
+  kept. The check tries a name and an address by number.
+- **Run by the owner, macOS, 2026-12-10**:
+  `ateam vm up build --domain ...` with the eight hosts of the
+  experiments starts the VM "held to its proxy"; `make test-docker`
+  through the printed `DOCKER_HOST` and `DOCKER_CONFIG` builds on
+  `docker:default` and passes; `ateam vm log build --blocked` shows one
+  line, the start check's own host. Seen: the first lookup of image
+  metadata took 39 s in that run (5 s and less in the experiments): to
+  watch.
+- To tidy: the start check's request shows in the VM's log as a blocked
+  host.

@@ -34,6 +34,10 @@ type ProxySpec struct {
 	// Foreground sends the event log to the proxy's output and its own
 	// log to its error output, not to files in Dir.
 	Foreground bool
+	// KeepPolicy leaves a policy file that is already there as it is, and
+	// ignores Allow and Deny: for a start that was given no entries, which
+	// must not empty the list of the start before.
+	KeepPolicy bool
 }
 
 // ProxyFiles are the files of a written proxy, and how to reach it.
@@ -63,6 +67,12 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 		return ProxyFiles{}, err
 	}
 	files := ProxyFiles{Config: filepath.Join(spec.Dir, "proxy.json"), Policy: filepath.Join(spec.Dir, "policy")}
+	writePolicy := true
+	if spec.KeepPolicy {
+		if _, err := os.Stat(files.Policy); err == nil {
+			writePolicy = false
+		}
+	}
 	password := ""
 	if old, err := proxy.ReadConfig(files.Config); err == nil {
 		password = old.Password.Reveal()
@@ -82,8 +92,10 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 		files.Log = filepath.Join(spec.Dir, "network.jsonl")
 		cfg.Log, cfg.ProxyLog = files.Log, filepath.Join(spec.Dir, "proxy.log")
 	}
-	if err := writePrivate(files.Policy, []byte(text)); err != nil {
-		return ProxyFiles{}, err
+	if writePolicy {
+		if err := writePrivate(files.Policy, []byte(text)); err != nil {
+			return ProxyFiles{}, err
+		}
 	}
 	if err := writePrivate(files.Config, cfg.Encode()); err != nil {
 		return ProxyFiles{}, err
