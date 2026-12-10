@@ -46,7 +46,7 @@ companion-race:
 	mkdir -p build
 	docker run --rm -v "$(CURDIR)":/src -w /src \
 		-e CGO_ENABLED=1 \
-		golang:1.26 \
+		golang:1.27 \
 		go build -race -ldflags "$(LDFLAGS)" -o build/ateam-linux-race .
 
 build-all-race: build-binary-race companion-race
@@ -231,6 +231,8 @@ vuln:
 # module. `-test` counts functions exercised only by the test suite (e.g.
 # runner.RunPool) as live, so test-only seams are not flagged. Install-or-skip
 # handling mirrors `vuln` so sandboxed/offline runs degrade gracefully.
+# internal/vmproxy is left out: DevVM's proxy, copied as it is, with functions
+# only DevVM calls (internal/vmproxy/README.md).
 deadcode:
 	@BIN=$$(command -v deadcode 2>/dev/null || true); \
 	if [ -z "$$BIN" ] && [ -x "$(GO_TOOL_BIN)/deadcode" ]; then \
@@ -254,6 +256,7 @@ deadcode:
 		echo "deadcode: analysis failed (exit $$rc)" >&2; \
 		exit $$rc; \
 	fi; \
+	out=$$(printf '%s\n' "$$out" | grep -v '^internal/vmproxy/' || true); \
 	if [ -n "$$out" ]; then \
 		printf '%s\n' "$$out"; \
 		echo "deadcode: unreachable functions found (see above)" >&2; \

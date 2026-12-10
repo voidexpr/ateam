@@ -1,0 +1,4 @@
+source: https://github.com/devvmhq/devvm
+commit: 406ce535ae2adeb21c1ba931f6736feb1409a54e
+date:   2026-12-02
+copied: proxy daemon landlock redact safefile vmname leaktest memnet

@@ -1,8 +1,6 @@
 module github.com/ateam
 
-go 1.26.5
-
-toolchain go1.26.11
+go 1.27.4
 
 require (
 	github.com/alecthomas/chroma/v2 v2.2.0

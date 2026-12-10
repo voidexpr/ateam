@@ -22,6 +22,10 @@ linters:
   exclusions:
     presets:
       - std-error-handling
+    # DevVM's proxy, copied as it is and never edited here
+    # (internal/vmproxy/README.md): it is linted upstream, by its own rules.
+    paths:
+      - internal/vmproxy
     rules:
       - path: _test\.go
         linters:
