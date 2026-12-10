@@ -16,3 +16,4 @@ ateam_candidate/
 __pycache__/
 archives/
 .claude/worktrees/
+.DS_Store
