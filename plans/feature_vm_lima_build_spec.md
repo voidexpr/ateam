@@ -69,10 +69,14 @@ The agent stays on the host. The VM is a tool the agent's commands use.
 - **Go version:** the code needs Go 1.27; ateam's `go.mod` says 1.26.5.
   It moves to 1.27 (owner to confirm: the companion build, the Docker
   test image `golang:1.26-alpine` and CI follow).
-- **Tests:** the copied tests run in `make test`. Five read DevVM's
-  release fixtures (`testdata/v0.1.0/...`): copy the fixtures too, or
-  skip those five by name in the sync script. Checked in a scratch
-  module on 2026-12-09: builds, vets, and its other tests pass.
+- **Tests:** the copied tests run in `make test`, but its fixture tests
+  (`fixture_test.go`, `fixture_v010_test.go`, `TestFixtureHosts`). Those
+  read the frozen state folders of DevVM's release 0.1.0 (2 MB under its
+  `testdata/`) to check that a newer DevVM still reads what an older one
+  wrote: its users' upgrades, nothing of ours. The sync script leaves
+  the two files out and skips the third test by name. Owner, 2026-12-09:
+  not imported. Checked in a scratch module the same day: builds, vets,
+  and its other tests pass.
 
 **How ateam runs it.** The package's entry points are
 `proxy.Main(ctx, args, IO)` (the broker, flag `-config FILE`) and
@@ -110,42 +114,119 @@ tree from the DevVM checkout with no diff.
 
 ### Config
 
+A `vm` is not a `container`. A container wraps the agent or the command
+of a launch. A VM is a resource beside the launch, with a life of its
+own: built, cloned, started, stopped, removed (owner, 2026-12-09; the
+word may change, the split stays).
+
 ```hcl
-# ~/.ateam/ateam.hcl, or a project's .ateam/ateam.hcl
-vm "docker" {
-  template = "docker-rootful"     # a Lima template, for the reference VM
-  cpus     = 2
-  memory   = 4                    # GiB
-  disk     = 20                   # GiB, a ceiling: the disk grows as used
+# Built in (defaults/ateam.hcl); redeclare one in ~/.ateam/ateam.hcl to change it
+vm "base" {
+  template      = "ubuntu-lts"       # a Lima template
+  cpus          = 2
+  memory        = 4                  # GiB
+  disk          = 20                 # GiB, a ceiling: the disk grows as used
+  idle_stop     = "30m"
+  build_domains = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
+  provision     = ["vm/base.sh"]     # run in the VM, as root, while it is built
 }
 
+vm "docker" {
+  from          = "base"             # built on base's image
+  build_domains = ["download.docker.com"]
+  provision     = ["vm/docker.sh"]
+}
+
+vm "playwright" {                    # later; shown for the layering
+  from          = "base"
+  build_domains = ["registry.npmjs.org", "playwright.azureedge.net"]
+  provision     = ["vm/playwright.sh"]
+}
+
+# A profile uses one
 profile "tools/docker-vm" {
-  vm     = "docker"               # this launch gets a clone of that VM
-  mounts = ["./:w"]               # what the clone sees of the host; none by default
+  vm      = "docker"                 # this launch gets a clone of that VM
+  mounts  = ["./:w"]                 # what the clone sees of the host; none by default
   domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
 }
 ```
 
-- `vm "NAME"` declares a **reference VM**: built once from a Lima
-  template (later: plus a provision script), kept stopped, never used
-  directly.
-- A profile's `vm = "NAME"` gives the launch a **project VM**: a clone
-  of the reference, made at the first launch and kept. One per project
-  and reference (its Lima name: `ateam-PROJECTID-NAME`, shortened to
-  fit).
+**A `vm` block is a recipe for an image.**
+
+- `template` starts from a Lima template; `from` starts from another
+  `vm`'s image. One or the other. `from` chains: `playwright` is built
+  on `base`, not on `docker`.
+- `provision`: scripts run in the VM as root while the image is built,
+  in order, by ateam (through `limactl shell`), not by Lima's own
+  provisioning: ateam then decides their network. A path is relative to
+  the file that declares the block; the built-in ones are embedded.
+- `build_domains`: the hosts reachable **while the image is built**, and
+  only then. A block's list adds to its parents': `docker` is built with
+  Ubuntu's mirrors and Docker's repository. The build runs confined like
+  any VM, through the same proxy, with that list. No open network at any
+  point (owner, 2026-12-09); the list is in the block, so a default can
+  be changed (a local mirror, another distribution).
+- Sizes and `idle_stop` are inherited through `from` and can be set
+  again.
+- **An image is rebuilt when its recipe changes.** Its key is a hash of
+  the parent's key, the template, the provision scripts' content and the
+  build list. A changed `base` rebuilds `docker` and `playwright` at
+  their next use. Old images stay until `ateam vm prune`; `ateam vm ls`
+  shows them with their size.
+- Built, an image is a stopped Lima VM that is never started again:
+  project VMs are clones of it.
+
+**A profile's `vm = "NAME"` gives the launch a project VM**: a clone of
+that image, made at the first launch and kept. One per project and `vm`
+name (its Lima name: `ateam-PROJECTID-NAME`, shortened to fit). When the
+image was rebuilt since, ateam says so and keeps the old clone until
+`ateam vm rm` (its Docker cache is in it).
+
 - `mounts`: host folders the clone sees, at the same path in the VM
   (a container's bind mount names a path of the daemon's machine).
   `:w` for writable, read-only otherwise. `./` is the folder granted to
   the launch. Nothing is mounted unless listed: `docker build` and
-  `docker cp` need no mount.
-- `domains` of the composed profile are the VM's allow list. A profile
-  with `vm` and no `domains` gives a VM with no network.
+  `docker cp` need no mount. Lists add up across `use`.
+- `domains` of the composed profile are the VM's allow list while it
+  runs. A profile with `vm` and no `domains` gives a VM with no network.
+  They are the profile's, not the `vm` block's: two projects on the same
+  image have each their list.
 - The launch gets `DOCKER_HOST` (the clone's socket), listed in the
   launch's sockets, and the Docker config folder of `tools/docker` with
   the proxy added to its `proxies` (so containers and builds use it).
   `tools/docker` and a `vm` are two ways to the same variable: a profile
   uses one.
 - Meant for a place: `"make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"`.
+
+**Idle stop.** A VM outlives the launch that started it: a start is 6
+to 12 s, and it may hold what a session started (a database container).
+
+- Each launch that uses a VM holds a lease on it (a file naming its
+  process) until it ends.
+- The VM's keeper (the ateam process that runs its proxy) stops the VM
+  once it has had **no lease and no request through its proxy for
+  `idle_stop`**. Default `"30m"`.
+- `idle_stop = "0"` stops it when its last launch ends; `"never"` leaves
+  it to `ateam vm stop`. Set in the `vm` block; a project's own
+  `ateam.hcl` can redeclare it.
+- Stopping loses nothing on disk: images, volumes and Docker's build
+  cache are in the clone. It ends running containers.
+
+**A stopped VM comes back by itself.**
+
+- A launch whose profile names a VM starts it when it is stopped, before
+  its command runs. Nothing to type.
+- During a launch the VM does not idle out: the launch holds its lease.
+  It can still be stopped under a session (`ateam vm stop` by hand, a
+  crash, the machine's sleep). For that, `ateam vm up` is served by the
+  launch's broker: typed inside the sandbox, it is run outside by ateam,
+  for the VM of that launch only, and returns when Docker answers. ateam
+  adds the entry itself when the profile has a `vm`, as it adds `ps` on
+  macOS. `docker` failing with "cannot connect" is what tells the
+  session; the launch's summary and the docs name the command.
+- Later, if that proves clumsy: ateam owns the socket the launch sees
+  and starts the VM at the first connection. More transparent, more code
+  (a relay per connection). Not in this build.
 
 ### Where things live
 
@@ -167,16 +248,15 @@ Driven through `limactl` only (no Lima library), from one package
 
 | Step | What ateam runs |
 |---|---|
-| Reference VM missing | `limactl create --mount-none ... template:T`, a first start (it installs Docker, with the network open: the template's own steps), then stop |
+| An image missing or out of date | From a template: `limactl create --mount-none ... template:T`. From another `vm`: `limactl clone` of its image. Then a confined start with the block's build list, the `provision` scripts run through `limactl shell`, and a stop |
 | Project VM missing | `limactl clone REF CLONE --mount-only ...`; `chmod 750` on the clone's `sock` folder (Lima leaves it with no permission, 2.2.1 and 2.3.1); a fixed `ssh.localPort` chosen by ateam and recorded (Lima takes another one at each start otherwise, and the macOS profile names it) |
 | Start | The proxy first; then `limactl start` confined (below), with the proxy variables in its environment; then Docker's daemon in the VM told the proxy (a systemd drop-in) |
 | A launch that finds it running | Checks it still runs on the host process ateam started, confined; uses it |
 | Mounts or domains changed | Domains: the policy file is rewritten, the proxy rereads it, no restart. Mounts: stop, `limactl edit`, start |
 | `ateam vm stop`, `rm`, `ls` | Stop the VM and its proxy; delete the clone; list VMs with their state, size on disk and project |
 
-- **Who stops it.** A VM outlives the launch (a start is 6 to 12 s, and
-  Docker's cache is in it). It stops by `ateam vm stop`, or after an
-  idle time (to decide; no default in the first version).
+- **Who stops it.** `ateam vm stop`, or its keeper after `idle_stop`
+  (see Config).
 - **Concurrency.** Two launches of one project share its VM. Creating
   and starting are under a lock per VM (the pattern of
   `internal/container/prepare_guard.go`).
@@ -223,30 +303,48 @@ refused to root); `ateam vm log --blocked` names a host left out of
 1. The proxy copied, its tests in `make test`, the sync script, Go 1.27.
 2. The two hidden commands and the config writer; the `domains` to
    policy translation; `ateam vm log`. Tested alone, with `curl -x`.
-3. `internal/vm`: the reference VM and the clone, with no confinement
-   yet (Docker through the socket, mounts). `ateam vm ls/stop/rm`.
+3. `internal/vm`: the clone of an image made by hand, with no
+   confinement yet (Docker through the socket, mounts).
+   `ateam vm ls/stop/rm`.
 4. Confinement on macOS, with the start check.
 5. Confinement on Linux, with the wrapper.
-6. The `vm` attribute of a profile wired into a launch and a place:
-   `DOCKER_HOST`, the socket, the Docker config with the proxy.
-7. Docs (ISOLATION.md, CONFIG.md, COMMANDS.md), and a test target that
+6. Images: the `vm` blocks, `from`, `provision`, `build_domains`, the
+   image key and the rebuild; the built-in `base` and `docker`.
+7. The `vm` attribute of a profile wired into a launch and a place:
+   `DOCKER_HOST`, the socket, the Docker config with the proxy; leases
+   and the idle stop.
+8. Docs (ISOLATION.md, CONFIG.md, COMMANDS.md), and a test target that
    needs the owner's terminal, as `make test-sandbox` does.
 
 Each step ends with something that runs. Steps 1 and 2 are useful
 without a VM later (a log of requests for host sandboxes).
 
-## To decide (owner)
+## Decided (owner, 2026-12-09)
 
 - Go 1.27 for the whole module.
-- The names: the block `vm`, the attributes `vm` and `mounts`, the
-  command `ateam vm`.
-- Whether the reference VM's first start, which downloads and installs
-  with the network open, is acceptable as it is (it runs Lima's template
-  and Docker's install script, no project code), or is confined to a
-  short allow list too.
-- An idle stop, and its default.
-- The fixtures of the five proxy tests: copied (2 MB of DevVM state
-  files) or skipped.
+- A `vm` block apart from `container`, for now: another life cycle.
+  "Capability" was the other word considered.
+- No open network while an image is built: a list in the block.
+- Images layer through `from`.
+- DevVM's fixture tests and files are not imported.
+- A container type `lima` is for later; its section below stays as a
+  note.
+
+## To find out while building
+
+- **Does a plain Ubuntu template boot and get provisioned with only
+  Ubuntu's mirrors reachable?** Lima's own boot scripts may fetch
+  packages (for a mount type, for its guest agent). The experiments
+  built their VM with the network open, from Lima's `docker-rootful`
+  template, which downloads Docker's install script. First thing of
+  step 6: a confined first boot of the base, and the proxy's log of what
+  it asked for. The base's `build_domains` default comes from that log.
+- `apt` behind a proxy needs its own config line, and `sudo` drops the
+  proxy variables: the provision runner sets both (DevVM does, in its
+  guest script).
+- The default `idle_stop` of 30 minutes is a guess, to adjust with use.
+- Whether a rebuilt image should offer to move a project's clone onto it
+  (losing its Docker cache), or leave that to `ateam vm rm`.
 
 ## Later: a container type `lima` (the agent inside the VM)
 
@@ -259,8 +357,9 @@ kernel. Against ateam's `docker` container mode it gives a real
 boundary (a VM, not a shared kernel), the network allow list with its
 log, and Docker inside without the host's socket.
 
-**What it reuses.** Everything of this build: the reference VM, the
-clone, the mounts, the confinement, the proxy.
+**What it reuses.** Everything of this build: the images, the clone, the
+mounts, the confinement, the proxy. Its agents' CLIs would be one more
+`vm` block built on `base`.
 
 **What it adds**, about the size of `docker_exec.go` (350 lines) plus
 its tests:
