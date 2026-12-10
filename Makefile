@@ -14,8 +14,14 @@ LDFLAGS := -X github.com/ateam/cmd.BuildTime=$(BUILD_TIME) -X github.com/ateam/c
 
 build: build-binary
 
+# On Linux ateam is built without cgo: the proxy of a VM confines its
+# child (Landlock, seccomp) on every thread of the process, which Go does
+# only in a build without cgo. A cgo build runs that child unconfined,
+# and `ateam vm up` then refuses to start.
+BUILD_ENV := $(if $(filter linux,$(shell $(GO_CMD) env GOOS)),CGO_ENABLED=0)
+
 build-binary:
-	$(GO) build -ldflags "$(LDFLAGS)" -o $(BINARY) .
+	$(BUILD_ENV) $(GO) build -ldflags "$(LDFLAGS)" -o $(BINARY) .
 
 docs: build-binary
 	./$(BINARY) roles --docs > ROLES.md

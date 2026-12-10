@@ -89,8 +89,11 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 		Policies: []string{files.Policy}, Lifeline: spec.Lifeline,
 	}
 	if !spec.Foreground {
-		files.Log = filepath.Join(spec.Dir, "network.jsonl")
-		cfg.Log, cfg.ProxyLog = files.Log, filepath.Join(spec.Dir, "proxy.log")
+		if err := os.MkdirAll(LogDir(spec.Dir), 0o700); err != nil {
+			return ProxyFiles{}, err
+		}
+		files.Log = filepath.Join(LogDir(spec.Dir), "network.jsonl")
+		cfg.Log, cfg.ProxyLog = files.Log, filepath.Join(LogDir(spec.Dir), "proxy.log")
 	}
 	if writePolicy {
 		if err := writePrivate(files.Policy, []byte(text)); err != nil {
@@ -108,6 +111,12 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 	files.URL = "http://" + ProxyUser + ":" + password + "@" + spec.Listen
 	return files, nil
 }
+
+// LogDir is where the proxy of the VM kept in dir writes its logs: a
+// folder of their own, the one folder the proxy's child reads and writes.
+// The config, with the proxy's password, is beside it and out of the
+// child's reach: the proxy checks that at each start.
+func LogDir(dir string) string { return filepath.Join(dir, "logs") }
 
 // writePrivate writes a file whole, readable and writable by the user
 // alone, through a rename: the proxy reads its files again while it runs

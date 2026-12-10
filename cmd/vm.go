@@ -388,7 +388,7 @@ func vmStateDir(name string) string {
 func runVMLog(cmd *cobra.Command, args []string) error {
 	path := args[0]
 	if filepath.Base(path) == path {
-		path = filepath.Join(vmStateDir(args[0]), "network.jsonl")
+		path = filepath.Join(vm.LogDir(vmStateDir(args[0])), "network.jsonl")
 	}
 	f, err := os.Open(path)
 	if err != nil {

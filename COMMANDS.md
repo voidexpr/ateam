@@ -690,7 +690,7 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 - It is two processes: a broker, and a child that reads the clients' traffic. On macOS the child starts under a sandbox with no network and no file access but its own; where `sandbox-exec` cannot start (inside another sandbox), the proxy says so on stderr and runs the child unconfined.
 - The proxy's code is DevVM's, copied as it is (`internal/vmproxy/README.md`): its own log lines begin with `devvm proxy`.
 
-**`ateam vm log NAME|FILE`** prints what a proxy allowed and blocked, a line per decision. `NAME` is a VM's name (its log is under `~/.ateam/state/vm/NAME/`); `FILE` is a log file by its path.
+**`ateam vm log NAME|FILE`** prints what a proxy allowed and blocked, a line per decision. `NAME` is a VM's name (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path.
 
 | Flag | Description |
 |---|---|

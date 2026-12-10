@@ -110,6 +110,10 @@ func TestWriteProxy(t *testing.T) {
 	}
 
 	spec.Foreground = true
+	// The logs' folder is the child's to read: the config is not in it.
+	if filepath.Dir(cfg.Log) == filepath.Dir(files.Config) || filepath.Dir(cfg.ProxyLog) != filepath.Dir(cfg.Log) {
+		t.Errorf("the logs are beside the config: %s, %s, %s", cfg.Log, cfg.ProxyLog, files.Config)
+	}
 	if fg, err := WriteProxy(spec); err != nil || fg.Log != "" {
 		t.Errorf("in the foreground: log %q, %v", fg.Log, err)
 	}

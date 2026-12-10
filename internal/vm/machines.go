@@ -235,7 +235,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 
 	_ = os.Remove(filepath.Join(dir, "started"))
 
-	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(dir, "proxy.log"), listen)
+	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
 		return err
 	}
@@ -285,8 +285,9 @@ func (m *Machines) launchProxy(ctx context.Context, config, logPath, listen stri
 		return 0, err
 	}
 	defer log.Close()
-	start := m.startProxy
+	start, check := m.startProxy, func() error { return nil }
 	if start == nil {
+		check = func() error { return proxyChildConfined(config) }
 		start = func(config string, log *os.File) (int, error) {
 			return daemon.Detach(daemon.Cmd{Path: m.Self, Args: []string{ProxyCommand, "-config", config}, Out: log})
 		}
@@ -303,7 +304,42 @@ func (m *Machines) launchProxy(ctx context.Context, config, logPath, listen stri
 		_ = daemon.Signal(pid, 15)
 		return 0, fmt.Errorf("the VM's proxy did not start (see %s): %w", logPath, err)
 	}
+	if err := check(); err != nil {
+		_ = daemon.Signal(pid, 15)
+		return 0, fmt.Errorf("the VM's proxy (see %s): %w", logPath, err)
+	}
 	return pid, nil
+}
+
+// proxyChildConfined refuses a proxy whose child, the process that reads
+// the VM's traffic, runs with the access of the user: the proxy itself
+// goes on in that case, and says so in the file beside its config.
+func proxyChildConfined(config string) error {
+	path := filepath.Join(filepath.Dir(config), "proxy.confined")
+	var data []byte
+	var err error
+	for range 30 {
+		if data, err = os.ReadFile(path); err == nil && len(data) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		return fmt.Errorf("it did not say how its child is confined: %w", err)
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	c, err := proxy.ParseConfinement(line)
+	if err != nil {
+		return fmt.Errorf("how its child is confined: %q: %w", line, err)
+	}
+	if c.Level == proxy.ConfinedNone {
+		hint := ""
+		if c.Why == proxy.WhyUnsupported {
+			hint = ". On Linux this is an ateam built with cgo: build it with CGO_ENABLED=0 (make build does)"
+		}
+		return fmt.Errorf("its child is not confined (%s): the process that reads the VM's traffic would run with your access%s", c, hint)
+	}
+	return nil
 }
 
 // ProxyCommand is the hidden ateam command that runs a VM's proxy.

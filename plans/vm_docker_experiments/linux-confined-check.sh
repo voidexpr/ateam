@@ -3,11 +3,12 @@
 # `ateam vm up` starts a VM whose network QEMU holds to its proxy, then
 # `make test-docker` runs through that VM's Docker.
 #
-# Run from the checkout:  sh plans/vm_docker_experiments/linux-confined-check.sh
+# On Linux, from the checkout:  sh plans/vm_docker_experiments/linux-confined-check.sh
 # Needs: limactl 2.2+, qemu-system-<arch>, the docker command, go, make.
 # It makes the reference VM docker-ref in ~/.ateam/lima when missing (a
 # few minutes, with Lima's own network), and the VM `build5`.
 set -eu
+[ "$(uname -s)" = Linux ] || { echo "this is the Linux run: start it on the Linux machine"; exit 1; }
 cd "$(dirname "$0")/../.."
 export LIMA_HOME="$HOME/.ateam/lima"
 VM=build5
@@ -30,7 +31,7 @@ OUT=$(./ateam vm up "$VM" --from docker-ref \
   --domain storage.googleapis.com --domain registry.npmjs.org) || {
   echo "up failed. The end of Lima's log:"
   tail -8 "$LIMA_HOME/$VM/ha.stderr.log" 2>/dev/null | cut -c1-300
-  echo "The proxy's log:"; tail -5 "$HOME/.ateam/state/vm/$VM/proxy.log" 2>/dev/null
+  echo "The proxy's log:"; tail -5 "$HOME/.ateam/state/vm/$VM/logs/proxy.log" 2>/dev/null
   exit 1
 }
 echo "$OUT"
@@ -39,7 +40,7 @@ eval "$OUT"
 echo "===== QEMU's network argument, as it runs"
 tr '\0' '\n' < "/proc/$(cat "$LIMA_HOME/$VM/qemu.pid")/cmdline" | grep 'id=net0' | sed 's/hostfwd/\n  hostfwd/; s/,restrict/\n  ,restrict/'
 echo "===== the proxy's child (expect: confined)"
-head -3 "$HOME/.ateam/state/vm/$VM/proxy.log" 2>/dev/null || true
+cat "$HOME/.ateam/state/vm/$VM/proxy.confined"
 echo "===== from the VM: this machine's loopback, then the internet, without the proxy (expect: no answer twice)"
 (cd "$(mktemp -d)" && exec python3 -m http.server 8766 --bind 127.0.0.1) >/dev/null 2>&1 & SRV=$!
 sleep 1

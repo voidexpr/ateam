@@ -548,6 +548,26 @@ hosts rewrite the policy file, which the proxy reads again.
 - Kept as on macOS: `hostResolver` off, `dns = ["127.0.0.1"]`, no guest
   port published. The experiment on Linux had left Lima's resolver on:
   this combination is first run by the owner's test below.
+- **Found by the owner's run on macOS, 2026-12-10** (the Linux script,
+  started on the Mac): the proxy's child ran unconfined since step 4,
+  `none seatbelt check-failed` in `proxy.log`. The proxy checks at its
+  start that its child cannot open the config (it holds the password);
+  the child may read its logs' folder, and ateam had put the logs beside
+  the config. The logs are now in `state/vm/NAME/logs/`. And ateam reads
+  `proxy.confined` after the proxy listens: a child confined by nothing
+  fails the start. Not yet run for real.
+- **Run by the owner, 2026-12-10.** macOS, after the fix: `full
+  seatbelt`. Linux (`meerdog`, Lima 2.3.1, QEMU 8.2.2, kernel 7.1), at
+  6a55c61, before the fix: the VM starts "held to its proxy", QEMU runs
+  with `restrict=on` and the `guestfwd` to `ateam _vm-pipe`, this
+  machine's loopback and the internet give no answer without the proxy,
+  `make test-docker` passes, one blocked line (the start check's). Lima's
+  resolver off and `dns = ["127.0.0.1"]` work on QEMU.
+- Seen in that Linux run: the proxy's child was `none unsupported`. On
+  Linux the child confines itself (Landlock, seccomp) on every thread,
+  which Go does only without cgo, and `make build` built with cgo.
+  `make build` now sets `CGO_ENABLED=0` on Linux, and the refusal of an
+  unconfined child says so. To run again on Linux.
 - Tested with stand-ins (the wrapper's argument rules, the start's
   environment, the written program, the failed check). `_vm-qemu` run by
   hand on macOS with `echo` as QEMU. Not run on Linux by me.
