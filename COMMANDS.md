@@ -631,7 +631,7 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 ### `ateam vm`
 
-The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is cloned and started by hand, with its network held to the hosts you list on macOS, and not confined on Linux.
+The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is cloned and started by hand, with its network held to the hosts you list.
 
 ```bash
 eval "$(ateam vm up build --from docker-ref --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
@@ -654,12 +654,12 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
 | `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
 
-- **The network of a VM is held to its proxy** (macOS): the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine, on the process of Lima that carries the VM's traffic (a macOS sandbox): root in the VM cannot change it.
+- **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
 - A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
 - Given no `--domain`, a VM keeps the list it had, over a stop too.
 - Tools that ignore proxy settings get no network in a confined VM. `docker` build steps and containers get the proxy from `DOCKER_CONFIG`.
-- **Linux**: the confined network is not built yet. `up` says so and asks for `--open`.
+- **Linux**: a VM runs on QEMU (`qemu-system-<arch>` must be installed); a VM on another Lima driver is started with `--open` only.
 - A VM that exists is started when stopped and otherwise left as it is: it keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
 - A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
 - The VM to clone is made by hand for now, once, for example with Docker in it:

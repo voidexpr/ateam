@@ -13,6 +13,7 @@ what it made. None is a test of ateam: they find out what a VM tool does.
 | `lima-sandbox-check.sh` | Plain Lima with the VM's host process under a macOS sandbox (DevVM's technique). Step 1: the baseline. Step 2: `sandbox-exec` with one allowed port of the Mac's localhost. Step 3: under `ateam run`. Step 4: step 2 with a filtering proxy (`allow-proxy.py`), and `make test-docker` with `BUILD=1` | macOS, 2026-12-09: steps 1, 2 and 4 pass, `make test-docker` included; step 3 does not start (see the plan) |
 | `allow-proxy.py` | The small HTTP proxy step 4 uses: an allow list of hosts and one log line per decision. For experiments only | with step 4 |
 | `lima-clone-mount-check.sh` | macOS and Linux. A reference VM cloned into a project VM (time, disk), one folder shared read-only and one writable: what root in the clone and a container can do. On Linux also the clone's network held to one proxy port by QEMU (`restrict=on`, one `guestfwd`), then the checks of step 4, and `make test-docker` with `BUILD=1` | macOS and Linux, 2026-12-09: all pass, `make test-docker` included on Linux |
+| `linux-confined-check.sh` | Linux. Not an experiment: the real run of step 5 of the build spec. `ateam vm up` starts a VM confined by QEMU, QEMU's command line is shown, the VM is tried without its proxy, then `make test-docker` runs through it | not run yet |
 
 ## Installing smolvm
 

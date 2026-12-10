@@ -25,7 +25,9 @@ type fakeLima struct {
 	shell   func(args []string) ([]byte, error)
 	vms     map[string]string
 	version string
-	t       *testing.T
+	// vmType is what the VMs run on; "" for vz.
+	vmType string
+	t      *testing.T
 }
 
 func newFakeLima(t *testing.T, vms map[string]string) (*Lima, *fakeLima) {
@@ -68,7 +70,11 @@ func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, erro
 				}
 			}
 		}) {
-			fmt.Fprintf(&out, `{"name":%q,"status":%q,"dir":%q,"vmType":"vz","cpus":2,"memory":4294967296,"disk":21474836480,"sshLocalPort":60906,"config":{"images":[{"arch":"aarch64"}]}}`+"\n",
+			vmType := f.vmType
+			if vmType == "" {
+				vmType = "vz"
+			}
+			fmt.Fprintf(&out, `{"name":%q,"status":%q,"dir":%q,"vmType":"`+vmType+`","arch":"x86_64","cpus":2,"memory":4294967296,"disk":21474836480,"sshLocalPort":60906,"config":{"images":[{"arch":"aarch64"}]}}`+"\n",
 				name, f.vms[name], filepath.Join(home, name))
 		}
 		return []byte(out.String()), nil
@@ -444,12 +450,188 @@ func TestUpConfinedRefuses(t *testing.T) {
 	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err == nil || !strings.Contains(err.Error(), "not as ateam started it") {
 		t.Errorf("a VM started by hand: %v", err)
 	}
-	m.GOOS = "linux"
-	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err == nil || !strings.Contains(err.Error(), "--open") {
-		t.Errorf("on Linux: %v", err)
+	for _, goos := range []string{"linux", "freebsd"} {
+		// On Linux: a VM that is not QEMU's.
+		m.GOOS = goos
+		if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err == nil || !strings.Contains(err.Error(), "--open") {
+			t.Errorf("on %s: %v", goos, err)
+		}
+		if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}, Open: true}); err != nil {
+			t.Errorf("--open on %s: %v", goos, err)
+		}
 	}
-	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}, Open: true}); err != nil {
-		t.Errorf("--open on Linux: %v", err)
+}
+
+// qemuStandIn puts a qemu-system-x86_64 on the PATH and returns its path.
+func qemuStandIn(t *testing.T) string {
+	t.Helper()
+	bin, err := os.MkdirTemp("/tmp", "atq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(bin) })
+	qemu := filepath.Join(bin, "qemu-system-x86_64")
+	if err := os.WriteFile(qemu, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("QEMU_SYSTEM_X86_64", "")
+	return qemu
+}
+
+// A confined start on Linux: no sandbox around limactl, QEMU started
+// through ateam's program, the VM told the address QEMU carries to its
+// proxy, and QEMU's command line checked.
+func TestUpConfinedLinux(t *testing.T) {
+	qemu := qemuStandIn(t)
+	lima, fake := newFakeLima(t, map[string]string{"ref": "Stopped"})
+	fake.shell, fake.vmType = goodGuest, "qemu"
+	m, configs := confined(t, lima)
+	m.GOOS = "linux"
+	qemuArgs := []string{"qemu", "-netdev", "user,id=net0,net=192.168.5.0/24,restrict=on,guestfwd=tcp:192.168.5.4:3128-cmd:x"}
+	m.processArgs = func(pid int) ([]string, error) {
+		if pid != 4242 {
+			t.Errorf("QEMU's pid: %d", pid)
+		}
+		return qemuArgs, nil
+	}
+	if err := os.MkdirAll(filepath.Join(lima.Home, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lima.Home, "build", "qemu.pid"), []byte("4242\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.State, "build")
+	cfg, err := proxy.ReadConfig((*configs)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := "http://devvm:" + cfg.Password.Reveal() + "@192.168.5.4:3128"
+	if edit := fake.called("edit")[1]; !strings.Contains(edit, `"HTTPS_PROXY":"`+guest+`"`) {
+		t.Errorf("the VM is not told its proxy: %s", edit)
+	}
+	wrapper := filepath.Join(dir, "qemu")
+	if start := fake.called("start"); len(start) != 1 || start[0] != "start --tty=false --timeout 5m build" {
+		t.Errorf("start: %v", start)
+	}
+	var startEnv []string
+	for i, c := range fake.calls {
+		if strings.HasPrefix(c, "start ") {
+			startEnv = fake.envs[i]
+		}
+	}
+	if len(startEnv) != 1 || startEnv[0] != "QEMU_SYSTEM_X86_64="+wrapper {
+		t.Errorf("the start's environment: %v", startEnv)
+	}
+	script, err := os.ReadFile(wrapper)
+	if fi, serr := os.Stat(wrapper); err != nil || serr != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the QEMU program: %v, %v, %v", fi, err, serr)
+	}
+	if want := "exec /opt/ateam/ateam _vm-qemu " + qemu + " " + cfg.Listen + ` "$@"` + "\n"; !strings.HasSuffix(string(script), want) {
+		t.Errorf("the QEMU program:\n%s\nwant its end:\n%s", script, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sandbox.sb")); err == nil {
+		t.Error("a macOS sandbox profile was written on Linux")
+	}
+
+	// A QEMU that runs without the restriction: the VM does not stay up.
+	if err := m.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	qemuArgs = []string{"qemu", "-netdev", "user,id=net0,net=192.168.5.0/24"}
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err == nil || !strings.Contains(err.Error(), "restricted") {
+		t.Errorf("an unrestricted QEMU: %v", err)
+	}
+	if fake.vms["build"] != "Stopped" {
+		t.Errorf("the VM is %s after a failed check", fake.vms["build"])
+	}
+}
+
+func TestRestrictQEMUArgs(t *testing.T) {
+	const pipe = "/opt/ateam _vm-pipe 127.0.0.1:4000"
+	const added = ",restrict=on,guestfwd=tcp:192.168.5.4:3128-cmd:/opt/ateam _vm-pipe 127.0.0.1:4000"
+	lima := "user,id=net0,net=192.168.5.0/24,dhcpstart=192.168.5.15,hostfwd=tcp:127.0.0.1:60022-:22"
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string // nil: refused
+	}{
+		{"a VM as Lima starts it", []string{"-m", "4096", "-netdev", lima, "-device", "virtio-net-pci,netdev=net0", "-drive", "file=d"},
+			[]string{"-m", "4096", "-netdev", lima + added, "-device", "virtio-net-pci,netdev=net0", "-drive", "file=d"}},
+		{"what QEMU is", []string{"--version"}, []string{"--version"}},
+		{"what networks QEMU has", []string{"-M", "none", "-netdev", "help"}, []string{"-M", "none", "-netdev", "help"}},
+		{"what machines QEMU has", []string{"-machine", "help"}, []string{"-machine", "help"}},
+		{"what devices QEMU has", []string{"-M", "q35", "-device", "help"}, []string{"-M", "q35", "-device", "help"}},
+		{"a list asked for beside Lima's network", []string{"-netdev", lima, "-device", "help"}, []string{"-netdev", lima + added, "-device", "help"}},
+		{"a list asked for beside another network", []string{"-netdev", "tap,id=net0", "-device", "help"}, nil},
+		{"a machine with no network argument", []string{"-m", "4096", "-drive", "file=d"}, nil},
+		{"a second network", []string{"-netdev", lima, "-netdev", "user,id=net1"}, nil},
+		{"two of Lima's", []string{"-netdev", lima, "-netdev", lima}, nil},
+		{"a tap network", []string{"-netdev", "tap,id=net0"}, nil},
+		{"-nic", []string{"-netdev", lima, "-nic", "user"}, nil},
+		{"-net", []string{"-net", "user"}, nil},
+		{"another id", []string{"-netdev", "user,id=net00,net=192.168.5.0/24"}, nil},
+		{"already told otherwise", []string{"-netdev", lima + ",restrict=off"}, nil},
+		{"no value", []string{"-m", "1", "-netdev"}, nil},
+	} {
+		got, err := RestrictQEMUArgs(tc.in, pipe)
+		if tc.want == nil {
+			if err == nil {
+				t.Errorf("%s: not refused: %v", tc.name, got)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, %v\nwant %v", tc.name, got, err, tc.want)
+		}
+	}
+	// A comma of the carrying command is doubled, as QEMU reads options.
+	got, err := RestrictQEMUArgs([]string{"-netdev", lima}, "/a,b pipe")
+	if err != nil || !strings.HasSuffix(got[1], "-cmd:/a,,b pipe") {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+func TestQEMUExec(t *testing.T) {
+	for _, addr := range []string{"192.168.1.10:3128", "example.com:3128", "127.0.0.1", "127.0.0.1:0"} {
+		if _, err := QEMUExec("/opt/ateam", addr, []string{"--version"}); err == nil {
+			t.Errorf("%s: not refused", addr)
+		}
+	}
+	if _, err := QEMUExec("/opt/ateam", "127.0.0.1:4000", []string{"--version"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// The carrying command gives the proxy what the VM sends, and the VM
+// what the proxy answers.
+func TestPipe(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("no loopback listener here:", err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		got, _ := io.ReadAll(c)
+		_, _ = c.Write([]byte("answer to " + string(got)))
+	}()
+	var out strings.Builder
+	if err := Pipe(t.Context(), ln.Addr().String(), strings.NewReader("hello"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "answer to hello" {
+		t.Errorf("got %q", out.String())
+	}
+	if err := Pipe(t.Context(), "192.168.1.10:80", strings.NewReader(""), &out); err == nil {
+		t.Error("an address that is not the loopback's was dialed")
 	}
 }
 

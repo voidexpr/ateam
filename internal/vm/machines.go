@@ -18,7 +18,7 @@ import (
 )
 
 // HostInVM is this machine as a Lima VM's default network names it: the
-// address a VM reaches its proxy at on macOS.
+// address a VM reaches its proxy at on macOS (on Linux: ProxyInVM).
 const HostInVM = "192.168.5.2"
 
 // Machines runs the VMs with their network held to their proxy.
@@ -41,6 +41,8 @@ type Machines struct {
 	startProxy func(config string, log *os.File) (int, error)
 	// waitListen waits for the proxy to listen: tests replace it.
 	waitListen func(ctx context.Context, addr string) error
+	// processArgs is the command line of a process: tests replace it.
+	processArgs func(pid int) ([]string, error)
 }
 
 // RunSpec is a VM to have running, and its network.
@@ -99,8 +101,11 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 		run.Instance, err = m.found(ctx, inst.Name)
 		return run, err
 	}
-	if m.goos() != "darwin" {
-		return Running{}, fmt.Errorf("holding a VM's network to its proxy is built for macOS only so far: on %s, start it with --open (its network is then Lima's own, not confined)", m.goos())
+	switch {
+	case m.goos() != "darwin" && m.goos() != "linux":
+		return Running{}, fmt.Errorf("holding a VM's network to its proxy is built for macOS and Linux: on %s, start it with --open (its network is then Lima's own, not confined)", m.goos())
+	case m.goos() == "linux" && inst.VMType != "qemu":
+		return Running{}, fmt.Errorf("the VM %s runs on %q: on Linux ateam holds the network of a QEMU VM only (--open for Lima's own network, not confined)", inst.Name, inst.VMType)
 	}
 	run.Confined, run.DockerConfig = true, filepath.Join(m.dir(inst.Name), "docker")
 	if inst.Running() {
@@ -155,10 +160,32 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	return err
 }
 
+// confinement is what holds the network of a VM on this system.
+type confinement struct {
+	// proxy is the VM's proxy as the VM names it, HOST:PORT.
+	proxy string
+	// wrap and env are what limactl starts the VM under and with.
+	wrap, env []string
+}
+
+// confine writes what holds the network of the VM to the proxy on
+// proxyPort of this machine: on macOS the sandbox of Lima's host process,
+// on Linux the program QEMU is started through.
+func (m *Machines) confine(inst Instance, proxyPort int) (confinement, error) {
+	dir, port := m.dir(inst.Name), strconv.Itoa(proxyPort)
+	if m.goos() == "linux" {
+		env, err := m.writeQEMUWrapper(dir, inst.Arch, net.JoinHostPort("127.0.0.1", port))
+		return confinement{proxy: ProxyInVM, env: []string{env}}, err
+	}
+	profile := filepath.Join(dir, "sandbox.sb")
+	err := writePrivate(profile, []byte(hostagentProfile(m.Lima.Dir(inst.Name), inst.SSHLocalPort, proxyPort)))
+	return confinement{proxy: net.JoinHostPort(HostInVM, port), wrap: []string{sandboxExec, "-f", profile}}, err
+}
+
 // startConfined starts a stopped VM with its network held to a proxy
-// started for it: the proxy first, then limactl under a sandbox that
-// reaches that proxy alone, then the VM told where its proxy is, then
-// the check that it holds.
+// started for it: the proxy first, then limactl with what lets the VM
+// reach that proxy alone, then the VM told where its proxy is, then the
+// check that it holds.
 func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
 	name, dir := inst.Name, m.dir(inst.Name)
 	if inst.SSHLocalPort == 0 {
@@ -177,8 +204,12 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err != nil {
 		return err
 	}
+	held, err := m.confine(inst, proxyPort)
+	if err != nil {
+		return err
+	}
 	// The proxy as the VM names it, password included.
-	guestURL := strings.Replace(files.URL, "@"+listen, "@"+net.JoinHostPort(HostInVM, portText), 1)
+	guestURL := strings.Replace(files.URL, "@"+listen, "@"+held.proxy, 1)
 
 	// The VM is told its proxy in its own config, not through limactl's
 	// environment: that one is limactl's too, on this machine.
@@ -191,7 +222,8 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		".propagateProxyEnv = false", ".env = "+string(envJSON),
 		// Names resolve in the proxy. Lima's own resolver for the VM would
 		// have its host process listen on this machine and ask its DNS:
-		// the sandbox refuses both, and Lima does not start without them.
+		// the macOS sandbox refuses both, and Lima does not start without
+		// them.
 		".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`,
 		// No port of the VM is published on this machine: Lima forwards
 		// the ports a guest listens on by itself otherwise. Its socket
@@ -201,10 +233,6 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		return err
 	}
 
-	profile := filepath.Join(dir, "sandbox.sb")
-	if err := writePrivate(profile, []byte(hostagentProfile(m.Lima.Dir(name), inst.SSHLocalPort, proxyPort))); err != nil {
-		return err
-	}
 	_ = os.Remove(filepath.Join(dir, "started"))
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(dir, "proxy.log"), listen)
@@ -220,7 +248,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		_ = daemon.Signal(proxyPID, 15)
 		return err
 	}
-	if err := m.Lima.startUnder(ctx, name, []string{sandboxExec, "-f", profile}); err != nil {
+	if err := m.Lima.startUnder(ctx, name, held.wrap, held.env); err != nil {
 		return fail(err)
 	}
 	pid, err := os.ReadFile(filepath.Join(m.Lima.Dir(name), "ha.pid"))
@@ -347,6 +375,11 @@ const selfCheckHost = "ateam-self-check.invalid"
 // connection that skips the proxy fails, and the proxy answers and
 // refuses a host that is on no list.
 func (m *Machines) selfCheck(ctx context.Context, name, guestURL string) error {
+	if m.goos() == "linux" {
+		if err := m.checkQEMURestricted(name); err != nil {
+			return fmt.Errorf("%w. It was stopped", err)
+		}
+	}
 	// By name and by number: the VM has no DNS of its own, so a name alone
 	// would fail for that reason and show nothing.
 	direct, err := m.Lima.Shell(ctx, name, nil, "sh", "-c",

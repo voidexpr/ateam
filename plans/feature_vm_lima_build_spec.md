@@ -486,8 +486,8 @@ hosts rewrite the policy file, which the proxy reads again.
 `ateam vm up` gained `--domain`, `--deny-domain` and `--open`, and prints
 `DOCKER_CONFIG` beside `DOCKER_HOST`.
 
-- Differences from the spec: on Linux `up` refuses a confined start and
-  asks for `--open` until step 5. The proxy's port changes at each start
+- Differences from the spec: on Linux `up` refused a confined start and
+  asked for `--open` until step 5. The proxy's port changes at each start
   of the VM (the VM is told again each time); its password does not.
 - The password is on `limactl edit`'s command line for a moment (the
   `.env` expression): visible to the user's other processes, which can
@@ -514,3 +514,40 @@ hosts rewrite the policy file, which the proxy reads again.
   watch.
 - To tidy: the start check's request shows in the VM's log as a blocked
   host.
+
+### Step 5, 2026-12-10: confinement on Linux
+
+`internal/vm/qemu.go`. On Linux `ateam vm up` no longer asks for
+`--open`: the same start as on macOS, with these differences.
+
+- No sandbox around `limactl`. ateam writes `state/vm/NAME/qemu`, a
+  two-line program (`exec ATEAM _vm-qemu REAL_QEMU 127.0.0.1:PORT "$@"`),
+  and starts `limactl` with `QEMU_SYSTEM_<ARCH>` naming it. The real
+  QEMU is the one that variable named already, else `qemu-system-<arch>`
+  on the PATH.
+- `ateam _vm-qemu` (hidden) adds
+  `,restrict=on,guestfwd=tcp:192.168.5.4:3128-cmd:ATEAM _vm-pipe 127.0.0.1:PORT`
+  to Lima's `-netdev user,id=net0,...` and becomes QEMU. Passed through
+  unchanged: a run with no network and nothing to boot (`--version`),
+  and one that asks for a list (`-netdev help`, `-device help`,
+  `-machine help`, `-cpu help`, `-accel help`). Refused: any other
+  `-netdev`, `-nic` or `-net`, a second network, a network that names
+  `restrict=` or `guestfwd=` already, a machine with no network argument
+  (QEMU would give it an open one).
+- `ateam _vm-pipe ADDR` (hidden) carries one connection to the proxy,
+  for a loopback address only: ateam itself in place of the `nc` of the
+  experiment.
+- The VM is told `http://devvm:PW@192.168.5.4:3128`.
+- The start check also reads the command line of the running QEMU
+  (`qemu.pid`, `/proc/PID/cmdline`) and wants `restrict=on` and the
+  forward on it.
+- Only a QEMU VM: another Lima driver on Linux is refused (`--open`).
+- The paths of ateam, QEMU and the program must be plain (letters,
+  digits, `_ . / + @ -`): they go on QEMU's command line unquoted. A
+  path with a space is refused with that reason.
+- Kept as on macOS: `hostResolver` off, `dns = ["127.0.0.1"]`, no guest
+  port published. The experiment on Linux had left Lima's resolver on:
+  this combination is first run by the owner's test below.
+- Tested with stand-ins (the wrapper's argument rules, the start's
+  environment, the written program, the failed check). `_vm-qemu` run by
+  hand on macOS with `echo` as QEMU. Not run on Linux by me.

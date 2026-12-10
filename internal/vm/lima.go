@@ -60,6 +60,7 @@ type Instance struct {
 	Status       string `json:"status"` // Running, Stopped, Broken...
 	Dir          string `json:"dir"`
 	VMType       string `json:"vmType"`
+	Arch         string `json:"arch"`
 	CPUs         int    `json:"cpus"`
 	Memory       int64  `json:"memory"` // bytes
 	Disk         int64  `json:"disk"`   // bytes, the ceiling
@@ -244,14 +245,15 @@ func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPo
 
 // Start starts a stopped VM and returns once it is ready.
 func (l *Lima) Start(ctx context.Context, name string) error {
-	return l.startUnder(ctx, name, nil)
+	return l.startUnder(ctx, name, nil, nil)
 }
 
 // startUnder starts a stopped VM with limactl run under wrap, a sandbox's
 // command: Lima's host process for the VM, which limactl starts and
-// leaves running, is then inside that sandbox too.
-func (l *Lima) startUnder(ctx context.Context, name string, wrap []string) error {
-	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", "5m", name}, out: l.Out, wrap: wrap})
+// leaves running, is then inside that sandbox too. env is added to the
+// environment of both.
+func (l *Lima) startUnder(ctx context.Context, name string, wrap, env []string) error {
+	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", "5m", name}, out: l.Out, wrap: wrap, env: env})
 	return err
 }
 

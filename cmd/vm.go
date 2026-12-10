@@ -29,8 +29,7 @@ holds its network to an allow list.
 
 This is being built (plans/feature_vm_lima_build_spec.md). What works
 today: ` + "`ateam vm up`" + ` clones and starts a VM whose Docker is reached from this
-machine, its network held to the hosts you list (macOS; on Linux only
---open, not confined, so far); ` + "`ateam vm proxy`" + ` runs the filtering proxy
+machine, its network held to the hosts you list; ` + "`ateam vm proxy`" + ` runs the filtering proxy
 alone, to try an allow list.
 
 The VMs run on Lima (limactl), in a Lima home of ateam's own
@@ -98,8 +97,7 @@ other, by a rule on this machine that root in the VM cannot change: no
 it runs; given none, it keeps the list it had. ` + "`ateam vm log NAME --blocked`" + `
 says what to add. With --open the VM gets Lima's own network instead:
 the internet and this machine's localhost.
-
-macOS only so far for the confined network: on Linux, --open.`,
+`,
 	Args: cobra.ExactArgs(1),
 	RunE: runVMUp,
 }
@@ -162,6 +160,47 @@ var vmProxyDaemonCmd = &cobra.Command{
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return proxy.Main(ctx, args, vmProxyIO())
+	},
+}
+
+// vmQEMUCmd is what Lima starts QEMU through on Linux, by the program
+// ateam writes for a VM: the real QEMU, with the VM's network restricted
+// to its proxy. It becomes QEMU; a command line it does not know how to
+// restrict is refused.
+var vmQEMUCmd = &cobra.Command{
+	Use:                vm.QEMUCommand + " QEMU PROXY_ADDR [QEMU's arguments]",
+	Short:              "Run QEMU with a VM's network held to its proxy (started by Lima)",
+	Hidden:             true,
+	DisableFlagParsing: true,
+	RunE: func(_ *cobra.Command, args []string) error {
+		if len(args) < 2 {
+			return fmt.Errorf("want QEMU's path and the proxy's address")
+		}
+		self, err := ownExecutable()
+		if err != nil {
+			return err
+		}
+		restricted, err := vm.QEMUExec(self, args[1], args[2:])
+		if err != nil {
+			return fmt.Errorf("QEMU is not started: %w", err)
+		}
+		return syscall.Exec(args[0], append([]string{args[0]}, restricted...), os.Environ())
+	},
+}
+
+// vmPipeCmd carries one connection of a VM to its proxy: QEMU runs it
+// for each, with the connection as its input and output.
+var vmPipeCmd = &cobra.Command{
+	Use:    vm.PipeCommand + " PROXY_ADDR",
+	Short:  "Carry a VM's connection to its proxy (started by QEMU)",
+	Hidden: true,
+	Args:   cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// Its error output is the VM's connection too: nothing is said.
+		if err := vm.Pipe(cmd.Context(), args[0], os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return nil
 	},
 }
 
@@ -431,5 +470,5 @@ func init() {
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
 	vmCmd.AddCommand(vmUpCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
-	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd)
+	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd)
 }
