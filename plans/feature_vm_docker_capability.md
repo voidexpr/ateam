@@ -603,6 +603,89 @@ from a response that echoes it. Not decided by the owner yet.
   one proxy port, traffic that ignores the proxy gets no network at all:
   less convenient than smolvm, and as closed.
 
+### How DevVM handles ssh, and what it means for ateam (read 2026-12-09)
+
+Read by us in the checkout: `assets/guest/sync.sh` (the helper script and
+the ssh config entry), `internal/proxy/agent.go` (the relay, its header
+and its filter), `docs/content/docs/using/ssh.md`. Not run.
+
+DevVM does three separate things under the name ssh.
+
+**1. Outbound ssh from the VM to a remote host.**
+
+- The VM has no network of its own, so ssh cannot connect by itself.
+- DevVM writes one entry in the VM's `~/.ssh/config`:
+  `Host *` with `ProxyCommand /usr/local/bin/devvm-ssh-proxy %h %p`.
+- That helper is about 20 lines of bash: it opens a connection to
+  DevVM's proxy, sends `CONNECT host:port` with the VM's proxy password,
+  and on a 200 copies bytes both ways. On a refusal it prints the
+  proxy's reason, which ssh shows.
+- The proxy judges `host:22` as any destination: it needs a rule that
+  names the port, and the connection is logged. `github.com:22` is in
+  the built-in rules.
+- So ssh is nothing special to the proxy: a TCP connection to a named
+  host and port, allowed by a rule. The proxy does not see inside it.
+
+**2. Which keys the VM can use.** Off by default (git over ssh then
+fails in the VM). Two modes:
+
+| Mode | The VM signs with |
+|---|---|
+| `on` | The user's own agent, all its keys |
+| `devvm` | An agent DevVM runs, a stock `ssh-agent` on a socket of its own, holding only the keys the user added with `devvm ssh-agent add FILE` |
+
+- A key added to DevVM's agent has a lifetime (12 hours by default) and
+  can ask for a confirmation at each use (`--confirm`, through an
+  `ssh-askpass` program). DevVM records the key's fingerprint and
+  refuses a key that lies in a folder a VM mounts.
+- In both modes the VM never reaches the agent itself. It reaches **a
+  relay** in the proxy's broker (210 lines, the agent protocol read by
+  hand): it passes on "list the keys", "sign" and the extension
+  `session-bind@openssh.com`, and answers anything else with a failure.
+  So the VM cannot remove keys, lock the agent or add keys to it.
+- The relay does not filter by key. Which keys are offered comes only
+  from which agent stands behind it.
+- The private key never enters the VM: the VM can use it while
+  connected, not copy it.
+- The relay's socket reaches the VM through Lima's own agent forwarding
+  (`ssh.forwardAgent`, with `SSH_AUTH_SOCK` of `limactl` set to the
+  relay's socket). The Seatbelt profile allows that one socket.
+
+**3. ssh from the host into the VM**, for shells and editors: an ssh
+config file with one entry per running VM, pinned to the VM's own host
+keys, on the loopback. Not our use: the agent stays on the host.
+
+**Against the owner's design** (the key encrypted with age, opened
+through keyit by ateam's broker after Touch ID; an agent socket that
+offers only that key, so that existing scripts run the same inside an
+ateam sandbox or VM and in the owner's own shell):
+
+| Part | DevVM | ateam |
+|---|---|---|
+| Where the key rests | A key file on disk, loaded with `ssh-add` | Encrypted with age to the project's identity; never a plain file |
+| Who holds it open | A stock `ssh-agent`, shared by the VMs that use it | The broker of the launch, in memory, after Touch ID |
+| Which key a project gets | Whatever was added to the one shared agent | That project's key, by construction |
+| Limiting what the client may ask | A relay in front of the agent | No relay: the broker is the agent and answers only "list" and "sign". Go's `golang.org/x/crypto/ssh/agent` gives the protocol; a keyring of one key is small |
+| Confirmation, lifetime | `--confirm` by an askpass program, 12 hours | Touch ID at the start of the launch, or per signature; the key is gone when the launch ends |
+| Reaching the remote host | `CONNECT host:22` through the proxy, by rule, logged; a `ProxyCommand` helper in the guest | The same rule on ateam's proxy. Under a host sandbox with fence's proxy: its SOCKS side, or the same helper |
+| Giving the socket to the command | Lima's agent forwarding | A host sandbox: the profile's `sockets` and `env` (`SSH_AUTH_SOCK`), both built. A VM: Lima's agent forwarding, as DevVM |
+
+What to take from DevVM: the rule-and-log treatment of `host:22`, the
+helper script, the idea that the client may only list and sign, and the
+care about `session-bind` (a key with destination constraints keeps
+them only if that extension passes). What not to take: the shared
+`ssh-agent` and the relay, which the broker replaces.
+
+None of this needs a VM. It is a feature of the broker and of the proxy,
+usable from a host sandbox first.
+
+To check before building: that `ssh`, `git` and `scp` behave with an
+agent that refuses everything but list and sign (DevVM's relay says
+yes); whether an ssh connection through fence's proxy works today from
+a host sandbox (`--domain HOST` and port 22: not tried); the explicit
+mode the owner also named, an outside command that runs `ssh` outside
+the sandbox with the key, as the simpler first step.
+
 ### QEMU, driven directly
 
 - `restrict=on`: the guest reaches neither the host nor the outside. All
