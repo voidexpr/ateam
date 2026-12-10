@@ -1,0 +1,109 @@
+#!/bin/sh
+# Real runs of a profile's VM (ateam vm): `make test-vm`.
+#
+# Starts real Lima VMs, so it runs from a plain terminal, not from inside
+# an agent's sandbox. Needs limactl 2.2+, the docker command, and on Linux
+# qemu-system-<arch>. The first run builds the images of vm "base" and
+# "docker" (several minutes, about 6 GiB under ~/.ateam/lima); they are
+# kept. The test's own VM is removed at the end.
+#
+# What it shows, with a launch under sandbox/ateam-fence/project and the
+# built-in profile tools/docker-vm:
+#   1. the launch reaches the Docker of a VM of its own
+#   2. the VM reaches nothing without its proxy
+#   3. a container reaches a host of the profile's domains, and no other
+#   4. a container sees the launch's folder, mounted
+#   5. the VM is stopped once unused (idle_stop, 10 s here)
+#   6. a place's command starts it again by itself
+#   7. ateam-vm-up starts it again from inside a session
+#
+# The scratch folder is outside any project (~/.cache/ateam-vm-test): in
+# this repository the launch's folder would be the repository itself, and
+# the VM the developer's own.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+ATEAM="$ROOT/ateam"
+[ -x "$ATEAM" ] || { echo "no $ATEAM: make build first"; exit 2; }
+command -v limactl >/dev/null || { echo "limactl is not installed (https://lima-vm.io)"; exit 2; }
+command -v docker >/dev/null || { echo "the docker command is not installed"; exit 2; }
+
+WORK="$HOME/.cache/ateam-vm-test/vmtest"
+mkdir -p "$WORK" && cd "$WORK" || exit 2
+echo "seen from the VM" > marker.txt
+# A profile file: it changes how long the VM idles, and adds nothing else.
+cat > vmtest.hcl <<'HCL'
+vm "docker" {
+  idle_stop = "10s"
+}
+profile "vmtest-idle" {
+}
+HCL
+export LIMA_HOME="$HOME/.ateam/lima"
+SESSION="--profile sandbox/ateam-fence/project --profile tools/docker-vm --profile ./vmtest.hcl"
+PLACE="sandbox/ateam-fence/project,tools/docker-vm"
+fails=0
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; [ $# -gt 1 ] && echo "$2" | sed 's/^/      /' | tail -12; fails=$((fails + 1)); }
+vm_name() { "$ATEAM" vm ls 2>/dev/null | awk '$1 ~ /^vmtest-[0-9a-f]+-docker$/ {print $1}'; }
+vm_status() { "$ATEAM" vm ls 2>/dev/null | awk -v n="$1" '$1 == n {print $3}'; }
+wait_status() { # NAME STATUS SECONDS
+  i=0
+  while [ "$i" -lt "$3" ]; do
+    [ "$(vm_status "$1")" = "$2" ] && return 0
+    sleep 2; i=$((i + 2))
+  done
+  return 1
+}
+
+echo "===== 1. a launch reaches the Docker of its own VM (the first run builds the images: minutes)"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- docker info --format '{{.Name}}' 2>&1)
+VM=$(vm_name)
+case "$out" in
+  *lima-vmtest-*) pass "docker info answers from $VM" ;;
+  *) fail "docker info under the launch" "$out"; echo "nothing else can be shown"; exit 1 ;;
+esac
+
+echo "===== 2. the VM without its proxy"
+if limactl shell --start=false "$VM" -- sh -c "curl -s -m 5 --noproxy '*' -o /dev/null https://example.com/ || curl -s -m 5 --noproxy '*' -o /dev/null http://1.1.1.1/" 2>/dev/null; then
+  fail "the VM reached the internet without its proxy"
+else
+  pass "no answer without the proxy"
+fi
+
+echo "===== 3. a container: a host of the profile's domains, then another"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c '
+  docker run --rm curlimages/curl -s -m 15 -o /dev/null -w "listed %{http_code}\n" https://registry-1.docker.io/v2/
+  docker run --rm curlimages/curl -s -m 15 -o /dev/null -w "other %{http_code}\n" https://example.com/ || echo "other refused"' 2>&1)
+case "$out" in *"listed 401"*) pass "a listed host answers (401 from the registry)" ;; *) fail "a listed host" "$out" ;; esac
+case "$out" in *"other 200"*) fail "a host on no list was reached" "$out" ;; *) pass "a host on no list is refused" ;; esac
+
+echo "===== 4. a container sees the launch's folder"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl sh -c "cat /w/marker.txt"' 2>&1)
+case "$out" in *"seen from the VM"*) pass "the folder is mounted" ;; *) fail "the mount" "$out" ;; esac
+
+echo "===== 5. idle stop (10 s with no launch and no request)"
+if wait_status "$VM" Stopped 90; then pass "the VM was stopped"; else fail "the VM still runs after 90 s" "$(cat "$HOME/.ateam/state/vm/$VM/logs/keeper.log" 2>/dev/null)"; fi
+
+echo "===== 6. a place's command starts it again"
+out=$("$ATEAM" run --profile sandbox/ateam-fence/project --profile ./vmtest.hcl \
+  --outside-command "docker info * @ $PLACE" -- docker info --format '{{.Name}}' 2>&1)
+case "$out" in *lima-vmtest-*) pass "the place's docker answers, the VM started by itself" ;; *) fail "the place" "$out" ;; esac
+
+echo "===== 7. ateam-vm-up, from inside a session whose VM was stopped under it"
+# shellcheck disable=SC2086
+"$ATEAM" run $SESSION -- sh -c 'sleep 20; ateam-vm-up >/dev/null 2>&1; docker info --format "{{.Name}}"' > session.out 2>&1 &
+session=$!
+sleep 8
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+wait "$session"
+case "$(cat session.out)" in *lima-vmtest-*) pass "docker answers again after ateam-vm-up" ;; *) fail "ateam-vm-up" "$(cat session.out)" ;; esac
+
+echo "===== what the VM was refused"
+"$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
+echo "===== cleanup: the test's VM (the images are kept)"
+"$ATEAM" vm rm "$VM" >/dev/null 2>&1 && echo "removed $VM"
+if [ "$fails" -eq 0 ]; then echo "test-vm: all passed"; else echo "test-vm: $fails failed"; fi
+exit "$fails"

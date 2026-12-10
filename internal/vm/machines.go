@@ -419,8 +419,9 @@ func (m *Machines) writeDockerConfig(name, guestURL string) error {
 	return os.Symlink(m.UserDockerPlugins, link)
 }
 
-// selfCheckHost is a name no allow list holds: the proxy must refuse it.
-const selfCheckHost = "ateam-self-check.invalid"
+// SelfCheckHost is a name no allow list holds: the proxy must refuse it.
+// The check of each start asks for it, which a VM's log then shows.
+const SelfCheckHost = "ateam-self-check.invalid"
 
 // selfCheck shows, from inside the VM, that its network is held: a
 // connection that skips the proxy fails, and the proxy answers and
@@ -442,7 +443,7 @@ func (m *Machines) selfCheck(ctx context.Context, name, guestURL string) error {
 		return fmt.Errorf("the VM %s is NOT confined: it reached the internet without its proxy. It was stopped", name)
 	}
 	code, err := m.Lima.Shell(ctx, name, nil, "curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}",
-		"-x", guestURL, "http://"+selfCheckHost+"/")
+		"-x", guestURL, "http://"+SelfCheckHost+"/")
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("the VM %s does not reach its proxy as expected (got %q, want 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), errors.Join(err))
 	}

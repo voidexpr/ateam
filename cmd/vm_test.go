@@ -34,6 +34,17 @@ func TestPrintVMLog(t *testing.T) {
 	if got := out.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, `{"time":"2026-12-09T10:00:01Z"`) {
 		t.Errorf("blocked, as JSON:\n%s", got)
 	}
+
+	// The request of ateam's own check at a start is the log's, not the
+	// listing's.
+	check := `{"time":"t","vm":"build","event":"blocked","host":"` + vm.SelfCheckHost + `","port":80}` + "\n"
+	out.Reset()
+	if err := printVMLog(nil, strings.NewReader(check), &out, true, false, false); err != nil || out.Len() != 0 {
+		t.Errorf("the start check is listed: %q, %v", out.String(), err)
+	}
+	if err := printVMLog(nil, strings.NewReader(check), &out, true, true, false); err != nil || out.String() != check {
+		t.Errorf("the start check, as JSON: %q, %v", out.String(), err)
+	}
 }
 
 // With --follow a line the proxy writes in two parts is printed once it

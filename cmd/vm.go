@@ -350,6 +350,69 @@ var vmStopCmd = &cobra.Command{
 	},
 }
 
+var vmPruneDryRun bool
+
+var vmPruneCmd = &cobra.Command{
+	Use:   "prune",
+	Short: "Remove the images no vm block builds any more",
+	Long: `Removes the images (img-VM-KEY) that are not the image of a vm block of
+the configuration read here, nor one it is built on: what a changed
+recipe left behind. The VMs cloned from them are not touched: a clone
+has its own disk.
+
+A project that changes a vm block has images of its own: run from
+another folder, this command takes them for left behind. --dry-run
+lists what would go.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		_, _, layers, err := launchPlaces()
+		if err != nil {
+			return err
+		}
+		cfg, err := runtime.Load(layers)
+		if err != nil {
+			return err
+		}
+		current := map[string]bool{}
+		for name := range cfg.VMs {
+			chain, _, err := vmChain(cfg, name)
+			if err != nil {
+				return err
+			}
+			for _, image := range vm.ImageNames(chain) {
+				current[image] = true
+			}
+		}
+		list, err := machines.Lima.List(cmd.Context())
+		if err != nil {
+			return err
+		}
+		removed := 0
+		for _, inst := range list {
+			if !vm.IsImage(inst.Name) || current[inst.Name] {
+				continue
+			}
+			removed++
+			if vmPruneDryRun {
+				fmt.Printf("would remove %s (%s on disk)\n", inst.Name, gib(vm.DiskUsed(inst.Dir)))
+				continue
+			}
+			fmt.Printf("removing %s (%s on disk)\n", inst.Name, gib(vm.DiskUsed(inst.Dir)))
+			if err := machines.Remove(cmd.Context(), inst.Name); err != nil {
+				return err
+			}
+		}
+		if removed == 0 {
+			fmt.Println("no image left behind")
+		}
+		return nil
+	},
+}
+
 var vmRmCmd = &cobra.Command{
 	Use:   "rm NAME",
 	Short: "Remove a VM and its disk, running or not",
@@ -532,6 +595,11 @@ func printVMEvent(w io.Writer, line []byte, blockedOnly, asJSON bool) {
 		_, _ = w.Write(line)
 		return
 	}
+	// The check ateam makes at each start of the VM, not the VM's own
+	// doing: in the log's own lines (--json) only.
+	if e.Host == vm.SelfCheckHost {
+		return
+	}
 	target := fmt.Sprintf("%s:%d", e.Host, e.Port)
 	if e.Method != "" {
 		target += " " + e.Method + " " + e.Path
@@ -561,6 +629,7 @@ func init() {
 	vmUpCmd.Flags().StringArrayVar(&vmUpDenied, "deny-domain", nil, "host the VM is refused, even when a --domain covers it (repeatable)")
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
-	vmCmd.AddCommand(vmUpCmd, vmBuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
+	vmPruneCmd.Flags().BoolVar(&vmPruneDryRun, "dry-run", false, "list the images that would be removed")
+	vmCmd.AddCommand(vmUpCmd, vmBuildCmd, vmPruneCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd, vmKeeperCmd)
 }

@@ -5,7 +5,7 @@ GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
 GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
 
-.PHONY: build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
+.PHONY: test-vm build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
 BUILD_TIME := $(shell python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)
 VERSION := $(shell cat VERSION 2>/dev/null || echo dev)
@@ -149,6 +149,14 @@ test-sandbox-live: build-binary
 # `make test-probe PROBE_RUNS="plain linux"`.
 test-probe: build-all
 	./test/sandbox/run-probe-command.sh $(PROBE_RUNS)
+
+# Real runs of a profile's VM (ateam vm): a launch reaches the Docker of
+# a Lima VM of its own, the VM's network is held to the profile's hosts,
+# it is stopped when unused and comes back. Run from a plain terminal:
+# it starts VMs. The first run builds the images (minutes, about 6 GiB).
+# Not part of test-all: it needs Lima, and on Linux QEMU.
+test-vm: build
+	./test/vm/run-vm-tests.sh
 
 # Every test target, the cheap ones first. Run from a plain terminal: the
 # sandbox targets cannot start inside an agent's sandbox. The live targets

@@ -654,6 +654,7 @@ ateam vm log build --blocked                                  # what the VM aske
 ateam vm ls                                                   # the VMs, with what each takes on disk
 ateam vm stop build                                           # its disk is kept
 ateam vm rm build                                             # the VM and its disk
+ateam vm prune --dry-run                                      # the images a changed recipe left behind
 ateam vm proxy --domain example.com --domain '*.github.com'   # a filtering proxy alone, in the foreground
 ```
 
@@ -712,6 +713,8 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 - It is two processes: a broker, and a child that reads the clients' traffic. On macOS the child starts under a sandbox with no network and no file access but its own; where `sandbox-exec` cannot start (inside another sandbox), the proxy says so on stderr and runs the child unconfined.
 - The proxy's code is DevVM's, copied as it is (`internal/vmproxy/README.md`): its own log lines begin with `devvm proxy`.
 
+**`ateam vm prune`** removes the images that are no longer the image of a `vm` block of the configuration read in the current folder, nor one it is built on. The VMs cloned from them stay: a clone has its own disk. `--dry-run` lists them. A project that changes a `vm` block has images of its own, which a prune run from another folder takes for left behind.
+
 **`ateam vm log NAME|FILE`** prints what a proxy allowed and blocked, a line per decision. `NAME` is a VM's name (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path.
 
 | Flag | Description |
@@ -719,6 +722,8 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 | `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
 | `-f`, `--follow` | Go on with the decisions made after the end of the log. |
 | `--json` | The log's own JSON lines. |
+
+The request of the check ateam makes at each start of a VM (a host on no list, refused) is in the log's own lines only.
 
 ### `ateam filter`
 

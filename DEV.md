@@ -379,6 +379,45 @@ User docs: ISOLATION.md, OUTSIDE_COMMANDS.md. Design and build log: `plans/featu
 
 Rules: a sandbox feature is written once, in what attended and unattended launches share (the plan of the broker, the policy, `sandboxPrefix`). Planning creates nothing: `--dry-run`, `profile show`, `profile export` and `ateam probe` plan and start nothing. The runner, the agents and the prompt packages do not know a sandbox or a broker exists.
 
+## VMs: where the pieces are
+
+A profile's `vm` gives a launch the Docker of a Lima VM of its own ([`ateam vm`](COMMANDS.md#ateam-vm)). The decisions and the record of each real run are in `plans/feature_vm_lima_build_spec.md`.
+
+| What | Where |
+|---|---|
+| The `vm` block, its layering and checks, `VMChain` | `internal/runtime/vm.go` |
+| Profile attributes `vm`, `mounts` | `internal/runtime/config.go`, `profile_compose.go` |
+| The built-in `base` and `docker` blocks, their scripts, `tools/docker-vm` | `defaults/ateam.hcl`, `defaults/vm/*.sh` |
+| The driver over `limactl` (no Lima library) | `internal/vm/lima.go`, `up.go` |
+| A confined start, the start check, stop, remove | `internal/vm/machines.go` |
+| macOS: the sandbox of Lima's host process | `internal/vm/confine.go` |
+| Linux: the QEMU wrapper (`_vm-qemu`) and the pipe to the proxy (`_vm-pipe`) | `internal/vm/qemu.go` |
+| Images: keys, names, the build | `internal/vm/image.go` |
+| Leases and the keeper (`_vm-keeper`) | `internal/vm/keeper.go` |
+| The proxy's config and policy; its child's macOS sandbox | `internal/vm/proxy.go`, `policy.go`, `seatbelt.go` |
+| The proxy itself: DevVM's, copied unedited by `scripts/sync-devvm-proxy.sh` | `internal/vmproxy/` |
+| The VM of a launch and of a place: plan, grants, create, up | `cmd/vm_launch.go` |
+| `ateam vm ...` and the hidden commands | `cmd/vm.go` |
+
+On disk:
+
+- `~/.ateam/lima/NAME/`: Lima's own folder of a VM (`LIMA_HOME=~/.ateam/lima`). `img-BLOCK-KEY` is an image, anything else a VM.
+- `~/.ateam/state/vm/NAME/`: ateam's files for it.
+  - `proxy.json` (with the proxy's password), `policy`, `proxy.pid`, `proxy.confined`: the proxy.
+  - `logs/`: `network.jsonl` (the decisions), `proxy.log`, `keeper.log`. The one folder the proxy's child reads and writes: the config must stay out of it, the proxy checks.
+  - `sandbox.sb` (macOS) or `qemu` (Linux): what holds the network.
+  - `started`: the pid of Lima's host process as ateam started it. A VM whose `ha.pid` differs was started another way and is refused.
+  - `docker/`: the Docker client config handed to a launch (`DOCKER_CONFIG`).
+  - `leases/PID`, `keeper.pid`, `idle_stop`: who uses the VM, and what stops it.
+  - `mounts`: what the VM was made to see. `built`: an image whose build ended well.
+
+Rules that are easy to break:
+
+- Planning a launch makes nothing (`planLaunchVM`): a dry run and `profile show` plan one too. The VM is made in `create` and started in `up`.
+- A confined start fails closed: any error after `limactl start` stops the VM and its proxy.
+- On Linux ateam is built without cgo (`make build`), or the proxy's child cannot confine itself and `up` refuses.
+- Real runs: `make test-vm`, from a plain terminal.
+
 ## Adding a probe
 
 `ateam probe` has two kinds of checks.

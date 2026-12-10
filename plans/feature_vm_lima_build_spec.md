@@ -1,9 +1,10 @@
 # Build spec: a Lima VM per project, with Docker and a filtering proxy
 
-Status, 2026-12-10: **reviewed with the owner; steps 1 to 4 of "Order
-of work" built** (see "Build log" at the end): the proxy, a VM cloned
-and started by ateam, and on macOS its network held to the proxy. Step 4
-is not yet run for real.
+Status, 2026-12-10: **built, steps 1 to 8 of "Order of work"** (see
+"Build log" at the end, which records each step, what differs from this
+spec, and the owner's real runs). Run for real on macOS through step 8
+(`make test-vm` passes); on Linux through step 5. What is left is under "Left after this build"
+at the very end.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
 this one says what to build, in what order, and what is left open.
@@ -675,3 +676,43 @@ profile `tools/docker-vm`.
   `ateam-a9df8b-docker`, starts it with the working folder mounted, and
   `make test-docker` passes inside the sandbox through the VM's Docker.
   Not run yet: a place, the idle stop, `ateam-vm-up`, Linux.
+
+
+### Step 8, 2026-12-10: docs, a test target, tidying
+
+- `make test-vm` (`test/vm/run-vm-tests.sh`): real runs, from a plain
+  terminal, in a scratch folder outside any project: the launch's
+  Docker, the VM without its proxy, a container to a listed host and to
+  another, the mount, the idle stop (10 s, set by a profile file), the
+  restart by a place's command, and `ateam-vm-up` after a stop under a
+  session. Not in `test-all`.
+- `ateam vm prune [--dry-run]`: the images no `vm` block of the
+  configuration builds any more.
+- `ateam vm log` no longer lists the request of the start check
+  (`--json` still has it).
+- Docs: README (a feature line, Go 1.27), COMMANDS.md, CONFIG.md,
+  ISOLATION.md (the profile), DEV.md ("VMs: where the pieces are"),
+  CLAUDE.md (the test target).
+
+- **Run by the owner, macOS, 2026-12-10**: `make test-vm`, all eight
+  checks pass: the launch's Docker, no answer without the proxy, a
+  listed host reached and another refused, the mount, the idle stop, the
+  restart by a place's command, `ateam-vm-up` after a stop under a
+  session.
+
+### Left after this build
+
+- **Not run for real yet**: Linux past step 5 (images, a mount through
+  sshfs on QEMU, the keeper): `make test-vm` there covers them.
+- Changed mounts: refused today; stop, `limactl edit`, start is not
+  built.
+- The proxy's password is on `limactl edit`'s command line for a moment.
+- The macOS profile of Lima's host process limits the network only.
+- A clone is a full copy on Linux: overlay disks.
+- `base` could quiet snapd, which asks for updates for ever.
+- Every image forwards the Docker socket; a block attribute when a
+  second kind of VM (Playwright) needs another one.
+- `ateam vm doctor`: today the first use says what is missing.
+- Later features, each its own spec: the `lima` container type (the
+  agent inside the VM), secrets put in by the proxy (keyit, Touch ID),
+  outbound ssh with a key the broker holds, a Playwright server VM.

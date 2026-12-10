@@ -293,7 +293,7 @@ func goodGuest(args []string) ([]byte, error) {
 	switch {
 	case strings.Contains(line, "--noproxy"):
 		return []byte("held\n"), nil
-	case strings.Contains(line, selfCheckHost):
+	case strings.Contains(line, SelfCheckHost):
 		return []byte("403"), nil
 	}
 	return nil, nil
@@ -425,7 +425,7 @@ func TestUpConfinedFailsClosed(t *testing.T) {
 			return goodGuest(args)
 		},
 		"the proxy lets an unlisted host through": func(args []string) ([]byte, error) {
-			if strings.Contains(strings.Join(args, " "), selfCheckHost) {
+			if strings.Contains(strings.Join(args, " "), SelfCheckHost) {
 				return []byte("200"), nil
 			}
 			return goodGuest(args)
