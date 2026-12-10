@@ -686,6 +686,81 @@ a host sandbox (`--domain HOST` and port 22: not tried); the explicit
 mode the owner also named, an outside command that runs `ssh` outside
 the sandbox with the key, as the simpler first step.
 
+### Clone, shared folders, and the proxy copied: run 2026-12-09
+
+**Direction (owner, 2026-12-09).** Lima driven by ateam through its
+command line; no Colima. A reference VM holds the tools and config every
+run wants; a project's VM is a clone of it. Common tools can also come
+as a folder shared read-only, kept by one maintenance VM that has it
+writable. The same pieces would give a basic Docker VM, a Playwright
+server VM, and later a VM as a container type for ateam's own runs (a
+spec of its own). In ateam: little config, a `lima` block or the like
+naming the instance to clone and what is mounted. DevVM's proxy is
+**copied** into ateam for now; of its sub-features, the capture of
+agents' logins and the links between VMs are kept, unconfigured, to try
+later; Cursor, the Nix cache and the company proxy are not needed.
+
+**macOS, `lima-clone-mount-check.sh` (Lima 2.2.1, `vz`, virtiofs).**
+
+| Check | Result |
+|---|---|
+| `limactl clone` of the 20 GB reference VM, with `--mount-only` | 0 s. On APFS the clone shares the reference's blocks |
+| The clone has what the reference had | Yes (Docker 29.10.1) |
+| A folder shared read-only, as root in the VM | Read ok; write refused (`Read-only file system`); `mount -o remount,rw` then a write: refused. Nothing appeared on the host |
+| A folder shared writable | Read and write ok; the file on the host belongs to the user (uid 501) |
+| The folder beside the two, not shared | Does not exist in the VM |
+| A link of the host that points outside the share | Not readable in the VM |
+| A link made in the VM (`-> /etc/hostname`) | On the host it is a link to the host's own `/etc/hostname`: a host program that follows links in a shared folder reads what the guest chose |
+| The Docker socket of the clone | Lima leaves the clone's `sock` folder with no permission at all (`d---------`; 2.2.1 on macOS, 2.3.1 on Linux), so its forward cannot be set up. With `chmod 750` on it before the start: works |
+| A container bind-mounts the writable folder at its host path | Reads the host's file, writes one that belongs to the user on the host |
+| A container bind-mounts the read-only folder | Read ok, write refused |
+
+**Linux, the same script with `BUILD=1`** (Pop!_OS on Ubuntu 24.04,
+x86_64, Lima 2.3.1, QEMU 8.2.2 with KVM, the script's part A and part B).
+
+| Check | Result |
+|---|---|
+| `limactl clone` (1.7 GB really used) | 1 s and 6 s on two runs: a full copy, it grows with the reference VM |
+| The clone's `sock` folder | `d---------`, as on macOS: the same `chmod` is needed |
+| Shared folders (A2 to A9) | As on macOS: read-only refused to root and to a container, also after a remount; writable ok, files owned by the user (uid 1000); the folder beside not there; the outside link not readable |
+| QEMU's network argument as it runs | `user,id=net0,net=192.168.5.0/24,dhcpstart=192.168.5.15,hostfwd=tcp:127.0.0.1:60907-:22,restrict=on,guestfwd=tcp:192.168.5.4:3128-cmd:nc 127.0.0.1 8765`: Lima's own argument with the two additions of a wrapper named by `QEMU_SYSTEM_X86_64` |
+| Lima with `restrict=on` | Starts in 12 s. ssh, the guest agent and the Docker socket forward all work: they go through Lima's ssh forward, which `restrict=on` leaves alone |
+| This machine's `127.0.0.1` from the VM (`192.168.5.2`, `host.lima.internal`) | No answer |
+| From the VM: directly; through the proxy, a listed host and an unlisted one | No answer; 200; blocked |
+| Docker's daemon pulls; a container through the proxy; a container ignoring it | ok; 200 and blocked; no answer |
+| `make test-docker` | **exit 0**, the same eight hosts in the proxy's log as on macOS |
+
+- So the Linux side of the technique holds too, with one wrapper of
+  about fifteen lines and `nc`: no sandbox, QEMU itself refuses every
+  packet but Lima's forwards and the one address that leads to the
+  proxy. The guest reaches the proxy at `192.168.5.4:3128`, a fixed
+  address, where macOS uses `192.168.5.2` and the proxy's port.
+- Lima also runs QEMU to ask what it has (`-M none -netdev help`): the
+  wrapper must let such calls through. A first version refused them;
+  Lima only warned and went on.
+- Both systems now pass the same list: a clone of a reference VM, shared
+  folders, the Docker socket, the network held to an allow list, and
+  ateam's own Docker tests.
+
+**The proxy copied to a scratch module** (`internal/proxy` with
+`daemon`, `landlock`, `redact`, `safefile`, `vmname`, and for its tests
+`leaktest`, `memnet`; import paths rewritten, nothing else): 14,083
+lines without tests, 16,977 of tests, **no dependency outside the
+standard library**. `go build` and `go vet` pass with Go 1.27.4. Its
+tests pass, but five that read DevVM's release fixtures (`testdata/`,
+not copied) and one that runs `ps` (refused by the session's sandbox).
+ateam's `go.mod` says 1.26.5: taking the code means moving it to 1.27.
+
+**Linux, clones.** A clone there is a full copy of the disk. DevVM
+replaces the clone's disk by a qcow2 overlay of its image's, keeps the
+image's disk read-only once built and refuses to delete an image a VM
+still stands on. To copy: a few lines of `qemu-img create -b`, and that
+bookkeeping.
+
+**Where Lima keeps a VM.** Not under a project's `.ateam`: Lima puts
+sockets in the instance's folder and a socket path holds about 100
+bytes. One Lima home under `~/.ateam`, an instance per project.
+
 ### QEMU, driven directly
 
 - `restrict=on`: the guest reaches neither the host nor the outside. All

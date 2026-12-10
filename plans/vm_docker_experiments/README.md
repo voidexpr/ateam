@@ -12,6 +12,7 @@ what it made. None is a test of ateam: they find out what a VM tool does.
 | `smolvm-mount.sh` | A host folder mounted in a machine: read, write, read-only, what is beside it, links | not yet |
 | `lima-sandbox-check.sh` | Plain Lima with the VM's host process under a macOS sandbox (DevVM's technique). Step 1: the baseline. Step 2: `sandbox-exec` with one allowed port of the Mac's localhost. Step 3: under `ateam run`. Step 4: step 2 with a filtering proxy (`allow-proxy.py`), and `make test-docker` with `BUILD=1` | macOS, 2026-12-09: steps 1, 2 and 4 pass, `make test-docker` included; step 3 does not start (see the plan) |
 | `allow-proxy.py` | The small HTTP proxy step 4 uses: an allow list of hosts and one log line per decision. For experiments only | with step 4 |
+| `lima-clone-mount-check.sh` | macOS and Linux. A reference VM cloned into a project VM (time, disk), one folder shared read-only and one writable: what root in the clone and a container can do. On Linux also the clone's network held to one proxy port by QEMU (`restrict=on`, one `guestfwd`), then the checks of step 4, and `make test-docker` with `BUILD=1` | macOS and Linux, 2026-12-09: all pass, `make test-docker` included on Linux |
 
 ## Installing smolvm
 
@@ -43,7 +44,17 @@ enough: the daemon they talk to is the machine's), `python3` and `curl`.
 On Debian or Ubuntu the client alone is the package `docker-ce-cli` of
 Docker's repository, or `docker.io`, which brings a daemon too.
 
-## On Linux
+## Lima on Linux
+
+```bash
+# Debian or Ubuntu; /dev/kvm must exist and be yours (group kvm)
+sudo apt-get install -y qemu-system qemu-utils netcat-openbsd python3 curl
+# Lima: https://lima-vm.io/docs/installation/ (a release archive unpacked under /usr/local)
+# the docker command: the package docker-ce-cli of Docker's repository, or docker.io
+limactl --version && sh plans/vm_docker_experiments/lima-clone-mount-check.sh
+```
+
+## smolvm on Linux
 
 ```bash
 sh plans/vm_docker_experiments/smolvm-check.sh
