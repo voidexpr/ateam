@@ -60,7 +60,7 @@ exit
 Inside the container:
 ```bash
 ateam login
-# Runs `claude auth login` against the agent's config_dir, then prints
+# Runs `claude auth login` against each config_dir of the agent (attended, unattended), then prints
 # `claude auth status`. The refresh-token bootstrap this step used to
 # exercise (`agent-config --setup-interactive`) was removed.
 ```

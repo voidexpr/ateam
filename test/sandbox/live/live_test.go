@@ -233,7 +233,7 @@ func setup(t *testing.T) *env {
 	if err := os.MkdirAll(config, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	hcl := fmt.Sprintf("agent \"claude\" {\n  config_dir = %q\n}\n", config)
+	hcl := fmt.Sprintf("agent \"claude\" {\n  unattended {\n    config_dir = %q\n  }\n}\n", config)
 	if err := os.WriteFile(filepath.Join(e.home, "ateam.hcl"), []byte(hcl), 0o644); err != nil {
 		t.Fatal(err)
 	}
