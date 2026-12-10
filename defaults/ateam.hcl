@@ -1899,6 +1899,28 @@ profile "dev/ios" {
   ]
 }
 
+// VM images (ateam vm). A vm block is the recipe of an image: a Lima
+// template, or another vm's image (from), then the provision scripts,
+// run as root in the VM with build_domains as its only network. A
+// block's build_domains add to those of the blocks it is built on.
+// Redeclare a block in ~/.ateam/ateam.hcl to change it: another
+// mirror, more memory, another script (a path beside that file).
+vm "base" {
+  template      = "ubuntu-lts"
+  cpus          = 2
+  memory        = 4  // GiB
+  disk          = 20 // GiB, a ceiling: the disk grows as it is used
+  idle_stop     = "30m"
+  build_domains = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
+  provision     = ["vm/base.sh"]
+}
+
+vm "docker" {
+  from          = "base"
+  build_domains = ["download.docker.com"]
+  provision     = ["vm/docker.sh"]
+}
+
 // Supervisor profiles (review, code, the code supervisor itself). Empty
 // means the project default_profile, else the "default" profile.
 //   supervisor {

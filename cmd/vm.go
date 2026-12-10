@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/vm"
 	"github.com/ateam/internal/vmproxy/proxy"
 	"github.com/spf13/cobra"
@@ -50,6 +51,7 @@ func vmLima() *vm.Lima {
 var vmVerbose bool
 
 var (
+	vmUpImage   string
 	vmUpFrom    string
 	vmUpMounts  []string
 	vmUpDomains []string
@@ -124,6 +126,19 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	if vmUpOpen && setHosts {
 		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
 	}
+	if vmUpImage != "" {
+		if vmUpFrom != "" {
+			return fmt.Errorf("--image names a vm block and --from a VM: give one")
+		}
+		// The image is looked for, and built, only for a VM to make.
+		if _, found, err := machines.Lima.Find(cmd.Context(), args[0]); err != nil {
+			return err
+		} else if !found {
+			if vmUpFrom, err = buildVMImage(cmd, machines, vmUpImage); err != nil {
+				return err
+			}
+		}
+	}
 	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", args[0])
 	run, err := machines.Up(cmd.Context(), vm.RunSpec{
 		UpSpec: vm.UpSpec{Name: args[0], From: vmUpFrom, Mounts: mounts},
@@ -132,8 +147,8 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !run.Created && (vmUpFrom != "" || len(mounts) > 0) {
-		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
+	if !run.Created && (vmUpFrom != "" || vmUpImage != "" || len(mounts) > 0) {
+		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --image, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
 	}
 	if run.Confined {
 		fmt.Fprintf(os.Stderr, "ateam: the network of the VM %s is held to its proxy (ateam vm log %s --blocked)\n", run.Name, run.Name)
@@ -147,6 +162,63 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 		fmt.Printf("export DOCKER_CONFIG=%s\n", run.DockerConfig)
 	}
 	return nil
+}
+
+// buildVMImage builds the image of the vm block name where it is missing
+// and returns its Lima name.
+func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string) (string, error) {
+	_, _, layers, err := launchPlaces()
+	if err != nil {
+		return "", err
+	}
+	cfg, err := runtime.Load(layers)
+	if err != nil {
+		return "", err
+	}
+	blocks, err := cfg.VMChain(name)
+	if err != nil {
+		return "", err
+	}
+	chain := make([]vm.ImageLayer, len(blocks))
+	for i, b := range blocks {
+		chain[i] = vm.ImageLayer{Name: b.Name, Template: b.Template, CPUs: b.CPUs, Memory: b.Memory, Disk: b.Disk, BuildDomains: b.BuildDomains}
+		for _, s := range b.Scripts {
+			chain[i].Scripts = append(chain[i].Scripts, vm.Script{Name: s.Name, Content: s.Content})
+		}
+	}
+	return machines.BuildImage(cmd.Context(), chain, func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) })
+}
+
+var vmBuildCmd = &cobra.Command{
+	Use:   "build VM",
+	Short: "Build the image of a vm block, where it is missing or its recipe changed",
+	Long: `Builds the image of the vm block VM (ateam.hcl; "base" and "docker" are
+built in) and prints its name. An image is a stopped VM: ` + "`ateam vm up NAME --image VM`" + `
+clones it, and builds it first when needed, so this command is for
+building ahead.
+
+Each block of the chain (` + "`from`" + `) is an image of its own: Lima's template
+first, then each block's provision scripts, run as root in the VM with
+the build_domains of the chain as its only network. A build takes
+minutes; --verbose shows the scripts' output. An image whose recipe
+changed (a script, a host, its template, a block it is built on) is
+built again under another name; the old one stays until ` + "`ateam vm rm`" + `.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		if err := machines.Lima.Check(cmd.Context(), ""); err != nil {
+			return err
+		}
+		image, err := buildVMImage(cmd, machines, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Println(image)
+		return nil
+	},
 }
 
 // vmProxyDaemonCmd is the proxy of a VM, as ateam starts it detached
@@ -230,9 +302,13 @@ func printVMList(w io.Writer, list []vm.Instance) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX")
+	fmt.Fprintln(tw, "NAME\tKIND\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX")
 	for _, inst := range list {
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", inst.Name, inst.Status, inst.CPUs,
+		kind := "vm"
+		if vm.IsImage(inst.Name) {
+			kind = "image"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", inst.Name, kind, inst.Status, inst.CPUs,
 			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk))
 	}
 	_ = tw.Flush()
@@ -463,12 +539,13 @@ func init() {
 	vmLogCmd.Flags().BoolVarP(&vmLogFollow, "follow", "f", false, "go on with the decisions made after the end of the log")
 	vmLogCmd.Flags().BoolVar(&vmLogBlocked, "blocked", false, "only what was blocked")
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
-	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist")
+	vmUpCmd.Flags().StringVar(&vmUpImage, "image", "", "the vm block (ateam.hcl) whose image is cloned when NAME does not exist; built when missing")
+	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist, by its own name")
 	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpDomains, "domain", nil, "host the VM reaches: HOST, *.HOST, or either with :PORT; replaces the VM's list (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpDenied, "deny-domain", nil, "host the VM is refused, even when a --domain covers it (repeatable)")
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
-	vmCmd.AddCommand(vmUpCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
+	vmCmd.AddCommand(vmUpCmd, vmBuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd)
 }

@@ -572,8 +572,53 @@ hosts rewrite the policy file, which the proxy reads again.
   without cgo: ateam had read the `proxy.confined` of the VM's earlier
   proxy, before the new one wrote its own. The file is now removed
   before a proxy starts. In a Linux container the same build gives
-  `partial landlock landlock-signals` (that kernel's Landlock). To run
-  again on Linux.
+  `partial landlock landlock-signals` (that kernel's Landlock).
+- **Run by the owner, Linux, 2026-12-10, at abdf2ac**: `full landlock`,
+  QEMU restricted, no answer without the proxy, `make test-docker` exit
+  0. Step 5 is done on both systems. Seen in the blocked list:
+  `api.snapcraft.io` (snapd in the VM asking for updates): harmless, and
+  a reason for `base` to remove or quiet snapd later.
 - Tested with stand-ins (the wrapper's argument rules, the start's
   environment, the written program, the failed check). `_vm-qemu` run by
   hand on macOS with `echo` as QEMU. Not run on Linux by me.
+
+### Step 6, 2026-12-10: images
+
+`internal/runtime/vm.go` (the `vm` block), `internal/vm/image.go` (the
+build), `defaults/vm/base.sh` and `docker.sh`, `ateam vm build VM`,
+`ateam vm up NAME --image VM`.
+
+- A `vm` block layers like a container block: attribute by attribute,
+  lists replace. Checked at load: one of `template` and `from`, a parent
+  that exists, no cycle, a name of at most 16, `idle_stop`, script paths
+  under the folder of the file that names them.
+- An image is the Lima VM `img-NAME-KEY8`. The key hashes the parent's
+  key, the template, the build hosts, and each script's name and
+  content. Sizes are not in it.
+- A layer: `limactl create --mount-none --containerd=none template:T`
+  (or a clone of the layer before, then its cpus and memory), a fixed
+  ssh port, the forward of `/var/run/docker.sock`, a confined start with
+  the hosts of the chain so far, each script through
+  `limactl shell NAME -- sudo env HTTP_PROXY=... sh -c 'exec sh -s >&2'`,
+  a stop, then a `built` mark in ateam's state. A VM with no mark is a
+  failed build: removed and made again at the next one.
+- `--containerd=none`: Lima would fetch its own container engine at the
+  first start, from a host process that is confined then.
+- Differences from the spec:
+  - A provision path is beside the file that sets `provision`, as
+    written; the built-in ones are embedded.
+  - `disk` is set at the template's layer only.
+  - Every image gets the Docker socket forward, with or without Docker:
+    simpler than a block attribute, to revisit with Playwright.
+  - `idle_stop` is read and checked, not applied (step 7).
+  - No `ateam vm prune` yet: `ateam vm rm img-...` by hand.
+  - `--from` stays, for a VM made by hand.
+- Tested with stand-ins: names follow the recipe, the order and content
+  of the calls, a second build touches nothing, a changed script builds
+  on the same base, a failed script leaves no mark.
+- **Run by the owner, macOS, 2026-12-10**:
+  `ateam vm up dk6 --image docker --domain ...` builds `img-base-8f2cb38f`
+  then `img-docker-d83af898` with the network held (Lima's first boot of
+  the template passes confined; `docker.sh` finds its packages), clones
+  `dk6`, and `make test-docker` passes through it (Docker 29.10.2).
+  On disk: base 2.7 GiB, docker 2.9 GiB. Linux: not run yet.

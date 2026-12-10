@@ -64,8 +64,13 @@ func TestPrintVMList(t *testing.T) {
 		t.Errorf("no VM: %q", out.String())
 	}
 	out.Reset()
-	printVMList(&out, []vm.Instance{{Name: "build", Status: "Running", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()}})
-	want := "NAME   STATUS   CPUS  MEMORY   ON DISK  DISK MAX\nbuild  Running  2     4.0 GiB  0.0 GiB  20.0 GiB\n"
+	printVMList(&out, []vm.Instance{
+		{Name: "build", Status: "Running", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()},
+		{Name: "img-base-0a1b2c3d", Status: "Stopped", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()},
+	})
+	want := "NAME               KIND   STATUS   CPUS  MEMORY   ON DISK  DISK MAX\n" +
+		"build              vm     Running  2     4.0 GiB  0.0 GiB  20.0 GiB\n" +
+		"img-base-0a1b2c3d  image  Stopped  2     4.0 GiB  0.0 GiB  20.0 GiB\n"
 	if out.String() != want {
 		t.Errorf("got:\n%swant:\n%s", out.String(), want)
 	}

@@ -663,6 +663,43 @@ The `precheck` field takes a command array. `{{CONTAINER_NAME}}` in args is repl
 
 For authentication setup inside containers, see [ISOLATION.md](ISOLATION.md).
 
+### VM images
+
+A `vm` block is the recipe of a VM image ([`ateam vm`](COMMANDS.md#ateam-vm)). A VM is not a container: a container wraps the agent or the command of a launch, a VM is a resource beside it, built once, cloned, started and stopped on its own.
+
+```hcl
+// Built in
+vm "base" {
+  template      = "ubuntu-lts"       // a Lima template
+  cpus          = 2
+  memory        = 4                  // GiB
+  disk          = 20                 // GiB, a ceiling: the disk grows as used
+  idle_stop     = "30m"
+  build_domains = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
+  provision     = ["vm/base.sh"]
+}
+
+vm "docker" {
+  from          = "base"             // built on base's image
+  build_domains = ["download.docker.com"]
+  provision     = ["vm/docker.sh"]
+}
+```
+
+| Attribute | Meaning |
+|---|---|
+| `template` | The Lima template the image starts from (`limactl create template:NAME`). |
+| `from` | Another `vm`, whose image this one is built on. One of `template` and `from`. |
+| `provision` | Scripts run in the VM, as root, in order, while the image is built. Paths beside the file that names them (the built-in ones are embedded). |
+| `build_domains` | The hosts the VM reaches **while the image is built**, added to those of the blocks it is built on. Nothing else is reachable then. |
+| `cpus`, `memory`, `disk` | Sizes; the block's it is built on when unset. `disk` is the template's block's: a disk does not shrink or grow after. |
+| `idle_stop` | How long a VM stays up unused: a duration, `"0"` or `"never"`. Read, not applied yet. |
+
+- A layer overrides a block attribute by attribute: `vm "base" { memory = 8 }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
+- A name is lowercase letters, digits and dashes, at most 16.
+- Every image forwards the VM's `/var/run/docker.sock` to this machine, where `ateam vm up` points `DOCKER_HOST`. An image with no Docker has no such socket.
+- A `vm` block of a project's own `.ateam/ateam.hcl` is read like any other: its scripts run in a VM, never on this machine, and its `build_domains` open only that VM's network while it is built.
+
 ### Profiles
 
 Profiles combine an agent and a container, and may pin `model`, `effort` and `max_budget_usd` for the run; a profile's pins win over the agent's own, and the `--model` / `--effort` / `--max-budget-usd` flags win over both:

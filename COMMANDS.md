@@ -631,10 +631,11 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 ### `ateam vm`
 
-The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is cloned and started by hand, with its network held to the hosts you list.
+The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is made and started by hand, from an image ateam builds, with its network held to the hosts you list.
 
 ```bash
-eval "$(ateam vm up build --from docker-ref --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
+eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
+ateam vm build docker                                         # build the image ahead (minutes, once)
 ateam vm log build --blocked                                  # what the VM asked for and was refused
 ateam vm ls                                                   # the VMs, with what each takes on disk
 ateam vm stop build                                           # its disk is kept
@@ -648,7 +649,8 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 
 | Flag | Description |
 |---|---|
-| `--from VM` | The stopped VM to clone when `NAME` does not exist. |
+| `--image VM` | The `vm` block (`ateam.hcl`; `base` and `docker` are built in) whose image is cloned when `NAME` does not exist. The image is built first when it is missing. |
+| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. |
 | `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
 | `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
@@ -662,11 +664,17 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 - **Linux**: a VM runs on QEMU (`qemu-system-<arch>` must be installed); a VM on another Lima driver is started with `--open` only.
 - A VM that exists is started when stopped and otherwise left as it is: it keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
 - A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
-- The VM to clone is made by hand for now, once, for example with Docker in it:
-  ```bash
-  export LIMA_HOME=~/.ateam/lima
-  limactl create --name=docker-ref --tty=false --mount-none template:docker-rootful && limactl start --tty=false docker-ref && limactl stop docker-ref
-  ```
+- `ateam vm ls` lists the VMs and the images (`KIND`), with what each takes on disk.
+
+**`ateam vm build VM`** builds the image of a `vm` block ([CONFIG.md](CONFIG.md#vm-images)) and prints its name. `up --image` does it when needed: this command builds ahead.
+
+- An image is a stopped VM named `img-VM-KEY`, never started again: the VMs that run are clones of it.
+- Each block of the chain (`from`) is an image of its own, so `docker` and another block built on `base` share `base`.
+- A layer is built in a VM whose network is held like any other, to the `build_domains` of the chain so far: Lima's template first, then the block's `provision` scripts, as root. Nothing is open while an image is built. A script refused a host fails: `ateam vm log img-VM-KEY --blocked` names it.
+- Lima fetches the template's disk image itself, on this machine, once (`~/Library/Caches/lima` or `~/.cache/lima`).
+- `KEY` follows the recipe: a script's content, the build hosts, the template, the block it is built on. A changed recipe builds a new image at the next use and leaves the old one, and the VMs cloned from it, as they are. `ateam vm rm img-VM-KEY` removes one.
+- A build that fails leaves its VM stopped, to look at; the next build makes that layer again.
+- `--verbose` shows the scripts' output.
 - A name is lowercase letters, digits and dashes, at most 40.
 - `ateam vm --verbose ...` shows limactl's own progress lines.
 

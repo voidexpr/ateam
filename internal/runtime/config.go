@@ -27,7 +27,9 @@ import (
 type Config struct {
 	Agents     map[string]AgentConfig
 	Containers map[string]ContainerConfig
-	Profiles   map[string]ProfileConfig
+	// VMs are the `vm` blocks, by name: recipes of VM images.
+	VMs      map[string]VMConfig
+	Profiles map[string]ProfileConfig
 	// Filters holds the named filters (filter blocks, filters/ files), name
 	// -> text in the shared filter syntax: what a `use NAME` line inside a
 	// profile's read_filter or write_filter names.
@@ -378,6 +380,7 @@ type hclFile struct {
 	PricingAsOf      string              `hcl:"pricing_as_of,optional"`
 	Agents           []hclAgent          `hcl:"agent,block"`
 	Containers       []hclContainer      `hcl:"container,block"`
+	VMs              []hclVM             `hcl:"vm,block"`
 	Profiles         []hclProfile        `hcl:"profile,block"`
 	Filters          []hclFilter         `hcl:"filter,block"`
 	Projects         []hclProject        `hcl:"project,block"`
@@ -605,6 +608,9 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.validateContainerTypes(); err != nil {
 		return nil, err
 	}
+	if err := cfg.validateVMs(); err != nil {
+		return nil, err
+	}
 	for name, p := range cfg.Profiles {
 		key := "profile." + name + "."
 		p.AgentExtraArgs = cfg.withAdditions(key+"agent_extra_args", p.AgentExtraArgs)
@@ -635,6 +641,7 @@ func newConfig() *Config {
 	return &Config{
 		Agents:     make(map[string]AgentConfig),
 		Containers: make(map[string]ContainerConfig),
+		VMs:        make(map[string]VMConfig),
 		Profiles:   make(map[string]ProfileConfig),
 		Filters:    make(map[string]string),
 		walks:      sandboxpolicy.NewWalks(),
@@ -1006,6 +1013,9 @@ func mergeHCL(cfg *Config, data []byte, filename, label string) error {
 	}
 	for _, c := range hf.Containers {
 		cfg.mergeContainer(c, label)
+	}
+	for _, v := range hf.VMs {
+		cfg.mergeVM(v, filename, label)
 	}
 	for _, f := range hf.Filters {
 		if err := cfg.mergeFilter(f, filename, label); err != nil {

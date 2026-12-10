@@ -228,7 +228,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		// No port of the VM is published on this machine: Lima forwards
 		// the ports a guest listens on by itself otherwise. Its socket
 		// forwards (Docker's) stay.
-		`.portForwards = ([.portForwards[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
+		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
 	); err != nil {
 		return err
 	}

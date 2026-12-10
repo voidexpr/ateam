@@ -243,6 +243,26 @@ func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPo
 	return l.Edit(ctx, to, fmt.Sprintf(".ssh.localPort = %d", sshPort))
 }
 
+// dockerSocketForward is the Lima port-forward rule that puts a VM's
+// Docker socket where DockerSocket says. A VM with no Docker has no such
+// socket, and the rule forwards nothing.
+const dockerSocketForward = `{"guestSocket":"/var/run/docker.sock","hostSocket":"{{.Dir}}/sock/docker.sock"}`
+
+// Create makes the stopped VM name from a Lima template, with the sizes
+// of layer, no folder of this machine, no container engine of Lima's own
+// (its archive would be fetched at the first start, by a host process
+// that is confined then), a fixed ssh port and the Docker socket's
+// forward.
+func (l *Lima) Create(ctx context.Context, name string, layer ImageLayer, sshPort int) error {
+	_, err := l.exec(ctx, l.Out, "create", "--name="+name, "--tty=false", "--mount-none", "--containerd=none",
+		fmt.Sprintf("--cpus=%d", layer.CPUs), fmt.Sprintf("--memory=%d", layer.Memory), fmt.Sprintf("--disk=%d", layer.Disk),
+		"template:"+layer.Template)
+	if err != nil {
+		return err
+	}
+	return l.Edit(ctx, name, fmt.Sprintf(".ssh.localPort = %d", sshPort), ".portForwards = ["+dockerSocketForward+"]")
+}
+
 // Start starts a stopped VM and returns once it is ready.
 func (l *Lima) Start(ctx context.Context, name string) error {
 	return l.startUnder(ctx, name, nil, nil)
@@ -268,10 +288,11 @@ func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
 }
 
 // Shell runs a command in a running VM, as its user, with stdin as its
-// input, and returns its output. A command that fails is an error.
+// input, and returns its output; what it writes to its error output goes
+// to Out. A command that fails is an error.
 func (l *Lima) Shell(ctx context.Context, name string, stdin io.Reader, command ...string) ([]byte, error) {
 	args := append([]string{"shell", "--start=false", name, "--"}, command...)
-	return l.call(ctx, limaCall{args: args, stdin: stdin})
+	return l.call(ctx, limaCall{args: args, stdin: stdin, out: l.Out})
 }
 
 // Dir is the folder Lima keeps a VM in.

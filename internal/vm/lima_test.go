@@ -78,6 +78,8 @@ func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, erro
 				name, f.vms[name], filepath.Join(home, name))
 		}
 		return []byte(out.String()), nil
+	case "create":
+		f.vms[strings.TrimPrefix(args[1], "--name=")] = "Stopped"
 	case "clone":
 		to := args[3]
 		f.vms[to] = "Stopped"
