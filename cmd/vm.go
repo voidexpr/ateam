@@ -11,7 +11,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/ateam/internal/vm"
@@ -26,8 +28,140 @@ var vmCmd = &cobra.Command{
 holds its network to an allow list.
 
 This is being built (plans/feature_vm_lima_build_spec.md). What works
-today is the proxy alone: ` + "`ateam vm proxy`" + ` runs one in the foreground to try
-an allow list, and ` + "`ateam vm log`" + ` reads a proxy's log of decisions.`,
+today: ` + "`ateam vm up`" + ` clones and starts a VM whose Docker is reached from this
+machine, with its network NOT confined yet; ` + "`ateam vm proxy`" + ` runs the
+filtering proxy alone, to try an allow list.
+
+The VMs run on Lima (limactl), in a Lima home of ateam's own
+(~/.ateam/lima), apart from your own Lima and Colima VMs.`,
+}
+
+// vmLima is the Lima home of ateam's VMs. limactl's own progress, some
+// forty lines a start, is shown only when asked for: a failure carries
+// its last lines either way.
+func vmLima() *vm.Lima {
+	lima := &vm.Lima{Home: filepath.Join(homeDirFlag(), "lima")}
+	if vmVerbose {
+		lima.Out = os.Stderr
+	}
+	return lima
+}
+
+var vmVerbose bool
+
+var (
+	vmUpFrom   string
+	vmUpMounts []string
+)
+
+var vmUpCmd = &cobra.Command{
+	Use:   "up NAME [--from VM] [--mount PATH[:w]]...",
+	Short: "Have a VM running: cloned when it does not exist, started when stopped",
+	Long: `Returns once the VM NAME runs and prints, on stdout, the DOCKER_HOST
+that reaches its Docker daemon:
+
+  eval "$(ateam vm up build --from docker-ref)" && docker ps
+
+A VM that does not exist is made as a clone of the stopped VM --from
+names, seeing the --mount folders (at the same path as on this machine)
+and nothing else. A VM that exists keeps the mounts it was made with:
+remove it to change them.
+
+Its network is not confined yet: it reaches the internet and this
+machine's localhost, as any Lima VM does.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runVMUp,
+}
+
+func runVMUp(cmd *cobra.Command, args []string) error {
+	var mounts []vm.Mount
+	for _, entry := range vmUpMounts {
+		path, writable := strings.CutSuffix(entry, ":w")
+		path = flagPath(path)
+		if writable {
+			path += ":w"
+		}
+		m, err := vm.ParseMount(path)
+		if err != nil {
+			return err
+		}
+		mounts = append(mounts, m)
+	}
+	lima := vmLima()
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", args[0])
+	inst, created, err := lima.Up(cmd.Context(), vm.UpSpec{Name: args[0], From: vmUpFrom, Mounts: mounts})
+	if err != nil {
+		return err
+	}
+	if !created && (vmUpFrom != "" || len(mounts) > 0) {
+		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --from and --mount are not applied (ateam vm rm %s to make it again)\n", inst.Name, inst.Name)
+	}
+	fmt.Fprintf(os.Stderr, "ateam: WARNING the network of the VM %s is not confined yet: it reaches the internet and this machine's localhost\n", inst.Name)
+	fmt.Printf("export DOCKER_HOST=unix://%s\n", lima.DockerSocket(inst.Name))
+	return nil
+}
+
+var vmLsCmd = &cobra.Command{
+	Use:   "ls",
+	Short: "List the VMs",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		lima := vmLima()
+		if err := lima.Check(cmd.Context(), ""); err != nil {
+			return err
+		}
+		list, err := lima.List(cmd.Context())
+		if err != nil {
+			return err
+		}
+		printVMList(os.Stdout, list)
+		return nil
+	},
+}
+
+// printVMList prints the VMs, with what each really takes on disk beside
+// the ceiling of its disk.
+func printVMList(w io.Writer, list []vm.Instance) {
+	if len(list) == 0 {
+		fmt.Fprintln(w, "no VM")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX")
+	for _, inst := range list {
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", inst.Name, inst.Status, inst.CPUs,
+			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk))
+	}
+	_ = tw.Flush()
+}
+
+// gib is a size in GiB, with one decimal.
+func gib(bytes int64) string {
+	return fmt.Sprintf("%.1f GiB", float64(bytes)/(1<<30))
+}
+
+var vmStopCmd = &cobra.Command{
+	Use:   "stop NAME",
+	Short: "Stop a VM (its disk is kept)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := vm.CheckName(args[0]); err != nil {
+			return err
+		}
+		return vmLima().Stop(cmd.Context(), args[0])
+	},
+}
+
+var vmRmCmd = &cobra.Command{
+	Use:   "rm NAME",
+	Short: "Remove a VM and its disk, running or not",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := vm.CheckName(args[0]); err != nil {
+			return err
+		}
+		return vmLima().Delete(cmd.Context(), args[0])
+	},
 }
 
 var (
@@ -218,6 +352,9 @@ func init() {
 	vmLogCmd.Flags().BoolVarP(&vmLogFollow, "follow", "f", false, "go on with the decisions made after the end of the log")
 	vmLogCmd.Flags().BoolVar(&vmLogBlocked, "blocked", false, "only what was blocked")
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
-	vmCmd.AddCommand(vmProxyCmd, vmLogCmd)
+	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist")
+	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")
+	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
+	vmCmd.AddCommand(vmUpCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd)
 }

@@ -631,12 +631,38 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 ### `ateam vm`
 
-The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today the proxy runs alone, with no VM yet.
+The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is cloned and started by hand with its network **not confined**, and the proxy runs alone.
 
 ```bash
+eval "$(ateam vm up build --from docker-ref)" && docker ps    # a VM running, its Docker reached from here
+ateam vm ls                                                   # the VMs, with what each takes on disk
+ateam vm stop build                                           # its disk is kept
+ateam vm rm build                                             # the VM and its disk
 ateam vm proxy --domain example.com --domain '*.github.com'   # a filtering proxy in the foreground
 ateam vm log NAME --blocked                                   # what a VM's proxy refused
 ```
+
+The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install lima`), in a Lima home of ateam's own, `~/.ateam/lima`: apart from your own Lima and Colima VMs. `LIMA_HOME=~/.ateam/lima limactl ...` reaches them directly.
+
+**`ateam vm up NAME`** returns once the VM runs, and prints on stdout the `DOCKER_HOST` that reaches its Docker daemon.
+
+| Flag | Description |
+|---|---|
+| `--from VM` | The stopped VM to clone when `NAME` does not exist. |
+| `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
+
+- A VM that exists is started when stopped and otherwise left as it is: it keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
+- A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
+- The VM to clone is made by hand for now, once, for example with Docker in it:
+  ```bash
+  export LIMA_HOME=~/.ateam/lima
+  limactl create --name=docker-ref --tty=false --mount-none template:docker-rootful && limactl start --tty=false docker-ref && limactl stop docker-ref
+  ```
+- **Its network is not confined yet**: the VM reaches the internet and this machine's localhost, as any Lima VM does. `up` says so each time.
+- A name is lowercase letters, digits and dashes, at most 40.
+- `ateam vm --verbose ...` shows limactl's own progress lines.
+
+**`ateam vm ls`** lists the VMs: status, CPUs, memory, what the VM really takes on disk, and the ceiling of its disk. On macOS a clone shares blocks with the VM it was cloned from, counted in both.
 
 **`ateam vm proxy`** runs the proxy a VM's network will go through, alone, until Ctrl-C. It prints its URL (with its password) on stderr, then one JSON line per decision on stdout.
 

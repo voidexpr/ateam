@@ -1,7 +1,8 @@
 # Build spec: a Lima VM per project, with Docker and a filtering proxy
 
-Status, 2026-12-09: **reviewed with the owner; steps 1 and 2 of "Order
-of work" built** (see "Build log" at the end). The VM itself is not.
+Status, 2026-12-10: **reviewed with the owner; steps 1 to 3 of "Order
+of work" built** (see "Build log" at the end): the proxy alone, and a VM
+cloned and started by ateam with its network not confined yet.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
 this one says what to build, in what order, and what is left open.
@@ -424,3 +425,36 @@ starts.
   warning, when `sandbox-exec` fails. For a VM ateam should refuse
   instead (the proxy records how its child is confined, in
   `proxy.confined`, which ateam can read after the start).
+
+**Step 3, 2026-12-10.** `internal/vm`: `Lima`, which drives `limactl` in
+ateam's own Lima home (`~/.ateam/lima`): `Check` (limactl there, 2.2 or
+newer, a home short enough for Lima's sockets), `List` (from
+`limactl list --json`, a JSON object per line), `Clone` (with
+`--mount-only` or `--mount-none`, the `chmod 750` of the clone's `sock`
+folder, a fixed `ssh.localPort`), `Start`, `Stop`, `Delete`, and `Up`,
+which clones when the VM is missing and starts it when stopped.
+Commands: `ateam vm up NAME [--from VM] [--mount PATH[:w]]`, `ls`,
+`stop`, `rm`.
+
+- The VM to clone is made by hand with `limactl` for now (COMMANDS.md
+  has the line): images are step 6.
+- The clone's network is open, and `up` warns of it at each use:
+  confinement is steps 4 and 5.
+- A VM that exists keeps its mounts: changing them is `rm` then `up`.
+  The spec's "stop, edit, start" on a change of mounts comes with the
+  profile's `mounts` (step 7), where ateam knows what was asked before.
+- No record of ateam's own beside the VM yet (which VM it was cloned
+  from, for which project): it comes with the first thing that needs it,
+  the proxy's files in step 4.
+- Tested with a stand-in for `limactl` that records its command lines.
+  Run from the agent's session against the real `limactl`: `ls` on an
+  empty home, and the refusals.
+- Run by the owner in a plain terminal, macOS, 2026-12-10, from a
+  reference VM made by hand (`docker-rootful`, 49 s for its first
+  start): `ateam vm up build --from docker-ref` clones and starts in
+  6 s, `docker ps` answers through the printed `DOCKER_HOST`, `ls` shows
+  both, `stop` and `rm` leave the reference alone.
+- Seen in that run: limactl's progress is some forty lines a start. It
+  is now shown only with `--verbose`; a failure carries its last lines.
+  And Lima's defaults for a VM made by hand are 4 CPUs and a 100 GiB
+  ceiling: the image step sets them from the `vm` block.

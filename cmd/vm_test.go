@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/ateam/internal/vm"
 )
 
 const vmLogSample = `{"time":"2026-12-09T10:00:00Z","vm":"ateam-x","event":"tunnel","host":"example.com","port":443,"rule":"example.com"}
@@ -52,5 +54,19 @@ func TestPrintVMLogFollows(t *testing.T) {
 	}
 	if got := out.String(); got != "2026-12-09T10:00:00Z  tunnel    example.com:443  (example.com)\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestPrintVMList(t *testing.T) {
+	var out bytes.Buffer
+	printVMList(&out, nil)
+	if out.String() != "no VM\n" {
+		t.Errorf("no VM: %q", out.String())
+	}
+	out.Reset()
+	printVMList(&out, []vm.Instance{{Name: "build", Status: "Running", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()}})
+	want := "NAME   STATUS   CPUS  MEMORY   ON DISK  DISK MAX\nbuild  Running  2     4.0 GiB  0.0 GiB  20.0 GiB\n"
+	if out.String() != want {
+		t.Errorf("got:\n%swant:\n%s", out.String(), want)
 	}
 }
