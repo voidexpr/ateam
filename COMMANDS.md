@@ -60,14 +60,14 @@ To tack on "Additional Instructions" the way the older `--extra-prompt` flag did
 Create a `.ateam/` project directory at PATH (default `.`) with an `ateam.hcl` naming the project and listing every role with its status, then register the project under `~/.ateam/state/projects.hcl`. The user directory (`~/.ateam`, or `$ATEAM_HOME` / `--home`) is created on first use with a starter `ateam.hcl`. Run in `$HOME` with no `~/.ateam` yet (an image whose `HOME` is the project root), it makes `~/.ateam` the project and keeps the user directory in `~/.config/ateam`; with a `~/.ateam` already there it refuses.
 
 ```bash
-ateam init                                             # name defaults to the directory name
+ateam init                                             # name defaults to the directory name, in lowercase
 ateam init --name myproject --role test.gaps,project.security
 ateam init --auto-setup                                # then let an agent pick the roles
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--name NAME` | Project name: unique across your projects, `[a-z0-9._-]`. Defaults to the directory name |
+| `--name NAME` | Project name: unique across your projects, `[a-z0-9._-]`. Defaults to the directory name, in lowercase |
 | `--role LIST` | Roles to enable (comma-separated); others are set to `off` |
 | `--auto-setup` | Run `ateam auto-setup` right after |
 | `--agent-config CHOICE` | Where unattended agents keep their config: `home`, `project` or `none`; asked on first use of `~/.ateam` when run from a terminal (see `ateam setup`) |

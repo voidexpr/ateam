@@ -28,7 +28,7 @@ ateam.hcl naming the project, and register it under the user's ateam
 directory (~/.ateam, created on first use with a starter ateam.hcl).
 
 The project name is its identity: it must be unique across your projects
-and match [a-z0-9._-]. It defaults to the directory name.
+and match [a-z0-9._-]. It defaults to the directory name, in lowercase.
 
 Example:
   ateam init
@@ -39,7 +39,7 @@ Example:
 }
 
 func init() {
-	initCmd.Flags().StringVar(&initName, "name", "", "project name (defaults to the directory name)")
+	initCmd.Flags().StringVar(&initName, "name", "", "project name (defaults to the directory name, in lowercase)")
 	initCmd.Flags().StringSliceVar(&initRoles, "role", nil, "roles to enable (if omitted, uses defaults)")
 	initCmd.Flags().BoolVar(&initAutoSetup, "auto-setup", false, "run auto-setup after initialization")
 	initCmd.Flags().BoolVar(&initDebug, "debug", false, "print step-by-step progress to stderr")

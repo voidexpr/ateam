@@ -77,7 +77,10 @@ func InitProject(path, homeDir string, opts InitProjectOpts) (string, error) {
 
 	name := opts.Name
 	if name == "" {
-		name = filepath.Base(path)
+		// The folder's name, in lowercase: a project name has no capitals
+		// (two names that differ by case alone would be one folder on a
+		// disk that ignores case).
+		name = strings.ToLower(filepath.Base(path))
 	}
 	if err := config.ValidateProjectName(name); err != nil {
 		return "", err

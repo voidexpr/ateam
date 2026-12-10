@@ -97,7 +97,7 @@ func TestInitProject(t *testing.T) {
 
 func TestInitProjectDefaultsNameAndRoles(t *testing.T) {
 	home := makeHome(t)
-	projectPath := filepath.Join(resolvedTempDir(t), "svc-api")
+	projectPath := filepath.Join(resolvedTempDir(t), "Svc-API")
 	if err := os.MkdirAll(projectPath, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestInitProjectDefaultsNameAndRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.ProjectName(filepath.Join(projectPath, DirName)) != "svc-api" {
-		t.Error("name must default to the directory name")
+		t.Error("name must default to the directory name, in lowercase")
 	}
 	data, _ := os.ReadFile(filepath.Join(projectPath, DirName, ConfigFile))
 	if !strings.Contains(string(data), `role "code.bugs"`) || !strings.Contains(string(data), `status = "on"`) {
