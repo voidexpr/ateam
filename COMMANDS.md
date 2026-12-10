@@ -403,17 +403,18 @@ ateam setup --refresh-models                  # fetch current prices and suggest
 
 **Price tables.** Prices and suggested models are embedded in the binary with a `pricing_as_of` date, refreshed at release time. `--refresh-models` fetches the current `defaults/ateam.hcl` from the ateam repository (`ATEAM_DEFAULTS_URL` overrides the source) and writes its pricing blocks into a marked section of `~/.ateam/ateam.hcl`, replaced in place on the next refresh. `ateam env` warns when the tables are older than 90 days.
 
-Why: the interactive Claude or Codex install carries hooks, plugins, MCP servers and notifications that are noise or interfere in an unattended run, and a separate directory keeps unattended sessions and history out of the interactive one. The choice is written as `config_dir` on the agent block of the chosen layer's `ateam.hcl` (derived agents inherit it through `base`); nothing is copied, `ateam login` creates the credentials. `ateam init` asks the same question the first time it creates `~/.ateam`, and takes `--agent-config` for scripts. An agent that already has a `config_dir` is reported and left alone.
+Why: the interactive Claude or Codex install carries hooks, plugins, MCP servers and notifications that are noise or interfere in an unattended run, and a separate directory keeps unattended sessions and history out of the interactive one. The choice is written as `config_dir` in the agent's `unattended` block, in the chosen layer's `ateam.hcl` (derived agents inherit it through `base`). In a terminal, setup then asks whether `ateam chat`, `shell` and `run` use it too (the `attended` block, default no: they keep the interactive install). Nothing is copied, `ateam login` creates the credentials. `ateam init` asks the same question the first time it creates `~/.ateam`, and takes `--agent-config` for scripts. An agent whose `unattended` block already has a `config_dir` is reported and left alone.
 
 ### `ateam login`
 
-Log into the agent CLI that unattended runs use, in the config directory they use. Works on any OS.
+Log into the agent CLI in the config directories ateam uses. Works on any OS.
 
 ```bash
-ateam login                        # the default profile's agent
+ateam login                        # the default profile's agent, each of its config dirs
 ateam login --profile codex
 ateam login --agent claude-isolated
-ateam login --dry-run              # show the command and env, run nothing
+ateam login --config-dir ~/.ateam/state/agents/claude_interactive   # that directory only
+ateam login --dry-run              # show the commands and env, run nothing
 ateam login -- --help              # pass args to the CLI's login command
 ```
 
@@ -421,13 +422,14 @@ ateam login -- --help              # pass args to the CLI's login command
 |------|-------------|
 | `--profile NAME` | Pick the agent through a profile (default: the project's default profile). Repeatable, as for a run |
 | `--agent NAME` | Pick an agent block directly, or on top of `--profile` |
+| `--config-dir PATH` | Log into this directory only |
 | `--dry-run` | Show what would be executed without running |
 
-The agent is chosen the way a run chooses it (`--profile`, with `--agent` on top when both are given; `--agent` alone; else `ateam.hcl`). Its `config_dir` is resolved like the runner does (`~` expanded, relative paths under `.ateam/` or `~/.ateam/`) and exported as `CLAUDE_CONFIG_DIR` (claude) or `CODEX_HOME` (codex); with no `config_dir`, the CLI's own default directory is used. The agent's `env` map is applied and the credential env vars that would shadow a stored login (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are removed, then `claude auth login` or `codex login` runs, followed by the CLI's auth status. The first line of output names the agent and what selected it, so re-login after an expiry needs no guessing.
+The agent is chosen the way a run chooses it (`--profile`, with `--agent` on top when both are given; `--agent` alone; else `ateam.hcl`). The `config_dir` of its `attended` and `unattended` blocks is resolved like the runner does (`~` expanded, relative paths under `.ateam/` or `~/.ateam/`) and exported as `CLAUDE_CONFIG_DIR` (claude) or `CODEX_HOME` (codex). Each distinct directory gets a login, in turn; two modes sharing one get one. With no `config_dir` in either block, the CLI's own default directory gets the login; once a block sets one, the CLI's own directory is left alone (it is the plain CLI's login). The agent's `env` map is applied and the credential env vars that would shadow a stored login (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are removed, then `claude auth login` or `codex login` runs, followed by the CLI's auth status. The first line of output names the agent and what selected it, so re-login after an expiry needs no guessing.
 
 ### `ateam claude`
 
-Run interactive claude inside a Docker container with the unattended agent's config directory. Only works on Linux inside a container; on the host use `ateam login`.
+Run interactive claude inside a Docker container with the agent's unattended config directory. Only works on Linux inside a container; on the host use `ateam login`.
 
 ```bash
 ateam claude                                       # default profile's agent config_dir
@@ -484,7 +486,8 @@ ateam shell [flags]                          # $SHELL
 - The flags are above every profile, the agent's own included: `--exclude PATH` closes a path a profile opens with `override include PATH`.
 - A flag against another flag on the same path is an error. A `PATH` is an exact path: `* ? [ ] { } \ $ !` are characters of a name, not a pattern.
 - `run`: the profile's `command` with the arguments after `--` appended. Without a saved command, the command is what follows `--`.
-- `chat`: starts the profile's agent, or the default agent, with your own agent configuration. Under a sandbox backend it adds the `agent/<type>` profile and turns Claude's own sandbox off for the launch.
+- `chat`: starts the profile's agent, or the default agent, with your own agent configuration, or the `config_dir` of the agent's `attended` block. Under a sandbox backend it adds the `agent/<type>` profile and turns Claude's own sandbox off for the launch. The attended block's `settings` and `sandbox` reach Claude through one `--settings`. See [CONFIG.md → Attended and unattended](CONFIG.md#attended-and-unattended).
+- `chat`, `run`, `shell`: the attended `config_dir` is exported (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), made when missing and opened in the sandbox; a different value from the environment is not used, and the launch says so. `ATEAM_MODE=attended` is set: ateam runs started inside use the attended block too.
 - `shell`: ignores the profile's `command` and agent.
 - The folder granted to the launch is the project root inside a project, else the current folder. It is writable when a rule says so: `sandbox/BACKEND/open` and `sandbox/BACKEND/project` (the project and git's configuration, the rest of the home closed) have `write_filter = "."`; `sandbox/BACKEND` (the closed starting point) and `sandbox/BACKEND/native` (the sandbox as it comes) grant nothing. BACKEND is `nono` or `ateam-fence`. Running in the home or `/` is refused under every profile.
 - Under a sandbox backend, ateam waits for the command and compares `.git/config` and `.git/hooks` afterwards: a change is listed and the launch exits with code 3.

@@ -43,7 +43,7 @@ func TestContextBlocksLayerAndInherit(t *testing.T) {
 agent "claude" {
   model = "claude-opus-5-5"
   outside_container {
-    config_dir = "~/shared"
+    max_budget_usd = "2.00"
   }
   inside_container {
     args_append = ["--home-extra"]
@@ -76,12 +76,12 @@ agent "own-args" {
 
 	claude := cfg.Agents["claude"]
 	out := cfg.ForContext(claude, false)
-	if out.ConfigDir != "~/shared" || out.Effort != "" || out.Env["FOO"] != "" {
-		t.Errorf("outside: config_dir %q effort %q env %v", out.ConfigDir, out.Effort, out.Env)
+	if out.MaxBudgetUSD != "2.00" || out.Effort != "" || out.Env["FOO"] != "" {
+		t.Errorf("outside: max_budget_usd %q effort %q env %v", out.MaxBudgetUSD, out.Effort, out.Env)
 	}
 	in := cfg.ForContext(claude, true)
-	if in.ConfigDir != "" || in.Effort != "low" || in.Env["FOO"] != "bar" || in.Model != "claude-opus-5-5" {
-		t.Errorf("inside: config_dir %q effort %q env %v model %q", in.ConfigDir, in.Effort, in.Env, in.Model)
+	if in.MaxBudgetUSD != "" || in.Effort != "low" || in.Env["FOO"] != "bar" || in.Model != "claude-opus-5-5" {
+		t.Errorf("inside: max_budget_usd %q effort %q env %v model %q", in.MaxBudgetUSD, in.Effort, in.Env, in.Model)
 	}
 	// additions accumulate in layer order after the agent's args
 	n := len(in.Args)
@@ -94,8 +94,8 @@ agent "own-args" {
 	if mine.Env["FOO"] != "baz" || mine.Effort != "low" || !slices.Equal(mine.Args[len(mine.Args)-3:], in.Args[n-3:]) {
 		t.Errorf("mine inside: env %v effort %q args %v", mine.Env, mine.Effort, mine.Args)
 	}
-	if mineOut := cfg.ForContext(cfg.Agents["mine"], false); mineOut.ConfigDir != "~/shared" {
-		t.Errorf("mine outside: config_dir %q", mineOut.ConfigDir)
+	if mineOut := cfg.ForContext(cfg.Agents["mine"], false); mineOut.MaxBudgetUSD != "2.00" {
+		t.Errorf("mine outside: max_budget_usd %q", mineOut.MaxBudgetUSD)
 	}
 	// an agent with its own args takes the base's scalars but not its additions
 	own := cfg.ForContext(cfg.Agents["own-args"], true)
@@ -104,8 +104,8 @@ agent "own-args" {
 	}
 
 	// provenance: each block attribute has its file and line
-	if src, ok := cfg.Source("agent.claude.outside_container.config_dir"); !ok || cfg.Where(src, nil) != homeFile+":5" {
-		t.Errorf("config_dir source: %+v", src)
+	if src, ok := cfg.Source("agent.claude.outside_container.max_budget_usd"); !ok || cfg.Where(src, nil) != homeFile+":5" {
+		t.Errorf("max_budget_usd source: %+v", src)
 	}
 	if src, ok := cfg.Source("agent.claude.inside_container.effort"); !ok || cfg.Where(src, nil) != projFile+":5" {
 		t.Errorf("effort source: %+v", src)
@@ -121,6 +121,55 @@ agent "own-args" {
 		if !slices.Contains(keys, want) {
 			t.Errorf("trace lacks %s: %v", want, keys)
 		}
+	}
+}
+
+// The mode block applies before the context block: a container's needs
+// win over the mode's (Claude's sandbox cannot run inside one).
+func TestModeBlocksOrder(t *testing.T) {
+	dir := writeLayer(t, t.TempDir(), `
+agent "m" {
+  base     = "claude"
+  sandbox  = "{\"agent\":1}"
+  settings = "{\"base\":1}"
+  unattended {
+    sandbox    = "{\"unattended\":1}"
+    config_dir = "~/unattended"
+  }
+  attended {
+    settings   = "{\"attended\":1}"
+    config_dir = "~/attended"
+  }
+}
+`)
+	cfg := Must(Load([]string{dir}))
+	ac := cfg.Agents["m"]
+	for _, tc := range []struct {
+		mode                      string
+		inside                    bool
+		sandbox, settings, config string
+	}{
+		{ModeUnattended, false, `{"unattended":1}`, `{"base":1}`, "~/unattended"},
+		{ModeUnattended, true, "", `{"base":1}`, "~/unattended"},
+		{ModeAttended, false, "", `{"attended":1}`, "~/attended"},
+		{"", false, `{"agent":1}`, `{"base":1}`, ""},
+	} {
+		run := cfg.AgentForRun(nil, &ac, tc.inside, tc.mode)
+		if run.Sandbox != tc.sandbox || run.Settings != tc.settings || run.ConfigDir != tc.config || run.Mode != tc.mode {
+			t.Errorf("%s inside=%v: sandbox %q settings %q config_dir %q mode %q", tc.mode, tc.inside, run.Sandbox, run.Settings, run.ConfigDir, run.Mode)
+		}
+	}
+	// The attended block of the built-in claude turns ateam's sandbox off.
+	builtin := cfg.Agents["claude"]
+	if run := cfg.AgentForRun(nil, &builtin, false, ModeAttended); run.Sandbox != "" {
+		t.Errorf("ateam chat must get no sandbox settings of ateam's: %q", run.Sandbox)
+	}
+	if run := cfg.AgentForRun(nil, &builtin, false, ModeUnattended); run.Sandbox == "" {
+		t.Error("unattended runs keep the built-in sandbox")
+	}
+	run := cfg.AgentForRun(nil, &ac, false, ModeAttended)
+	if src, ok := cfg.AttrSource(&run, "config_dir"); !ok || src.Value != "~/attended" {
+		t.Errorf("config_dir source: %+v", src)
 	}
 }
 
@@ -159,7 +208,7 @@ profile "mine" {
 
 	// the project layer overrides one pin of the built-in cheap profile
 	prof, ac, _ := Must3(cfg.ResolveProfile("cheap"))
-	run := cfg.AgentForRun(prof, ac, false)
+	run := cfg.AgentForRun(prof, ac, false, ModeUnattended)
 	if run.Model != "claude-haiku-5-5" || run.MaxBudgetUSD != "0.50" || ac.Model != "" {
 		t.Errorf("cheap: run model %q budget %q, agent model %q", run.Model, run.MaxBudgetUSD, ac.Model)
 	}
@@ -176,7 +225,7 @@ profile "mine" {
 
 	// a new profile pins effort and budget only; the model stays unpinned
 	prof, ac, _ = Must3(cfg.ResolveProfile("mine"))
-	run = cfg.AgentForRun(prof, ac, false)
+	run = cfg.AgentForRun(prof, ac, false, ModeUnattended)
 	if run.Effort != "max" || run.MaxBudgetUSD != "1.00" || run.Model != "" {
 		t.Errorf("mine: %+v", run)
 	}

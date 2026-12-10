@@ -111,12 +111,12 @@ func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.Profil
 	name, shorthand := strings.CutPrefix(profile, agentLabelPrefix)
 	if !shorthand {
 		if prof, ac, cc, _, err := resolveRunProfile(rtCfg, name, noRules); err == nil {
-			run := rtCfg.AgentForRun(prof, ac, runInsideContainer(cc))
+			run := rtCfg.AgentForRun(prof, ac, runInsideContainer(cc), runMode())
 			return prof, &run
 		}
 	}
 	if ac, ok := rtCfg.Agents[name]; ok {
-		run := rtCfg.AgentForRun(nil, &ac, runInsideContainer(nil))
+		run := rtCfg.AgentForRun(nil, &ac, runInsideContainer(nil), runMode())
 		return nil, &run
 	}
 	return nil, nil
@@ -129,6 +129,15 @@ func resolveProfileAgent(rtCfg *runtime.Config, profile string) (*runtime.Profil
 // "inside" is never true for a container that is not launched.
 func runInsideContainer(cc *runtime.ContainerConfig) bool {
 	return container.IsInContainer() || cc.Launches()
+}
+
+// runMode is the mode of an agent run: attended when ateam runs inside an
+// attended launch (ateam exec typed in a chat), else unattended.
+func runMode() string {
+	if os.Getenv(runtime.ModeEnv) == runtime.ModeAttended {
+		return runtime.ModeAttended
+	}
+	return runtime.ModeUnattended
 }
 
 // buildArgPrompt picks the Prompt implementation for an

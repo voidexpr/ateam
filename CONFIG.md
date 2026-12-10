@@ -368,23 +368,46 @@ agent "claude" {
     args_append = ["--dangerously-skip-permissions"]
     sandbox     = ""
   }
+
+  attended {
+    sandbox = ""
+  }
 }
 
 agent "claude-isolated" {
-  base       = "claude"
-  config_dir = ".claude"
-}
-```
-
-An `inside_container` block holds the attributes that replace the agent's when the run is inside a container, because ateam itself runs in one or because the profile launches one; `outside_container` is its host-side twin. Both accept `args`, `args_prepend` / `args_append`, `env`, `sandbox`, `config_dir`, `model`, `effort` and `max_budget_usd`. A block's `args_append` adds to the agent's args, so the built-in `claude` runs with `--dangerously-skip-permissions` and no sandbox inside a container, and with its sandbox on the host. Derived agents inherit the blocks attribute by attribute (an agent with its own `args` does not take the base's block additions), layers add to them, and `ateam env --trace agent.claude.inside_container` lists them. A home layer that wants a shared login directory on the host only writes:
-
-```hcl
-agent "claude" {
-  outside_container {
-    config_dir = "~/.ateam/state/agents/claude_shared"
+  base = "claude"
+  unattended {
+    config_dir = ".claude"
   }
 }
 ```
+
+An `inside_container` block holds the attributes that replace the agent's when the run is inside a container, because ateam itself runs in one or because the profile launches one; `outside_container` is its host-side twin. Both accept `args`, `args_prepend` / `args_append`, `env`, `sandbox`, `settings`, `model`, `effort` and `max_budget_usd`. A block's `args_append` adds to the agent's args, so the built-in `claude` runs with `--dangerously-skip-permissions` and no sandbox inside a container, and with its sandbox on the host. Derived agents inherit the blocks attribute by attribute (an agent with its own `args` does not take the base's block additions), layers add to them, and `ateam env --trace agent.claude.inside_container` lists them.
+
+#### Attended and unattended
+
+An `attended` block applies to `ateam chat`, `shell` and `run`, and to the runs ateam starts inside them (`ateam exec` typed in a chat: the launch sets `ATEAM_MODE=attended` for its command). An `unattended` block applies to `exec`, `parallel`, `report`, `review`, `verify`, `code` and `run-all`. Each accepts three attributes:
+
+| Attribute | What it does |
+|---|---|
+| `config_dir` | The agent CLI's own directory: `CLAUDE_CONFIG_DIR` (claude) or `CODEX_HOME` (codex). Relative paths resolve from `.ateam/` (else `~/.ateam/state/`); `~` expands. Allowed only here: on the agent or in a context block it is a load error that prints the block to write. Without it the CLI's own directory (`~/.claude`, `~/.codex`) is used, and a `CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the environment passes through |
+| `sandbox` | As on the agent: Claude's own sandbox settings, with ateam's paths merged in. The built-in `claude` sets `attended { sandbox = "" }`: `ateam chat` runs Claude with your own settings, a sandbox profile being the boundary |
+| `settings` | As on the agent: Claude's settings, plain JSON |
+
+Order, last wins, attribute by attribute: the agent, its `attended` or `unattended` block, its `inside_container` or `outside_container` block (a container's needs win: Claude's sandbox cannot run inside one), then what ateam forces (Claude's sandbox off in a container or a sandbox backend). Derived agents inherit the blocks attribute by attribute, as the context blocks.
+
+Two config directories, one per mode, each with its own login (`ateam login` logs into both):
+
+```hcl
+agent "claude" {
+  attended   { config_dir = "~/.ateam/state/agents/claude_interactive" }
+  unattended { config_dir = "~/.ateam/state/agents/claude_unattended" }
+}
+```
+
+When a mode sets `config_dir` and the environment names another directory, the launch says once that the environment's is not used.
+
+`settings` (Claude only; on a Codex agent it is a load error) is JSON passed through `--settings`. ateam merges it under the sandbox settings and its paths: objects key by key, lists as a union, any other value from the sandbox settings. `chat` passes it inline; unattended runs write it to the run's settings file. Claude adds what this layer gives to its own settings files, so a list here cannot remove an entry of `~/.claude/settings.json`.
 
 Pin the model and effort with the `model` and `effort` attributes, on a profile or on an agent, never with `--model` inside `args`: attributes can be overridden one at a time by a nearer layer, and `ateam env` can report which file set them. A profile's pins win over the agent's. A `--model`, `-m`, `--effort` or `model_reasoning_effort` token inside `args` or a profile's `agent_extra_args` draws a warning.
 
@@ -521,13 +544,13 @@ Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). 
 |---|---|---|
 | `agent.args` | `ateam.hcl` | Yes |
 | `agent.env` values | `ateam.hcl` | Yes |
-| `agent.config_dir` | `ateam.hcl` | Yes |
+| `agent.attended` / `unattended` `config_dir` | `ateam.hcl` | Yes |
 | `profile.agent_extra_args` | `ateam.hcl` | Yes |
 | `profile.container_extra_args` | `ateam.hcl` | Yes (via Docker ExtraArgs) |
 | Docker `ContainerName` | Computed at build time | Yes |
 | Docker `ExtraVolumes` | `ateam.hcl` container config | Yes |
 | Docker `Env` values | `ateam.hcl` `[container-extra]` | Yes |
-| `agent.inside_container` / `outside_container` args and `config_dir` | `ateam.hcl` | Yes |
+| `agent.inside_container` / `outside_container` args | `ateam.hcl` | Yes |
 | docker-exec `docker_container` | `ateam.hcl` | Yes |
 | docker-exec `WorkDir` | Computed from project paths | Yes |
 
@@ -555,8 +578,10 @@ Per-role Claude config directory:
 
 ```hcl
 agent "claude-isolated" {
-  base       = "claude"
-  config_dir = "state/agents/claude-{{ROLE}}"
+  base = "claude"
+  unattended {
+    config_dir = "state/agents/claude-{{ROLE}}"
+  }
 }
 ```
 
@@ -611,14 +636,13 @@ Five container types are supported: `none`, `docker` (one-shot), `docker-exec` (
 
 ```hcl
 container "docker" {
-  type                = "docker"
-  dockerfile          = "Dockerfile"
-  mount_claude_config = true     # mount ~/.claude/.credentials.json read-only (OAuth)
-  forward_env         = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+  type        = "docker"
+  dockerfile  = "Dockerfile"
+  forward_env = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
 }
 ```
 
-`mount_claude_config = true` bind-mounts the host's `~/.claude/.credentials.json` into the container as read-only — required for OAuth-token auth that needs the credential store. Stateless API-key auth (`docker-api` profile) does not need it. See [ISOLATION.md](ISOLATION.md) for the full mount layout.
+A container gets no login of the host: the agent authenticates with the token `forward_env` passes (`ateam secret CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`). `mount_claude_config`, which mounted `~/.claude/.credentials.json`, is gone. See [ISOLATION.md](ISOLATION.md) for the full mount layout.
 
 `docker-exec` runs agents inside a long-lived user-managed container (docker-compose service, devcontainer, manually started, etc.). The container name resolves from `--container-name` flag → `ateam secret CONTAINER_NAME --scope project` → `CONTAINER_NAME` env var → the `docker_container` field. A built-in `docker-exec` profile uses `{{CONTAINER_NAME}}` for secret-based resolution.
 

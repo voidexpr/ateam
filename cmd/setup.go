@@ -11,6 +11,7 @@ import (
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/display"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -51,8 +52,10 @@ Choices, per agent CLI found on PATH:
   project  <project>/.ateam/agents/<agent>: this project only
   none     inherit the interactive install (~/.claude, ~/.codex)
 
-The choice is written as config_dir on the agent block of the chosen
-layer's ateam.hcl. Without a terminal, pass --agent-config.
+The choice is written as config_dir in the agent's unattended block, in
+the chosen layer's ateam.hcl. In a terminal, setup then asks whether
+ateam chat, shell and run use it too (the attended block); by default they
+keep the interactive install. Without a terminal, pass --agent-config.
 
 Model pin (--model): propose a model for unattended runs. With nothing
 pinned the agent CLI picks its own default, often the top model; the
@@ -133,10 +136,9 @@ func setupAgentConfigDirs(env *root.ResolvedEnv, choice string, agents []string,
 		if !ok {
 			return fmt.Errorf("unknown agent %q (expected claude or codex)", agentType)
 		}
-		if ac.ConfigDir != "" {
-			src, _ := env.Runtime.Source("agent." + agentType + ".config_dir")
+		if src, set := env.Runtime.Source("agent." + agentType + "." + runtime.ModeUnattended + ".config_dir"); set {
 			fmt.Printf("%s: config_dir already set to %s (%s); log into it with 'ateam login --agent %s'\n",
-				agentType, ac.ConfigDir, display.TildeHome(src.Layer), agentType)
+				agentType, ac.Unattended.ConfigDir, display.TildeHome(src.Layer), agentType)
 			continue
 		}
 		pick := choice
@@ -155,13 +157,30 @@ func setupAgentConfigDirs(env *root.ResolvedEnv, choice string, agents []string,
 		if err != nil {
 			return err
 		}
-		if err := applyAgentConfig(file, agentType, value); err != nil {
+		attended := interactive && promptAttendedToo(agentType, value)
+		if err := applyAgentConfig(file, agentType, value, attended); err != nil {
 			return err
 		}
-		fmt.Printf("%s: config_dir = %q written to %s (%s)\n", agentType, value, display.TildeHome(file), display.TildeHome(dir))
+		modes := runtime.ModeUnattended
+		if attended {
+			modes = runtime.ModeAttended + " and " + runtime.ModeUnattended
+		}
+		fmt.Printf("%s: config_dir = %q (%s) written to %s (%s)\n", agentType, value, modes, display.TildeHome(file), display.TildeHome(dir))
 		fmt.Printf("  next: ateam login --agent %s\n", agentType)
 	}
 	return nil
+}
+
+// promptAttendedToo asks whether ateam chat, shell and run use the
+// unattended config dir too. Default no: they keep the interactive install.
+func promptAttendedToo(agentType, value string) bool {
+	fmt.Fprintf(os.Stderr, "Should ateam chat, shell and run use %s too? One login then serves both. [y/N] ", value)
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		return false
+	}
+	answer := strings.ToLower(strings.TrimSpace(scanner.Text()))
+	return answer == "y" || answer == "yes"
 }
 
 // agentCLIsOnPath lists the agent types whose CLI is installed, in a fixed order.
@@ -194,16 +213,23 @@ func agentConfigPlan(env *root.ResolvedEnv, agentType, choice string) (file, val
 	return "", "", "", fmt.Errorf("unknown choice %q", choice)
 }
 
-// applyAgentConfig appends an agent block setting config_dir to file.
+// applyAgentConfig appends an agent block setting config_dir in its
+// unattended block, and in its attended block too when attended, to file.
 // A second block with the same name merges per attribute, so appending is
 // safe whatever the file already holds.
-func applyAgentConfig(file, agentType, value string) error {
+func applyAgentConfig(file, agentType, value string, attended bool) error {
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return fmt.Errorf("cannot open %s: %w", file, err)
 	}
 	defer f.Close()
-	_, err = fmt.Fprintf(f, "\n// Added by ateam setup: unattended %s runs keep their config and\n// credentials here instead of the interactive install. Log into it with:\n//   ateam login --agent %s\nagent %q {\n  config_dir = %q\n}\n", agentType, agentType, agentType, value)
+	block := fmt.Sprintf("  %s {\n    config_dir = %q\n  }\n", runtime.ModeUnattended, value)
+	who := "unattended " + agentType + " runs keep"
+	if attended {
+		block = fmt.Sprintf("  %s {\n    config_dir = %q\n  }\n", runtime.ModeAttended, value) + block
+		who = agentType + " runs and ateam chat keep"
+	}
+	_, err = fmt.Fprintf(f, "\n// Added by ateam setup: %s their config and\n// credentials here instead of the interactive install. Log into it with:\n//   ateam login --agent %s\nagent %q {\n%s}\n", who, agentType, agentType, block)
 	return err
 }
 

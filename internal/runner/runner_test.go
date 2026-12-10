@@ -801,3 +801,42 @@ func TestSandboxOffArgs(t *testing.T) {
 		})
 	}
 }
+
+// The agent's plain settings are the base: the sandbox settings and their
+// paths merge over them (lists as a union), or Claude's sandbox is turned
+// off when there are none and the boundary is outside the agent.
+func TestRenderSettingsWithAgentSettings(t *testing.T) {
+	r := &AgentExecutor{Sandbox: SandboxConfig{
+		Settings:      `{"sandbox":{"enabled":true},"permissions":{"additionalDirectories":["/base"]}}`,
+		AgentSettings: `{"model":"sonnet","sandbox":{"enabled":false},"permissions":{"additionalDirectories":["/mine"]}}`,
+	}}
+	data, err := r.RenderSettings("/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	dirs := got["permissions"].(map[string]any)["additionalDirectories"].([]any)
+	if got["model"] != "sonnet" || got["sandbox"].(map[string]any)["enabled"] != true || len(dirs) != 3 {
+		t.Errorf("merged settings = %s", data)
+	}
+
+	r.Sandbox.Settings = ""
+	data, err = r.RenderLaunchSettings("/work", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["model"] != "sonnet" || got["sandbox"].(map[string]any)["enabled"] != false {
+		t.Errorf("sandbox off over the agent's settings = %s", data)
+	}
+
+	r.Sandbox.AgentSettings = ""
+	if data, err := r.RenderLaunchSettings("/work", true); data != nil || err != nil {
+		t.Errorf("no settings at all: %s, %v", data, err)
+	}
+}

@@ -323,7 +323,7 @@ func TestCheapProfiles(t *testing.T) {
 		if prof.Agent != tt.agent || len(prof.AgentExtraArgs) != 0 {
 			t.Errorf("profile %q: got agent %q extra args %v, want agent %q and no extra args", tt.profile, prof.Agent, prof.AgentExtraArgs, tt.agent)
 		}
-		run := cfg.AgentForRun(prof, ac, false)
+		run := cfg.AgentForRun(prof, ac, false, ModeUnattended)
 		if run.Command != "claude" || run.Model != tt.model || run.MaxBudgetUSD != tt.budget {
 			t.Errorf("profile %q agent: got command=%q model=%q budget=%q", tt.profile, run.Command, run.Model, run.MaxBudgetUSD)
 		}
@@ -992,8 +992,11 @@ func TestConfigDir(t *testing.T) {
 	}
 
 	ac := cfg.Agents["claude-isolated"]
-	if ac.ConfigDir != ".claude" {
-		t.Errorf("expected config_dir '.claude', got %q", ac.ConfigDir)
+	if got := cfg.ForMode(ac, ModeUnattended).ConfigDir; got != ".claude" {
+		t.Errorf("expected unattended config_dir '.claude', got %q", got)
+	}
+	if got := cfg.ForMode(ac, ModeAttended).ConfigDir; got != "" {
+		t.Errorf("ateam chat keeps the CLI's own config dir, got %q", got)
 	}
 	// Should inherit sandbox from claude base
 	if ac.Sandbox == "" {
@@ -1004,41 +1007,57 @@ func TestConfigDir(t *testing.T) {
 	}
 }
 
+// config_dir lives in the attended / unattended blocks, which a derived
+// agent inherits per attribute; anywhere else it is a load error that says
+// where it goes.
 func TestConfigDirInheritance(t *testing.T) {
-	dir := t.TempDir()
-
-	hcl := `
+	dir := writeLayer(t, t.TempDir(), `
 agent "parent" {
-  command    = "test"
-  config_dir = ".isolated"
+  command = "test"
+  unattended { config_dir = ".isolated" }
 }
 
 agent "child" {
   base = "parent"
+  attended { config_dir = ".chat" }
 }
 
 agent "child-override" {
-  base       = "parent"
-  config_dir = ".other"
+  base = "parent"
+  unattended { config_dir = ".other" }
 }
-`
-	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(hcl), 0644); err != nil {
-		t.Fatal(err)
-	}
-
+`)
 	cfg, err := Load([]string{dir})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-
 	child := cfg.Agents["child"]
-	if child.ConfigDir != ".isolated" {
-		t.Errorf("expected inherited config_dir '.isolated', got %q", child.ConfigDir)
+	if got := cfg.ForMode(child, ModeUnattended).ConfigDir; got != ".isolated" {
+		t.Errorf("expected inherited config_dir '.isolated', got %q", got)
+	}
+	if got := cfg.ForMode(child, ModeAttended).ConfigDir; got != ".chat" {
+		t.Errorf("expected attended config_dir '.chat', got %q", got)
+	}
+	if got := cfg.ForMode(cfg.Agents["child-override"], ModeUnattended).ConfigDir; got != ".other" {
+		t.Errorf("expected overridden config_dir '.other', got %q", got)
 	}
 
-	co := cfg.Agents["child-override"]
-	if co.ConfigDir != ".other" {
-		t.Errorf("expected overridden config_dir '.other', got %q", co.ConfigDir)
+	for name, hcl := range map[string]string{
+		"on the agent":           `agent "a" { config_dir = "x" }`,
+		"in a context block":     `agent "a" { inside_container { config_dir = "x" } }`,
+		"settings on codex":      `agent "a" { base = "codex" settings = "{}" }`,
+		"settings in codex mode": `agent "a" { base = "codex" attended { settings = "{}" } }`,
+	} {
+		if _, err := Load([]string{writeLayer(t, t.TempDir(), hcl)}); err == nil {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+	_, err = Load([]string{writeLayer(t, t.TempDir(), `agent "a" { config_dir = "~/x" }`)})
+	if err == nil || !strings.Contains(err.Error(), `unattended { config_dir = "~/x" }`) {
+		t.Errorf("the error must give the replacement: %v", err)
+	}
+	if _, err := Load([]string{writeLayer(t, t.TempDir(), `agent "a" { attended { model = "x" } }`)}); err == nil {
+		t.Error("a mode block takes config_dir, sandbox and settings only")
 	}
 }
 
@@ -1598,7 +1617,7 @@ func TestContainerPartialOverride(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	cc := cfg.Containers["docker"]
-	if cc.Type != "docker" || cc.Dockerfile != "Dockerfile" || !cc.MountClaudeConfig {
+	if cc.Type != "docker" || cc.Dockerfile != "Dockerfile" {
 		t.Errorf("built-in container attributes lost: %+v", cc)
 	}
 	if len(cc.ForwardEnv) != 1 || cc.ForwardEnv[0] != "ONLY_THIS" {

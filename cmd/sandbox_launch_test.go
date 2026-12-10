@@ -335,13 +335,13 @@ func TestPlanLaunchFence(t *testing.T) {
 		t.Fatalf("fence and nono must share one policy:\n%+v\n%+v", plan.policy, nono.policy)
 	}
 	configFile := filepath.Join(t.TempDir(), "fence.json")
-	argv, err := plan.wrapped(t.Context(), modeRun, configFile)
+	argv, err := plan.wrapped(t.Context(), configFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	self, _ := os.Executable()
 	trueBin, _ := exec.LookPath("true")
-	if want := []string{self, "fence-exec", "--settings", configFile, "--workdir", work, "--", trueBin}; !slices.Equal(argv, want) {
+	if want := []string{self, "fence-exec", "--settings", configFile, "--workdir", work, "--env", runtime.ModeEnv + "=" + runtime.ModeAttended, "--", trueBin}; !slices.Equal(argv, want) {
 		t.Errorf("argv = %v, want %v", argv, want)
 	}
 	data, err := os.ReadFile(configFile)
@@ -361,7 +361,7 @@ func TestPlanLaunchFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.wrapped(t.Context(), modeRun, filepath.Join(t.TempDir(), "go.json")); err != nil {
+	if _, err := plan.wrapped(t.Context(), filepath.Join(t.TempDir(), "go.json")); err != nil {
 		t.Errorf("dev/go must launch under fence: %v", err)
 	}
 
@@ -371,7 +371,7 @@ func TestPlanLaunchFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plan.wrapped(t.Context(), modeRun, filepath.Join(t.TempDir(), "write.json")); err != nil {
+	if _, err := plan.wrapped(t.Context(), filepath.Join(t.TempDir(), "write.json")); err != nil {
 		t.Errorf("a write inside an excluded folder must launch under fence on macOS: %v", err)
 	}
 }
@@ -388,7 +388,7 @@ func TestCheckFenceConfigRefusesWhatFenceNeverWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := filepath.Join(t.TempDir(), "fence.json")
-	_, err = plan.wrapped(t.Context(), modeRun, refused)
+	_, err = plan.wrapped(t.Context(), refused)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(home, ".gitconfig")) || !strings.Contains(err.Error(), "command line") {
 		t.Errorf("a write of ~/.gitconfig must be refused, naming the path and where it was asked: %v", err)
 	}
@@ -697,5 +697,70 @@ func TestResolveRunProfile(t *testing.T) {
 	}
 	if err := rejectRulesWithoutProfile("claude", noRules); err != nil {
 		t.Errorf("--agent without rule flags: %v", err)
+	}
+}
+
+// An attended launch takes the agent's attended block: its config dir is
+// named in the command's environment and opened in the sandbox, inside
+// ateam's own closed directory, and chat passes its settings, with
+// Claude's sandbox off where it cannot nest.
+func TestAttendedLaunch(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	home, layer := os.Getenv("HOME"), os.Getenv(runtime.HomeEnv)
+	if err := os.MkdirAll(layer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hcl := `agent "claude" {
+  attended {
+    config_dir = "~/.ateam/state/agents/claude_interactive"
+    settings   = "{\"model\":\"sonnet\"}"
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(layer, root.ConfigFile), []byte(hcl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, ".ateam", "state", "agents", "claude_interactive")
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project"}}
+
+	chat, err := planLaunch(f, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"CLAUDE_CONFIG_DIR=" + dir, runtime.ModeEnv + "=" + runtime.ModeAttended} {
+		if !slices.Contains(chat.env, want) {
+			t.Errorf("chat env %v lacks %s", chat.env, want)
+		}
+	}
+	if !slices.ContainsFunc(chat.policy.Write, func(r sandboxpolicy.Rule) bool { return r.Path == dir }) {
+		t.Errorf("the attended config dir is not writable: %v", chat.policy.Write)
+	}
+	if chat.settings != `{"model":"sonnet","sandbox":{"enabled":false}}` {
+		t.Errorf("chat settings = %s", chat.settings)
+	}
+	argv, err := chat.wrapped(t.Context(), filepath.Join(t.TempDir(), "fence.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.Index(argv, "--settings"); i < 0 || !slices.Contains(argv[i+1:], chat.settings) || !slices.Contains(argv, "CLAUDE_CONFIG_DIR="+dir) {
+		t.Errorf("chat argv = %v", argv)
+	}
+
+	run, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.settings != "" || !slices.Contains(run.env, "CLAUDE_CONFIG_DIR="+dir) {
+		t.Errorf("run: settings %q env %v", run.settings, run.env)
+	}
+
+	// No sandbox: Claude's own sandbox is not turned off, the settings stay.
+	plain, err := planLaunch(&launchFlags{}, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.settings != `{"model":"sonnet"}` {
+		t.Errorf("chat without a sandbox: settings %q", plain.settings)
 	}
 }

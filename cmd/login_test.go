@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/ateam/internal/config"
-	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
 )
@@ -28,13 +27,13 @@ func loadRuntimeWithOrg(t *testing.T, hcl string) (*runtime.Config, string) {
 func TestResolveLoginTargetPicksAgentLikeARun(t *testing.T) {
 	rtCfg, orgDir := loadRuntimeWithOrg(t, `
 agent "shared" {
-  base       = "claude"
-  config_dir = "agents/claude"
+  base = "claude"
+  unattended { config_dir = "agents/claude" }
 }
 
 agent "codex-home" {
-  base       = "codex"
-  config_dir = "~/codex-unattended"
+  base = "codex"
+  unattended { config_dir = "~/codex-unattended" }
 }
 
 profile "shared" {
@@ -47,7 +46,7 @@ profile "shared" {
 	}}
 
 	// Default: the project's default profile, config_dir anchored at the state dir.
-	got, err := resolveLoginTarget(env, rtCfg, "", "")
+	got, err := resolveLoginTarget(env, rtCfg, "", "", runtime.ModeUnattended)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +58,7 @@ profile "shared" {
 	}
 
 	// --agent wins and ~ expands.
-	got, err = resolveLoginTarget(env, rtCfg, "", "codex-home")
+	got, err = resolveLoginTarget(env, rtCfg, "", "codex-home", runtime.ModeUnattended)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +68,7 @@ profile "shared" {
 	}
 
 	// --profile naming an agent shorthand still resolves.
-	got, err = resolveLoginTarget(env, rtCfg, "codex-home", "")
+	got, err = resolveLoginTarget(env, rtCfg, "codex-home", "", runtime.ModeUnattended)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +77,7 @@ profile "shared" {
 	}
 
 	// No config_dir: the CLI's own default.
-	got, err = resolveLoginTarget(nil, rtCfg, "default", "")
+	got, err = resolveLoginTarget(nil, rtCfg, "default", "", runtime.ModeUnattended)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,44 +85,68 @@ profile "shared" {
 		t.Errorf("built-in default: got %+v", got)
 	}
 
-	if _, err := resolveLoginTarget(env, rtCfg, "", "nope"); err == nil {
+	if _, err := resolveLoginTarget(env, rtCfg, "", "nope", runtime.ModeUnattended); err == nil {
 		t.Error("unknown agent must error")
 	}
 	// --agent on top of --profile, and profiles composed, as for a run.
-	got, err = resolveLoginTarget(env, rtCfg, "shared", "codex-home")
+	got, err = resolveLoginTarget(env, rtCfg, "shared", "codex-home", runtime.ModeUnattended)
 	if err != nil || got.Agent.Name != "codex-home" {
 		t.Errorf("--profile with --agent: got %+v, %v", got.Agent, err)
 	}
-	if _, err := resolveLoginTarget(env, rtCfg, "codex-home", "shared"); err == nil {
+	if _, err := resolveLoginTarget(env, rtCfg, "codex-home", "shared", runtime.ModeUnattended); err == nil {
 		t.Error("--agent on top of a profile that is an agent name must be refused")
 	}
-	got, err = resolveLoginTarget(env, rtCfg, "default,shared", "")
+	got, err = resolveLoginTarget(env, rtCfg, "default,shared", "", runtime.ModeUnattended)
 	if err != nil || got.Agent.Name != "shared" {
 		t.Errorf("composed profiles: got %+v, %v", got.Agent, err)
 	}
 }
 
-func TestResolveLoginTargetAgentAppliesContextBlock(t *testing.T) {
-	if container.IsInContainer() {
-		t.Skip("asserts the outside_container block; running inside a container")
-	}
+// Each mode has its own config dir; login logs into each distinct one, and
+// leaves the CLI's own directory alone once a mode names one.
+func TestLoginTargetsPerMode(t *testing.T) {
 	rtCfg, orgDir := loadRuntimeWithOrg(t, `
-agent "ctx" {
+agent "two" {
   base = "claude"
-  outside_container {
-    config_dir = "agents/ctx-host"
-  }
+  attended   { config_dir = "agents/interactive" }
+  unattended { config_dir = "agents/unattended" }
+}
+agent "one" {
+  base = "claude"
+  attended   { config_dir = "agents/shared" }
+  unattended { config_dir = "agents/shared" }
+}
+agent "half" {
+  base = "claude"
+  unattended { config_dir = "agents/unattended" }
 }
 `)
 	env := &root.ResolvedEnv{HomeDir: orgDir, Layers: []string{orgDir}}
-
-	got, err := resolveLoginTarget(env, rtCfg, "", "ctx")
-	if err != nil {
-		t.Fatal(err)
+	state := filepath.Join(orgDir, "state", "agents")
+	for _, tc := range []struct {
+		agent string
+		want  []string
+	}{
+		{"two", []string{"interactive", "unattended"}},
+		{"one", []string{"shared"}},
+		{"half", []string{"unattended"}},
+		{"claude", []string{""}},
+	} {
+		targets, err := loginTargets(env, rtCfg, "", tc.agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, target := range targets {
+			got = append(got, strings.TrimPrefix(strings.TrimPrefix(target.ConfigDir, state), string(filepath.Separator)))
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: config dirs %v, want %v", tc.agent, got, tc.want)
+		}
 	}
-	want := filepath.Join(orgDir, "state", "agents", "ctx-host")
-	if got.ConfigDir != want || got.Agent.Context != "outside_container" {
-		t.Errorf("--agent: got ConfigDir %q context %q, want %q outside_container", got.ConfigDir, got.Agent.Context, want)
+	targets, _ := loginTargets(env, rtCfg, "", "one")
+	if len(targets) != 1 || strings.Join(targets[0].Modes, ",") != "attended,unattended" {
+		t.Errorf("one dir for both modes: %+v", targets)
 	}
 }
 

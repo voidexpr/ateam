@@ -88,7 +88,7 @@ profile "dev" {
 	if _, err := os.Stat(plan.broker.dir); err == nil {
 		t.Error("planning a launch created the broker's folder")
 	}
-	argv, err := plan.wrapped(t.Context(), modeRun, filepath.Join(t.TempDir(), "fence.json"))
+	argv, err := plan.wrapped(t.Context(), filepath.Join(t.TempDir(), "fence.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestBuiltinPsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	argv, err := direct.wrapped(t.Context(), modeRun, filepath.Join(t.TempDir(), "fence.json"))
+	argv, err := direct.wrapped(t.Context(), filepath.Join(t.TempDir(), "fence.json"))
 	if err != nil || !slices.Equal(argv[len(argv)-2:], []string{"ps", "aux"}) {
 		t.Errorf("the command line ends with %v, want ps aux: %v", argv[max(0, len(argv)-2):], err)
 	}

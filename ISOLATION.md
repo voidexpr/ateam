@@ -167,7 +167,8 @@ When something is refused inside the sandbox, nono names the path or host at the
 
 ### Attended launches: `chat`, `run`, `shell`
 
-- `chat` starts the profile's agent with your own agent configuration. The `agent/<type>` profile is added.
+- `chat` starts the profile's agent with your own agent configuration, or the `config_dir` of the agent's `attended` block (see [Separate config directory](#separate-config-directory-for-the-coding-agent)), opened in the sandbox. The `agent/<type>` profile is added. The attended block's `settings` reach Claude through `--settings`.
+- `chat`, `shell` and `run` set `ATEAM_MODE=attended` for their command: an ateam started inside (`ateam exec` typed in a chat) runs its agents attended too, with the same config directory.
 - Claude's own sandbox is turned off for the launch (it cannot nest inside another). Its permission prompts follow your own settings; add `-- --dangerously-skip-permissions` to skip them, since nono is the boundary.
 - ateam waits for the command and compares `.git/config` and `.git/hooks` afterwards, as a second check behind the read-only rule. A change is listed, the versions from before the run are kept, and the launch exits with code 3.
 - `docker` and `docker-exec` containers are not supported by these three commands yet.
@@ -431,18 +432,19 @@ Why:
 - Your interactive Claude likely has skills, plugins, custom logging, notifications. Some are helpful for unattended runs; many are noise or actively interfere.
 - Keeps interactive state (sessions, history, settings) separate from unattended state.
 
-`ateam setup` makes the choice for you (home-wide, per project, or none) and writes it; `ateam init` asks the same on first use. By hand (Claude example):
+Out of the box ateam uses the CLI's own directory (`~/.claude`, `~/.codex`) for everything. `config_dir` goes in the agent's `attended` block (`ateam chat`, `shell`, `run`, and what runs inside them) or `unattended` block (`exec`, `report`, `review`, `code`...), or both. `ateam setup` writes the unattended one for you (home-wide, per project, or none) and asks about the attended one; `ateam init` asks the same on first use. By hand (Claude example):
 
 ```hcl
 # ~/.ateam/ateam.hcl
 agent "claude" {
-  config_dir = "state/agents/claude"   # relative to ~/.ateam; instead of ~/.claude
+  unattended { config_dir = "~/.ateam/state/agents/claude_unattended" }
+  attended   { config_dir = "~/.ateam/state/agents/claude_interactive" }   # optional
 }
 ```
 
-The agent reads/writes `.credentials.json`, `.claude.json`, `settings.json` from that directory. For codex agents `config_dir` sets `CODEX_HOME` instead. See `agent.config_dir` in [CONFIG.md → Agents](CONFIG.md#agents) and [Template Variables](CONFIG.md#template-variables) (you can also use `{{ROLE}}` for per-role isolation).
+The agent reads/writes `.credentials.json`, `.claude.json`, `settings.json` from that directory. For codex agents `config_dir` sets `CODEX_HOME` instead. Under a sandbox backend the directory is opened writable, inside `~/.ateam` too. See [CONFIG.md → Attended and unattended](CONFIG.md#attended-and-unattended) and [Template Variables](CONFIG.md#template-variables) (you can also use `{{ROLE}}` for per-role isolation, unattended only).
 
-To authenticate that directory, run `ateam login` (optionally `--profile` / `--agent`): it resolves the agent's `config_dir`, strips the credential env vars that would shadow a stored login, and runs the CLI's own login command, then prints its auth status. Repeat it when the login expires; no need to remember which directory the unattended agent uses.
+To authenticate, run `ateam login` (optionally `--profile` / `--agent`): it logs into each distinct `config_dir` of the agent in turn, one login when both modes share one, the CLI's own directory when neither sets one. `--config-dir PATH` logs into that directory only. It strips the credential env vars that would shadow a stored login, runs the CLI's own login command, then prints its auth status. Repeat it when the login expires.
 
 For *containerized* shared agent configuration across multiple containers, see [Shared Linux agent config](#shared-linux-agent-config) below.
 
@@ -474,20 +476,19 @@ The default image creates an `agent` user matching your host UID so bind-mount f
 | Git root (or project source) | `/workspace` | `ro` for report/review, `rw` for code/run | Source code |
 | `.ateam/` | `/workspace/.ateam/` | `rw` | Agent state, logs, artifacts |
 | `~/.ateam/` | `/.ateam-home/` | `rw` | User config and state (`ATEAM_HOME` is set to it inside the container) |
-| `~/.claude/.credentials.json` | `/home/agent/.claude/.credentials.json` | `ro` | OAuth credentials (only with `mount_claude_config = true`) |
 | `/etc/localtime` | `/etc/localtime` | `ro` | Host timezone |
 
 When the project is in a subdirectory of the git root (e.g. `repo/myapp/`), the entire git root is mounted at `/workspace` and the working directory is set to `/workspace/myapp`.
 
 ### Built-in profiles
 
-| Profile | Auth method | Credentials mounted? | Cost model |
-|---------|-------------|---------------------|------------|
-| `docker` | OAuth token (default) | Yes (`.credentials.json`, read-only) | Subscription |
-| `docker-oauth` | OAuth token | Yes (`.credentials.json`, read-only) | Subscription |
-| `docker-api` | API key only | No | Pay-per-use |
+| Profile | Auth method | Cost model |
+|---------|-------------|------------|
+| `docker` | `CLAUDE_CODE_OAUTH_TOKEN` (default) or `ANTHROPIC_API_KEY` | Subscription |
+| `docker-oauth` | Same as `docker` | Subscription |
+| `docker-api` | `ANTHROPIC_API_KEY` only | Pay-per-use |
 
-The `docker` profile mounts only `~/.claude/.credentials.json` read-only — no other files from `~/.claude/` are exposed. Use `--profile docker-api` for stateless API-key auth with no host mounts.
+No credentials file of the host is mounted: a container authenticates with the token `ateam secret` stores (`claude setup-token` makes one). Set it once; every container run gets it.
 
 If you have an existing long-lived container (e.g. a docker-compose service or devcontainer), prefer [③ Docker exec](#-docker--exec-into-existing-container---profile-docker-exec) — it avoids the rebuild-per-run cost.
 

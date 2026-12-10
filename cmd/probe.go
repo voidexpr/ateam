@@ -449,7 +449,7 @@ func probeCommand(plan *launchPlan, payload probePayload) ([]string, error) {
 	// to fix.
 	plan.silent = true
 	profileFile, _ := launchFiles(plan.ateamHome)
-	return plan.wrapped(context.Background(), modeRun, profileFile)
+	return plan.wrapped(context.Background(), profileFile)
 }
 
 func probeInSandbox(plan *launchPlan, payload probePayload) error {

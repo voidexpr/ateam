@@ -126,10 +126,11 @@ type AgentConfig struct {
 	TmuxHeight       int               // codex-tmux pane height
 	Env              map[string]string // env vars to set (empty string = unset from parent)
 	Sandbox          string            // inline JSON settings template
+	Settings         string            // claude: plain settings JSON, passed under the sandbox settings
 	RWPaths          []string          // additional read-write paths merged into sandbox allowWrite
 	ROPaths          []string          // additional read-only paths merged into sandbox additionalDirectories
 	DeniedPaths      []string          // paths merged into sandbox denyWrite
-	ConfigDir        string            // sets CLAUDE_CONFIG_DIR; relative paths resolve from .ateam/, absolute used as-is
+	ConfigDir        string            // sets CLAUDE_CONFIG_DIR; only from an attended / unattended block; relative paths resolve from .ateam/
 	Pricing          *AgentPricing     // cost estimation config (nil = no pricing)
 	RequiredEnv      []string          // env var names that must be set; "A|B" means at least one of A or B
 	ModelPattern     string            // regexp a model id must match when it is not in the pricing table; empty = no check
@@ -142,6 +143,14 @@ type AgentConfig struct {
 	InsideContainer  AgentOverlay
 	OutsideContainer AgentOverlay
 	Context          string // "inside_container" or "outside_container" once ForContext applied a block; "" before
+
+	// Attended / Unattended hold the attributes for an attended launch
+	// (ateam chat, shell, run, and what runs inside them) or an unattended
+	// run: config_dir, sandbox, settings. ForMode applies one, before the
+	// context block, and records which in Mode.
+	Attended   AgentOverlay
+	Unattended AgentOverlay
+	Mode       string // ModeAttended or ModeUnattended once ForMode applied a block; "" before
 }
 
 // AgentOverlay is the body of an inside_container / outside_container
@@ -153,6 +162,7 @@ type AgentOverlay struct {
 	ArgsAppend   []string
 	Env          map[string]string
 	Sandbox      string
+	Settings     string
 	ConfigDir    string
 	Model        string
 	Effort       string
@@ -225,17 +235,16 @@ func (c *ContainerConfig) RunsOnHost() bool {
 }
 
 type ContainerConfig struct {
-	Name              string
-	Type              string   // "none", "docker", "docker-exec", "nono", "ateam-fence"
-	Dockerfile        string   // docker: relative to .ateam/ dir
-	DockerContainer   string   // docker-exec: name of user-managed container
-	ExecTemplate      string   // docker-exec: custom exec command (default: "docker exec {{CONTAINER}} {{CMD}}")
-	ForwardEnv        []string // env var names to forward from host into container
-	ExtraVolumes      []string // additional volume mounts, e.g. "../data:/data:ro"
-	Precheck          []string // docker/docker-exec: precheck command, e.g. ["sh", "precheck.sh"] or ["make", "restart"]
-	CopyAteam         bool     // docker-exec: copy ateam binary into container via docker cp
-	MountClaudeConfig bool     // docker: mount host ~/.claude/ read-only into container (needed for OAuth tokens)
-	Strict            bool     // ateam-fence: a rule the backend does not enforce here is an error, not a warning
+	Name            string
+	Type            string   // "none", "docker", "docker-exec", "nono", "ateam-fence"
+	Dockerfile      string   // docker: relative to .ateam/ dir
+	DockerContainer string   // docker-exec: name of user-managed container
+	ExecTemplate    string   // docker-exec: custom exec command (default: "docker exec {{CONTAINER}} {{CMD}}")
+	ForwardEnv      []string // env var names to forward from host into container
+	ExtraVolumes    []string // additional volume mounts, e.g. "../data:/data:ro"
+	Precheck        []string // docker/docker-exec: precheck command, e.g. ["sh", "precheck.sh"] or ["make", "restart"]
+	CopyAteam       bool     // docker-exec: copy ateam binary into container via docker cp
+	Strict          bool     // ateam-fence: a rule the backend does not enforce here is an error, not a warning
 }
 
 type ProfileConfig struct {
@@ -397,10 +406,11 @@ type hclAgent struct {
 	TmuxHeight       int               `hcl:"tmux_height,optional"`
 	Env              map[string]string `hcl:"env,optional"`
 	Sandbox          string            `hcl:"sandbox,optional"`
+	Settings         string            `hcl:"settings,optional"`
 	RWPaths          []string          `hcl:"rw_paths,optional"`
 	ROPaths          []string          `hcl:"ro_paths,optional"`
 	DeniedPaths      []string          `hcl:"denied_paths,optional"`
-	ConfigDir        string            `hcl:"config_dir,optional"`
+	ConfigDir        string            `hcl:"config_dir,optional"` // refused at load: config_dir is a mode block's
 	RequiredEnv      []string          `hcl:"required_env,optional"`
 	ModelPattern     string            `hcl:"model_pattern,optional"`
 	ModelDocs        string            `hcl:"model_docs,optional"`
@@ -409,6 +419,17 @@ type hclAgent struct {
 	Pricing          []hclPricing      `hcl:"pricing,block"`
 	InsideContainer  []hclOverlay      `hcl:"inside_container,block"`
 	OutsideContainer []hclOverlay      `hcl:"outside_container,block"`
+	Attended         []hclModeBlock    `hcl:"attended,block"`
+	Unattended       []hclModeBlock    `hcl:"unattended,block"`
+}
+
+// hclModeBlock is an attended / unattended block: only these three
+// attributes differ by mode, so any other is a decode error.
+type hclModeBlock struct {
+	Body      hcl.Body `hcl:",body"`
+	ConfigDir string   `hcl:"config_dir,optional"`
+	Sandbox   string   `hcl:"sandbox,optional"`
+	Settings  string   `hcl:"settings,optional"`
 }
 
 // hclOverlay is an inside_container / outside_container block.
@@ -419,7 +440,8 @@ type hclOverlay struct {
 	ArgsAppend   []string          `hcl:"args_append,optional"`
 	Env          map[string]string `hcl:"env,optional"`
 	Sandbox      string            `hcl:"sandbox,optional"`
-	ConfigDir    string            `hcl:"config_dir,optional"`
+	Settings     string            `hcl:"settings,optional"`
+	ConfigDir    string            `hcl:"config_dir,optional"` // refused at load in a context block
 	Model        string            `hcl:"model,optional"`
 	Effort       string            `hcl:"effort,optional"`
 	MaxBudgetUSD string            `hcl:"max_budget_usd,optional"`
@@ -439,19 +461,18 @@ type hclModel struct {
 }
 
 type hclContainer struct {
-	DefRange          hcl.Range `hcl:",def_range"`
-	Name              string    `hcl:"name,label"`
-	Body              hcl.Body  `hcl:",body"`
-	Type              string    `hcl:"type,optional"`
-	Dockerfile        string    `hcl:"dockerfile,optional"`
-	DockerContainer   string    `hcl:"docker_container,optional"`
-	ExecTemplate      string    `hcl:"exec,optional"`
-	ForwardEnv        []string  `hcl:"forward_env,optional"`
-	ExtraVolumes      []string  `hcl:"extra_volumes,optional"`
-	Precheck          []string  `hcl:"precheck,optional"`
-	CopyAteam         bool      `hcl:"copy_ateam,optional"`
-	MountClaudeConfig bool      `hcl:"mount_claude_config,optional"`
-	Strict            bool      `hcl:"strict,optional"`
+	DefRange        hcl.Range `hcl:",def_range"`
+	Name            string    `hcl:"name,label"`
+	Body            hcl.Body  `hcl:",body"`
+	Type            string    `hcl:"type,optional"`
+	Dockerfile      string    `hcl:"dockerfile,optional"`
+	DockerContainer string    `hcl:"docker_container,optional"`
+	ExecTemplate    string    `hcl:"exec,optional"`
+	ForwardEnv      []string  `hcl:"forward_env,optional"`
+	ExtraVolumes    []string  `hcl:"extra_volumes,optional"`
+	Precheck        []string  `hcl:"precheck,optional"`
+	CopyAteam       bool      `hcl:"copy_ateam,optional"`
+	Strict          bool      `hcl:"strict,optional"`
 }
 
 // hclFilter is a named filter: its rules inline, or the file holding them
@@ -575,6 +596,9 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.resolveInheritance(); err != nil {
 		return nil, err
 	}
+	if err := cfg.validateAgentModes(); err != nil {
+		return nil, err
+	}
 	if err := cfg.validateModelPatterns(); err != nil {
 		return nil, err
 	}
@@ -641,7 +665,7 @@ func (c *Config) resolveInheritance() error {
 		}
 		childKey := "agent." + name + "."
 		_, childSetArgs := c.Sources[childKey+"args"]
-		for _, side := range contextSides {
+		for _, side := range overlaySides {
 			o := overlayOf(&ac, side)
 			o.ArgsPrepend, o.ArgsAppend = c.additions(childKey + side + "args")
 		}
@@ -656,7 +680,7 @@ func (c *Config) resolveInheritance() error {
 			baseKey := "agent." + ac.Base + "."
 			baseLabel := fmt.Sprintf("agent %q (base)", ac.Base)
 			for _, attr := range agentAttrNames(agentSchema) {
-				if attr == "base" || attr == "env" || IsListAddition(attr) || isContextSide(attr) {
+				if attr == "base" || attr == "env" || IsListAddition(attr) || isOverlayBlock(attr) {
 					continue
 				}
 				if _, set := c.Sources[childKey+attr]; set {
@@ -676,7 +700,7 @@ func (c *Config) resolveInheritance() error {
 				c.setEnvKey(&ac, k, v)
 				c.inherit(childKey+"env."+k, baseLabel, v, from)
 			}
-			for _, side := range contextSides {
+			for _, side := range overlaySides {
 				c.inheritOverlay(childKey+side, baseKey+side, baseLabel, overlayOf(&ac, side), overlayOf(&base, side), childSetArgs)
 			}
 		}
@@ -871,6 +895,9 @@ func copyAgentAttr(dst, src *AgentConfig, attr string) string {
 	case "sandbox":
 		dst.Sandbox = src.Sandbox
 		return src.Sandbox
+	case "settings":
+		dst.Settings = src.Settings
+		return src.Settings
 	case "rw_paths":
 		dst.RWPaths = src.RWPaths
 		return renderList(src.RWPaths)
@@ -1040,6 +1067,7 @@ func agentFromHCL(a hclAgent) AgentConfig {
 		TmuxHeight:       a.TmuxHeight,
 		Env:              a.Env,
 		Sandbox:          a.Sandbox,
+		Settings:         a.Settings,
 		RWPaths:          a.RWPaths,
 		ROPaths:          a.ROPaths,
 		DeniedPaths:      a.DeniedPaths,
@@ -1085,6 +1113,15 @@ func (c *Config) mergeAgent(a hclAgent, label string) {
 			for _, b := range a.OutsideContainer {
 				c.mergeOverlay(key+"outside_container.", label, &ac.OutsideContainer, b)
 			}
+		case ModeAttended, ModeUnattended:
+			blocks := a.Attended
+			if attr == ModeUnattended {
+				blocks = a.Unattended
+			}
+			for _, b := range blocks {
+				h := hclOverlay{Body: b.Body, ConfigDir: b.ConfigDir, Sandbox: b.Sandbox, Settings: b.Settings}
+				c.mergeOverlay(key+attr+".", label, overlayOf(&ac, attr+"."), h)
+			}
 		default:
 			c.record(key+attr, label, copyAgentAttr(&ac, &src, attr), line)
 		}
@@ -1127,9 +1164,6 @@ func (c *Config) mergeContainer(h hclContainer, label string) {
 		case "copy_ateam":
 			cc.CopyAteam = h.CopyAteam
 			value = strconv.FormatBool(h.CopyAteam)
-		case "mount_claude_config":
-			cc.MountClaudeConfig = h.MountClaudeConfig
-			value = strconv.FormatBool(h.MountClaudeConfig)
 		case "strict":
 			cc.Strict = h.Strict
 			value = strconv.FormatBool(h.Strict)

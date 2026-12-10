@@ -492,8 +492,9 @@ func configDirFromRuntime(env *root.ResolvedEnv, row *calldb.RecentRow) string {
 	if !ok {
 		return ""
 	}
-	// Resume runs where ateam runs, so the block for that context applies.
-	ac = cfg.ForContext(ac, container.IsInContainer())
+	// Resume runs where ateam runs, so the block for that context applies,
+	// after the block of the mode ateam runs in.
+	ac = cfg.AgentForRun(nil, &ac, container.IsInContainer(), runMode())
 	if ac.ConfigDir == "" {
 		return ""
 	}

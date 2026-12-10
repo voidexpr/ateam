@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runtime"
 )
 
 func setupFixture(t *testing.T) (home, projPath string, env *root.ResolvedEnv) {
@@ -69,7 +70,7 @@ func TestSetupWritesConfigDirAndLoginResolvesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := resolveLoginTarget(env2, env2.Runtime, "", "claude")
+	target, err := resolveLoginTarget(env2, env2.Runtime, "", "claude", runtime.ModeUnattended)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestSetupWritesConfigDirAndLoginResolvesIt(t *testing.T) {
 		t.Errorf("login resolves config dir %q", target.ConfigDir)
 	}
 	// Profiles that run claude see it too.
-	if prof, ac, _, err := env2.Runtime.ResolveProfile("high"); err != nil || env2.Runtime.AgentForRun(prof, ac, false).ConfigDir == "" {
+	if prof, ac, _, err := env2.Runtime.ResolveProfile("high"); err != nil || env2.Runtime.AgentForRun(prof, ac, false, runtime.ModeUnattended).ConfigDir == "" {
 		t.Errorf("the high profile should run claude with the config_dir (%v)", err)
 	}
 
@@ -105,8 +106,9 @@ func TestSetupWritesConfigDirAndLoginResolvesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env3.Runtime.Agents["codex"].ConfigDir != "agents/codex" || env3.Runtime.Agents["codex-tmux"].ConfigDir != "agents/codex" {
-		t.Errorf("codex config_dir: %q / tmux %q", env3.Runtime.Agents["codex"].ConfigDir, env3.Runtime.Agents["codex-tmux"].ConfigDir)
+	codex, tmux := env3.Runtime.Agents["codex"], env3.Runtime.Agents["codex-tmux"]
+	if codex.Unattended.ConfigDir != "agents/codex" || tmux.Unattended.ConfigDir != "agents/codex" || codex.Attended.ConfigDir != "" {
+		t.Errorf("codex config_dir: %+v / tmux %+v", codex.Unattended, tmux.Unattended)
 	}
 }
 

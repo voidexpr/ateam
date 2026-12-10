@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +21,8 @@ import (
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/container"
+	"github.com/ateam/internal/display"
+	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/spf13/cobra"
@@ -162,6 +166,13 @@ type launchPlan struct {
 	// showPaths: describe lists each path a wildcard rule matched, not
 	// their number alone (profile show, profile export).
 	showPaths bool
+	// What the agent's attended block gives the launch: env (NAME=VALUE)
+	// added to the command's environment, the config dir it names (opened
+	// in the sandbox, made at launch), and for chat the --settings Claude
+	// gets ("" for none).
+	env       []string
+	configDir string
+	settings  string
 }
 
 // launchPlaces returns the folder a launch may write (the project root
@@ -293,6 +304,9 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	if plan.argv, err = launchCommand(mode, prof, ac, args); err != nil {
 		return nil, err
 	}
+	if err := plan.planAttended(cfg, mode, projectDir); err != nil {
+		return nil, err
+	}
 	if plan.outside, err = outsideCommands(prof); err != nil {
 		return nil, err
 	}
@@ -313,6 +327,61 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, ateam-fence or none container", cc.Type, cc.Name)
 	}
 	return plan, nil
+}
+
+// planAttended applies the agent's attended block to the launch: its
+// config dir is named in the command's environment and opened in the
+// sandbox, and a chat with Claude gets its settings and sandbox settings,
+// or Claude's sandbox off where it cannot nest. ateam started inside the
+// launch runs its agents attended too (runtime.ModeEnv).
+func (p *launchPlan) planAttended(cfg *runtime.Config, mode launchMode, projectDir string) error {
+	ac := cfg.AgentForRun(nil, p.agentCfg, runInsideContainer(p.container), runtime.ModeAttended)
+	p.env = append(p.env, runtime.ModeEnv+"="+runtime.ModeAttended)
+	stateDir := projectDir
+	if stateDir == "" {
+		stateDir = filepath.Join(p.ateamHome, runtime.StateSubdir)
+	}
+	dir, err := agentConfigDirPath(&ac, stateDir)
+	if err != nil {
+		return err
+	}
+	if dir != "" {
+		p.configDir = dir
+		p.env = append(p.env, agent.ConfigDirEnv(ac.TypeName())+"="+dir)
+		if p.container.EnforcesPolicy() {
+			p.prof.Extra = append(p.prof.Extra, extraRule(sandboxpolicy.LaunchWrite, dir, "agent "+ac.Name+", attended config_dir"))
+		}
+	}
+	if mode != modeChat || ac.TypeName() != agent.NameClaude {
+		return nil
+	}
+	off := p.container.Launches() || container.IsInContainer()
+	r := &runner.AgentExecutor{HomeDir: p.ateamHome, Sandbox: runner.SandboxConfig{
+		Settings: ac.Sandbox, AgentSettings: ac.Settings, RWPaths: ac.RWPaths, ROPaths: ac.ROPaths, Denied: ac.DeniedPaths,
+	}}
+	data, err := r.RenderLaunchSettings(p.grantDir, off)
+	switch {
+	case err != nil:
+		return err
+	case data != nil:
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, data); err != nil {
+			return err
+		}
+		p.settings = compact.String()
+	case off:
+		p.settings = agent.ClaudeSandboxOff
+	}
+	return nil
+}
+
+// configDirNotice says when the environment names another config dir than
+// the agent's: the agent's is used.
+func configDirNotice(w io.Writer, agentType, dir string) {
+	name := agent.ConfigDirEnv(agentType)
+	if v := os.Getenv(name); dir != "" && v != "" && v != dir {
+		fmt.Fprintf(w, "ateam: %s=%s from the environment is not used: the agent's config_dir is %s\n", name, v, display.TildeHome(dir))
+	}
 }
 
 // launchCommand returns what a mode runs.
@@ -452,13 +521,16 @@ func writeNonoProfile(ctx context.Context, policy *sandboxpolicy.Policy, contain
 // wrapped returns the full command line of the plan: under a sandbox
 // backend, the backend's command around argv, with its profile written to
 // profileFile.
-func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile string) ([]string, error) {
+func (p *launchPlan) wrapped(ctx context.Context, profileFile string) ([]string, error) {
 	argv := slices.Clone(p.argv)
 	binary, err := exec.LookPath(argv[0])
 	if err != nil {
 		return nil, fmt.Errorf("%s not found in PATH: %w", argv[0], err)
 	}
 	argv[0] = binary
+	if p.settings != "" && !slices.Contains(argv, "--settings") {
+		argv = slices.Insert(argv, 1, "--settings", p.settings)
+	}
 	if p.policy == nil {
 		return argv, nil
 	}
@@ -469,10 +541,7 @@ func (p *launchPlan) wrapped(ctx context.Context, mode launchMode, profileFile s
 	if p.broker != nil && slices.Contains(p.broker.names, p.argv[0]) {
 		argv[0] = p.argv[0]
 	}
-	if mode == modeChat && p.agentCfg.TypeName() == agent.NameClaude && !slices.Contains(argv, "--settings") {
-		argv = append([]string{argv[0], "--settings", agent.ClaudeSandboxOff}, argv[1:]...)
-	}
-	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, p.broker.env(), p.broker.shimDir(), argv)
+	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, append(p.broker.env(), p.env...), p.broker.shimDir(), argv)
 	if err != nil {
 		return nil, err
 	}
@@ -540,6 +609,9 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 func (p *launchPlan) describe(w io.Writer) {
 	fmt.Fprintf(w, "profile    %s\n", p.prof.Name)
 	fmt.Fprintf(w, "container  %s (%s)\n", p.container.Name, p.container.Type)
+	if len(p.env) > 0 {
+		fmt.Fprintf(w, "env        set: %s (attended launch)\n", strings.Join(p.env, ", "))
+	}
 	if p.policy == nil {
 		fmt.Fprintln(w, "sandbox    none: the command runs with your own access")
 		if len(p.outside) > 0 {
@@ -795,7 +867,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 		return err
 	}
 	profileFile, gitBackup := launchFiles(plan.ateamHome)
-	argv, err := plan.wrapped(context.Background(), mode, profileFile)
+	argv, err := plan.wrapped(context.Background(), profileFile)
 	if err != nil {
 		return err
 	}
@@ -805,8 +877,16 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 		fmt.Println(shellJoin(argv))
 		return nil
 	}
+	configDirNotice(os.Stderr, plan.agentCfg.TypeName(), plan.configDir)
+	if plan.configDir != "" {
+		// Opened in the sandbox, which on Linux opens only a path that
+		// exists; Claude makes it on its own otherwise.
+		if err := os.MkdirAll(plan.configDir, 0o700); err != nil {
+			return err
+		}
+	}
 	if plan.policy == nil {
-		return syscall.Exec(argv[0], argv, os.Environ())
+		return syscall.Exec(argv[0], argv, append(os.Environ(), plan.env...))
 	}
 	warnFilters(os.Stderr, plan.policy, false)
 	warnPlaces(os.Stderr, plan.broker)

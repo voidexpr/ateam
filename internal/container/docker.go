@@ -36,11 +36,6 @@ type DockerContainer struct {
 	// EnsureImage removes it after the build completes.
 	DockerfileTmpDir string
 
-	// ClaudeCredentialsFile is the host path to ~/.claude/.credentials.json.
-	// When set, it is mounted read-only into the container. Required for OAuth
-	// tokens which are session-scoped and need the credential store.
-	ClaudeCredentialsFile string
-
 	// SourceWritable mounts the source code directory as :rw instead of :ro.
 	// Required for actions that modify source code (code, run).
 	SourceWritable bool
@@ -217,9 +212,6 @@ func (d *DockerContainer) baseRunArgs(forExec bool) []string {
 	args = append(args, d.projectDirArgs()...)
 	if d.HostCLIPath != "" {
 		args = append(args, "-v", d.HostCLIPath+":/usr/local/bin/ateam:ro")
-	}
-	if d.ClaudeCredentialsFile != "" {
-		args = append(args, "-v", d.ClaudeCredentialsFile+":/home/agent/.claude/.credentials.json:ro")
 	}
 	for _, vol := range d.ExtraVolumes {
 		args = append(args, "-v", vol)

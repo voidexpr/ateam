@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -36,6 +37,7 @@ const (
 // SandboxConfig groups all sandbox-related settings for agent execution.
 type SandboxConfig struct {
 	Settings         string   // inline JSON settings template (from runtime.hcl)
+	AgentSettings    string   // the agent's plain settings JSON; Settings and its paths are merged over it
 	RWPaths          []string // from agent config rw_paths
 	ROPaths          []string // from agent config ro_paths
 	Denied           []string // from agent config denied_paths
@@ -502,9 +504,9 @@ func (r *AgentExecutor) ExecutePrepared(ctx context.Context, prepared *PreparedR
 	}
 
 	var settingsJSON []byte
-	if r.Sandbox.Settings != "" && !skipSandbox {
+	if r.Sandbox.Settings != "" || r.Sandbox.AgentSettings != "" {
 		var serr error
-		settingsJSON, serr = r.writeSettings(settingsFile, opts)
+		settingsJSON, serr = r.writeSettings(settingsFile, opts, r.SandboxOffArgs(extraArgs) != nil)
 		if serr != nil {
 			return failEarly(fmt.Errorf("cannot create settings file: %w", serr))
 		}
@@ -1093,30 +1095,77 @@ func (r *AgentExecutor) SandboxOffArgs(extraArgs []string) []string {
 	return []string{"--settings", agent.ClaudeSandboxOff}
 }
 
-// renderSettingsJSON unmarshals, merges, and re-marshals sandbox settings.
-// Returns nil, nil when Settings is empty.
-func (r *AgentExecutor) renderSettingsJSON(workDir string, extraDenyWrite []string) ([]byte, error) {
-	if r.Sandbox.Settings == "" {
+// renderSettingsJSON builds the settings Claude gets: the agent's plain
+// settings, with the sandbox settings and their runtime paths merged over
+// them, or, without sandbox settings and when sandboxOff, Claude's sandbox
+// turned off. Returns nil, nil when the agent has neither.
+func (r *AgentExecutor) renderSettingsJSON(workDir string, extraDenyWrite []string, sandboxOff bool) ([]byte, error) {
+	if r.Sandbox.Settings == "" && r.Sandbox.AgentSettings == "" {
 		return nil, nil
 	}
-	var settings map[string]any
-	if err := json.Unmarshal([]byte(r.Sandbox.Settings), &settings); err != nil {
-		return nil, fmt.Errorf("cannot parse sandbox settings: %w", err)
+	settings := map[string]any{}
+	if r.Sandbox.AgentSettings != "" {
+		if err := json.Unmarshal([]byte(r.Sandbox.AgentSettings), &settings); err != nil {
+			return nil, fmt.Errorf("cannot parse the agent's settings: %w", err)
+		}
 	}
-	r.mergeSandboxPaths(settings, workDir, extraDenyWrite)
+	switch {
+	case r.Sandbox.Settings != "":
+		var sandbox map[string]any
+		if err := json.Unmarshal([]byte(r.Sandbox.Settings), &sandbox); err != nil {
+			return nil, fmt.Errorf("cannot parse sandbox settings: %w", err)
+		}
+		r.mergeSandboxPaths(sandbox, workDir, extraDenyWrite)
+		mergeSettings(settings, sandbox)
+	case sandboxOff:
+		mergeSettings(settings, map[string]any{"sandbox": map[string]any{"enabled": false}})
+	}
 	return json.MarshalIndent(settings, "", "  ")
 }
 
-// RenderSettings generates the merged sandbox settings JSON without writing to disk.
-// workDir is the effective working directory (e.g. SourceDir).
-func (r *AgentExecutor) RenderSettings(workDir string) ([]byte, error) {
-	return r.renderSettingsJSON(workDir, nil)
+// mergeSettings merges src into dst: objects key by key, lists as a union,
+// any other value from src.
+func mergeSettings(dst, src map[string]any) {
+	for k, v := range src {
+		switch sv := v.(type) {
+		case map[string]any:
+			if dv, ok := dst[k].(map[string]any); ok {
+				mergeSettings(dv, sv)
+				continue
+			}
+		case []any:
+			if dv, ok := dst[k].([]any); ok {
+				for _, item := range sv {
+					if !slices.ContainsFunc(dv, func(d any) bool { return reflect.DeepEqual(d, item) }) {
+						dv = append(dv, item)
+					}
+				}
+				dst[k] = dv
+				continue
+			}
+		}
+		dst[k] = v
+	}
 }
 
-// writeSettings parses the inline sandbox settings JSON from the agent config,
-// merges in runtime paths, and writes the result to settingsPath.
-func (r *AgentExecutor) writeSettings(settingsPath string, opts RunOpts) ([]byte, error) {
-	data, err := r.renderSettingsJSON(effectiveWorkDir(opts), []string{settingsPath})
+// RenderSettings generates the merged settings JSON without writing to
+// disk, for a run on the host. workDir is the effective working directory
+// (e.g. SourceDir).
+func (r *AgentExecutor) RenderSettings(workDir string) ([]byte, error) {
+	return r.renderSettingsJSON(workDir, nil, false)
+}
+
+// RenderLaunchSettings is RenderSettings for an attended launch:
+// sandboxOff turns Claude's own sandbox off when the agent has no sandbox
+// settings, as a run in a container or a sandbox backend gets.
+func (r *AgentExecutor) RenderLaunchSettings(workDir string, sandboxOff bool) ([]byte, error) {
+	return r.renderSettingsJSON(workDir, nil, sandboxOff)
+}
+
+// writeSettings renders the settings (renderSettingsJSON) and writes them
+// to settingsPath, which the sandbox settings keep read-only.
+func (r *AgentExecutor) writeSettings(settingsPath string, opts RunOpts, sandboxOff bool) ([]byte, error) {
+	data, err := r.renderSettingsJSON(effectiveWorkDir(opts), []string{settingsPath}, sandboxOff)
 	if err != nil {
 		return nil, err
 	}

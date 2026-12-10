@@ -1,6 +1,6 @@
 # Attended and unattended agent config
 
-Status: plan, agreed with the owner 2026-12-09. Nothing here is built.
+Status: built 2026-12-09 (steps 1 to 9), not committed at the time of writing. `make test-docker` and `make test-docker-live` not run: the agent's sandbox refuses Docker's buildx folder.
 
 Related: `plans/feature_agent_gate.md` (ateam's launches turn the gate off), `plans/feature_agent_settings_management.md` (earlier exploration: three config directories), `ISOLATION.md` ("Separate config directory for the coding agent", "Agent behavior inside vs outside containers").
 
@@ -46,9 +46,11 @@ agent "claude" {
 Last wins, attribute by attribute:
 
 1. The agent's own attributes.
-2. `inside_container` or `outside_container`, for where the agent runs.
-3. `attended` or `unattended`, for the command.
+2. `attended` or `unattended`, for the command.
+3. `inside_container` or `outside_container`, for where the agent runs. After the mode, as built: an `unattended { sandbox = ... }` would otherwise turn Claude's sandbox back on inside a container.
 4. What ateam forces: Claude's sandbox off under nono, ateam-fence or a container; the paths ateam merges into `sandbox`; `sandbox_extra`.
+
+The built-in `claude` and `claude-auto` agents set `attended { sandbox = "" }`, so `ateam chat` without a sandbox profile runs Claude as before: no sandbox settings of ateam's. Adding these blocks to `defaults/ateam.hcl` makes `ateam setup --refresh-models` fail on binaries released before them (DEV.md, "Embedded defaults and the pricing refresh contract").
 
 `sandbox` keeps its meaning and its code: empty is "Claude's own sandbox off", and ateam merges paths into it. `settings` is plain JSON, no paths merged. ateam merges both into the one `--settings` file it passes.
 

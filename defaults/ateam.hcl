@@ -1,6 +1,7 @@
-// An agent says how to run a CLI (command, args, env, sandbox, config_dir,
+// An agent says how to run a CLI (command, args, env, sandbox, settings,
 // pricing, required_env, model_pattern, the inside_container /
-// outside_container blocks). A profile says what to run it with: agent,
+// outside_container blocks, the attended / unattended blocks, which hold
+// config_dir). A profile says what to run it with: agent,
 // container, model, effort, max_budget_usd. An agent may still pin model /
 // effort / max_budget_usd; the profile's values win, the --model flag wins
 // over both, and `ateam env` shows the chain.
@@ -305,6 +306,13 @@ agent "claude" {
     sandbox     = ""
   }
 
+  // ateam chat runs Claude with your own settings: no sandbox settings of
+  // ateam's. A sandbox profile (sandbox/ateam-fence/project...) is the
+  // boundary there. Unattended runs keep the sandbox above.
+  attended {
+    sandbox = ""
+  }
+
   // Claude reports its own cost in the stream; this table serves the
   // expensive-model warning and cost estimates for runs that crashed
   // before a result event. No default_model on purpose: with no model
@@ -401,6 +409,10 @@ agent "claude-auto" {
   sandbox = local.claude_sandbox
   env     = local.claude_env
   required_env = ["CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY"]
+
+  attended {
+    sandbox = ""
+  }
 }
 
 // danger: no sandbox, could be useful for debugging
@@ -417,12 +429,15 @@ agent "claude-no-sandbox" {
 // `--model` inside args: attributes can be overridden one at a time and
 // `ateam env` can say which file set them.
 
-// claude-isolated uses a project-local config dir (.ateam/.claude) instead of ~/.claude,
-// providing full isolation for ateam-specific agent settings and auth tokens.
-// config_dir: relative paths resolve from .ateam/, absolute paths are used as-is.
+// claude-isolated: unattended runs use a project-local config dir
+// (.ateam/.claude) instead of ~/.claude, for ateam-specific settings and
+// auth tokens. config_dir: relative paths resolve from .ateam/, absolute
+// paths are used as-is.
 agent "claude-isolated" {
-  base       = "claude"
-  config_dir = ".claude"
+  base = "claude"
+  unattended {
+    config_dir = ".claude"
+  }
 }
 
 agent "codex" {
@@ -660,12 +675,11 @@ container "none" {
   type = "none"
 }
 
-// docker-oauth: mounts host ~/.claude/ read-only so OAuth tokens work.
-// OAuth tokens are session-scoped and need the credential store in ~/.claude/.
+// docker-oauth: CLAUDE_CODE_OAUTH_TOKEN (claude setup-token, stored with
+// ateam secret) or ANTHROPIC_API_KEY, forwarded into the container.
 container "docker-oauth" {
-  type                = "docker"
-  dockerfile          = "Dockerfile"
-  mount_claude_config = true
+  type       = "docker"
+  dockerfile = "Dockerfile"
   forward_env = [
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
@@ -684,9 +698,8 @@ container "docker-api" {
 
 // docker: default Docker container, same as docker-oauth.
 container "docker" {
-  type                = "docker"
-  dockerfile          = "Dockerfile"
-  mount_claude_config = true
+  type       = "docker"
+  dockerfile = "Dockerfile"
   forward_env = [
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",

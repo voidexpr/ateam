@@ -41,7 +41,7 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	configFile := filepath.Join(t.TempDir(), "fence.json")
-	if _, err := plan.wrapped(t.Context(), modeRun, configFile); err != nil {
+	if _, err := plan.wrapped(t.Context(), configFile); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := loadFenceConfig(configFile)
@@ -130,7 +130,7 @@ func TestFenceCheckFollowsLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	configFile := filepath.Join(t.TempDir(), "fence.json")
-	if _, err := plan.wrapped(t.Context(), modeRun, configFile); err != nil {
+	if _, err := plan.wrapped(t.Context(), configFile); err != nil {
 		t.Fatalf("an excluded link must not stop the launch: %v", err)
 	}
 	data, err := os.ReadFile(configFile)

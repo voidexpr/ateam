@@ -69,25 +69,15 @@ func buildContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.
 		if gitRepoDir != "" {
 			mountDir = gitRepoDir
 		}
-		var claudeCredentialsFile string
-		if cc.MountClaudeConfig && forAgent {
-			if home, err := os.UserHomeDir(); err == nil {
-				f := filepath.Join(home, ".claude", ".credentials.json")
-				if _, err := os.Stat(f); err == nil {
-					claudeCredentialsFile = f
-				}
-			}
-		}
 		dc := &container.DockerContainer{
-			Image:                 image,
-			Dockerfile:            dockerfile,
-			DockerfileTmpDir:      dockerfileTmpDir,
-			ForwardEnv:            cc.ForwardEnv,
-			ExtraVolumes:          volumes,
-			ExtraArgs:             extraArgs,
-			MountDir:              mountDir,
-			SourceDir:             sourceDir,
-			ClaudeCredentialsFile: claudeCredentialsFile,
+			Image:            image,
+			Dockerfile:       dockerfile,
+			DockerfileTmpDir: dockerfileTmpDir,
+			ForwardEnv:       cc.ForwardEnv,
+			ExtraVolumes:     volumes,
+			ExtraArgs:        extraArgs,
+			MountDir:         mountDir,
+			SourceDir:        sourceDir,
 		}
 		if forAgent {
 			// The agent's state: its user directory, the project's .ateam

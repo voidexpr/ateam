@@ -9,6 +9,7 @@ import (
 
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/container"
+	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -66,7 +67,7 @@ func runClaude(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	target, err := resolveLoginTarget(env, rtCfg, claudeProfile, claudeAgent)
+	target, err := resolveLoginTarget(env, rtCfg, claudeProfile, claudeAgent, runtime.ModeUnattended)
 	if err != nil {
 		return err
 	}

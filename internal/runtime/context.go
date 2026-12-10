@@ -1,21 +1,59 @@
 package runtime
 
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ateam/internal/display"
+)
+
+// The modes of a launch: attended (ateam chat, shell, run, and what runs
+// inside them) or unattended (exec, report, review, code...). They name
+// the agent's attended / unattended blocks.
+const (
+	ModeAttended   = "attended"
+	ModeUnattended = "unattended"
+)
+
+// ModeEnv is set to ModeAttended for the command of an attended launch,
+// so an ateam started inside it (ateam exec typed in a chat) runs its
+// agents attended too: the same config dir as the chat.
+const ModeEnv = "ATEAM_MODE"
+
 // contextSides are the Sources key segments of the two context blocks an
-// agent may carry.
-var contextSides = []string{"inside_container.", "outside_container."}
+// agent may carry; modeSides those of the two mode blocks.
+var (
+	contextSides = []string{"inside_container.", "outside_container."}
+	modeSides    = []string{ModeAttended + ".", ModeUnattended + "."}
+	overlaySides = append(append([]string(nil), contextSides...), modeSides...)
+)
 
 // overlayAttrNames are the scalar and list attributes of a context block
 // in a stable order; env and the args additions are handled apart.
-var overlayAttrNames = []string{"args", "config_dir", "effort", "max_budget_usd", "model", "sandbox"}
+var overlayAttrNames = []string{"args", "config_dir", "effort", "max_budget_usd", "model", "sandbox", "settings"}
 
-func isContextSide(attr string) bool {
-	return attr == "inside_container" || attr == "outside_container"
+// isOverlayBlock reports whether attr names one of the agent's blocks:
+// a context block or a mode block.
+func isOverlayBlock(attr string) bool {
+	for _, side := range overlaySides {
+		if attr+"." == side {
+			return true
+		}
+	}
+	return false
 }
 
 // overlayOf returns the block of ac for one side ("inside_container.").
 func overlayOf(ac *AgentConfig, side string) *AgentOverlay {
-	if side == contextSides[0] {
+	switch side {
+	case contextSides[0]:
 		return &ac.InsideContainer
+	case modeSides[0]:
+		return &ac.Attended
+	case modeSides[1]:
+		return &ac.Unattended
 	}
 	return &ac.OutsideContainer
 }
@@ -25,6 +63,7 @@ func overlayFromHCL(h hclOverlay) AgentOverlay {
 		Args:         h.Args,
 		Env:          h.Env,
 		Sandbox:      h.Sandbox,
+		Settings:     h.Settings,
 		ConfigDir:    h.ConfigDir,
 		Model:        h.Model,
 		Effort:       h.Effort,
@@ -42,6 +81,9 @@ func copyOverlayAttr(dst, src *AgentOverlay, attr string) string {
 	case "sandbox":
 		dst.Sandbox = src.Sandbox
 		return src.Sandbox
+	case "settings":
+		dst.Settings = src.Settings
+		return src.Settings
 	case "config_dir":
 		dst.ConfigDir = src.ConfigDir
 		return src.ConfigDir
@@ -140,6 +182,24 @@ func (c *Config) ForContext(ac AgentConfig, inside bool) AgentConfig {
 	if inside {
 		side = contextSides[0]
 	}
+	ac = c.applyOverlay(ac, side)
+	ac.Context = side[:len(side)-1]
+	return ac
+}
+
+// ForMode returns ac with its attended or unattended block applied, and
+// Mode naming it. An empty mode applies nothing.
+func (c *Config) ForMode(ac AgentConfig, mode string) AgentConfig {
+	if mode == "" {
+		return ac
+	}
+	ac = c.applyOverlay(ac, mode+".")
+	ac.Mode = mode
+	return ac
+}
+
+// applyOverlay returns ac with the attributes one of its blocks sets.
+func (c *Config) applyOverlay(ac AgentConfig, side string) AgentConfig {
 	o := *overlayOf(&ac, side)
 	key := "agent." + ac.Name + "." + side
 	for _, attr := range overlayAttrNames {
@@ -151,6 +211,8 @@ func (c *Config) ForContext(ac AgentConfig, inside bool) AgentConfig {
 			ac.Args = o.Args
 		case "sandbox":
 			ac.Sandbox = o.Sandbox
+		case "settings":
+			ac.Settings = o.Settings
 		case "config_dir":
 			ac.ConfigDir = o.ConfigDir
 		case "model":
@@ -170,28 +232,32 @@ func (c *Config) ForContext(ac AgentConfig, inside bool) AgentConfig {
 	for k, v := range o.Env {
 		ac.Env = setMapKey(ac.Env, k, v)
 	}
-	ac.Context = side[:len(side)-1]
 	return ac
 }
 
 // AttrSource returns where an agent attribute's effective value comes
 // from: the context block ForContext applied when it sets the attribute,
-// else the attribute itself.
+// else the mode block ForMode applied, else the attribute itself.
 func (c *Config) AttrSource(ac *AgentConfig, attr string) (Contribution, bool) {
 	key := "agent." + ac.Name + "."
-	if ac.Context != "" {
-		if src, ok := c.Source(key + ac.Context + "." + attr); ok {
+	for _, block := range []string{ac.Context, ac.Mode} {
+		if block == "" {
+			continue
+		}
+		if src, ok := c.Source(key + block + "." + attr); ok {
 			return src, true
 		}
 	}
 	return c.Source(key + attr)
 }
 
-// AgentForRun returns the agent a run uses: ac with the block for the
-// run's context applied, then the profile's pins (model, effort,
-// max_budget_usd), which win over the agent's own. prof may be nil.
-func (c *Config) AgentForRun(prof *ProfileConfig, ac *AgentConfig, inside bool) AgentConfig {
-	out := c.ForContext(*ac, inside)
+// AgentForRun returns the agent a run uses: ac with the block of its mode
+// applied, then the block for the run's context (a container's needs win
+// over the mode's: Claude's sandbox cannot run inside one), then the
+// profile's pins (model, effort, max_budget_usd), which win over the
+// agent's own. prof may be nil; mode "" applies no mode block.
+func (c *Config) AgentForRun(prof *ProfileConfig, ac *AgentConfig, inside bool, mode string) AgentConfig {
+	out := c.ForContext(c.ForMode(*ac, mode), inside)
 	if prof == nil {
 		return out
 	}
@@ -205,4 +271,37 @@ func (c *Config) AgentForRun(prof *ProfileConfig, ac *AgentConfig, inside bool) 
 		out.MaxBudgetUSD = prof.MaxBudgetUSD
 	}
 	return out
+}
+
+// validateAgentModes refuses what belongs to a mode block elsewhere:
+// config_dir on the agent or in a context block (it would move ateam chat
+// off the CLI's own config dir without saying so), and settings on an
+// agent whose CLI takes none (only Claude has a --settings).
+func (c *Config) validateAgentModes() error {
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		ac := c.Agents[name]
+		key := "agent." + name + "."
+		// What a base set is reported on the base itself.
+		own := func(attr string) (Contribution, bool) {
+			src, ok := c.Source(key + attr)
+			return src, ok && !strings.HasSuffix(src.Layer, "(base)")
+		}
+		for _, side := range []string{"", contextSides[0], contextSides[1]} {
+			src, ok := own(side + "config_dir")
+			if !ok {
+				continue
+			}
+			return fmt.Errorf("agent %q: config_dir (%s) goes in an attended or unattended block now. To keep what it did (unattended runs use it, ateam chat uses the CLI's own):\n  agent %q {\n    unattended { config_dir = %q }\n  }\nAdd attended { config_dir = ... } for ateam chat, shell and run",
+				name, c.Where(src, display.TildeHome), name, src.Value)
+		}
+		if ac.TypeName() == "claude" {
+			continue
+		}
+		for _, side := range append([]string{""}, overlaySides...) {
+			if src, ok := own(side + "settings"); ok {
+				return fmt.Errorf("agent %q (type %s): settings (%s) is for Claude only", name, ac.TypeName(), c.Where(src, display.TildeHome))
+			}
+		}
+	}
+	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ateam/internal/agent"
@@ -17,29 +18,33 @@ import (
 )
 
 var (
-	loginProfile string
-	loginAgent   string
-	loginDryRun  bool
+	loginProfile   string
+	loginAgent     string
+	loginConfigDir string
+	loginDryRun    bool
 )
 
 var loginCmd = &cobra.Command{
-	Use:   "login [--profile NAME | --agent NAME] [-- LOGIN_ARGS...]",
-	Short: "Log into the agent CLI that unattended runs use",
-	Long: `Run the agent CLI's own interactive login against the config directory
-the unattended agent uses (the agent's config_dir in runtime.hcl), so the
-credentials land where ateam's runs will look for them.
+	Use:   "login [--profile NAME | --agent NAME] [--config-dir PATH] [-- LOGIN_ARGS...]",
+	Short: "Log into the agent CLI, in the config directories ateam uses",
+	Long: `Run the agent CLI's own interactive login against each config directory
+the agent uses (config_dir in its attended and unattended blocks), so the
+credentials land where ateam's launches and runs will look for them. Two
+modes with one directory get one login. Without any config_dir, the CLI's
+own directory (~/.claude, ~/.codex) gets the login. --config-dir PATH logs
+into that directory only.
 
 The agent is picked like a run picks it: --agent, else --profile, else the
 project's default profile. Credential env vars that would shadow a stored
 login (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY) are
 removed from the login process. Works on any OS. Inside a container,
-'ateam claude' starts an interactive session with the same config dir.
+'ateam claude' starts an interactive session with the unattended config dir.
 
 Examples:
   ateam login                       # the default profile's agent
   ateam login --profile codex
-  ateam login --profile high
-  ateam login --dry-run             # show the command and env, run nothing
+  ateam login --config-dir ~/.ateam/state/agents/claude_interactive
+  ateam login --dry-run             # show the commands and env, run nothing
   ateam login -- --help             # pass args to the CLI's login command`,
 	Args: cobra.ArbitraryArgs,
 	RunE: runLogin,
@@ -47,21 +52,47 @@ Examples:
 
 func init() {
 	addProfileFlags(loginCmd, &loginProfile, &loginAgent)
+	loginCmd.Flags().StringVar(&loginConfigDir, "config-dir", "", "log into this config directory only")
 	loginCmd.Flags().BoolVar(&loginDryRun, "dry-run", false, "show what would be executed without running")
 }
 
 // loginTarget is the agent an interactive login (or `ateam claude`) acts on.
 type loginTarget struct {
 	Agent     *runtime.AgentConfig
-	Type      string // agent type with the claude default applied
-	Source    string // what picked the agent: --agent, --profile, or a config.toml setting
-	ConfigDir string // absolute config dir; "" when the agent uses the CLI's own default
+	Type      string   // agent type with the claude default applied
+	Source    string   // what picked the agent: --agent, --profile, or a config.toml setting
+	ConfigDir string   // absolute config dir; "" when the agent uses the CLI's own default
+	Modes     []string // the modes whose agent uses ConfigDir; none for --config-dir
+}
+
+// loginTargets returns one target per distinct config dir of the agent's
+// two modes. The CLI's own directory (a mode without config_dir) is a
+// target only when no mode names one: it is the plain CLI's login, which
+// `ateam login` leaves alone once ateam has directories of its own.
+func loginTargets(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFlag, agentFlag string) ([]loginTarget, error) {
+	var targets []loginTarget
+	for _, mode := range []string{runtime.ModeAttended, runtime.ModeUnattended} {
+		t, err := resolveLoginTarget(env, rtCfg, profileFlag, agentFlag, mode)
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(targets, func(o loginTarget) bool { return o.ConfigDir == t.ConfigDir }); i >= 0 {
+			targets[i].Modes = append(targets[i].Modes, mode)
+			continue
+		}
+		targets = append(targets, t)
+	}
+	if len(targets) > 1 {
+		targets = slices.DeleteFunc(targets, func(t loginTarget) bool { return t.ConfigDir == "" })
+	}
+	return targets, nil
 }
 
 // resolveLoginTarget picks the agent the way a run would (--profile with
 // --agent on top, --agent alone, then the project's default profile) and
-// resolves its config_dir. env may be nil (no org or project found).
-func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFlag, agentFlag string) (loginTarget, error) {
+// resolves its config_dir for mode. env may be nil (no org or project
+// found).
+func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFlag, agentFlag, mode string) (loginTarget, error) {
 	var (
 		ac     *runtime.AgentConfig
 		source string
@@ -99,8 +130,8 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 		ac, source = a, fmt.Sprintf("profile %q, chosen by %s", label, choice.Source)
 	}
 	// Login happens where ateam runs, so the block for the context ateam
-	// itself runs in applies.
-	resolved := rtCfg.ForContext(*ac, container.IsInContainer())
+	// itself runs in applies, after the mode's.
+	resolved := rtCfg.AgentForRun(nil, ac, container.IsInContainer(), mode)
 	ac = &resolved
 
 	stateDir := ""
@@ -111,7 +142,7 @@ func resolveLoginTarget(env *root.ResolvedEnv, rtCfg *runtime.Config, profileFla
 	if err != nil {
 		return loginTarget{}, err
 	}
-	return loginTarget{Agent: ac, Type: ac.TypeName(), Source: source, ConfigDir: dir}, nil
+	return loginTarget{Agent: ac, Type: ac.TypeName(), Source: source, ConfigDir: dir, Modes: []string{mode}}, nil
 }
 
 // agentConfigDirPath resolves an agent's config_dir the way the runner does:
@@ -178,10 +209,33 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	target, err := resolveLoginTarget(env, rtCfg, loginProfile, loginAgent)
-	if err != nil {
+	var targets []loginTarget
+	if loginConfigDir != "" {
+		target, err := resolveLoginTarget(env, rtCfg, loginProfile, loginAgent, runtime.ModeUnattended)
+		if err != nil {
+			return err
+		}
+		if target.ConfigDir, err = filepath.Abs(display.ExpandHome(loginConfigDir)); err != nil {
+			return err
+		}
+		target.Modes = nil
+		targets = []loginTarget{target}
+	} else if targets, err = loginTargets(env, rtCfg, loginProfile, loginAgent); err != nil {
 		return err
 	}
+	for i, target := range targets {
+		if i > 0 {
+			fmt.Println()
+		}
+		if err := loginOne(target, args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loginOne runs the CLI's login for one config dir, then its auth status.
+func loginOne(target loginTarget, args []string) error {
 	loginArgs := agent.LoginArgs(target.Type)
 	if loginArgs == nil {
 		return fmt.Errorf("agent %q (type %q) has no interactive login", target.Agent.Name, target.Type)
@@ -197,9 +251,13 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	if loginDryRun {
 		prefix = "[dry-run] "
 	}
+	used := "--config-dir"
+	if len(target.Modes) > 0 {
+		used = strings.Join(target.Modes, " and ")
+	}
 	fmt.Printf("  %sagent %s (%s)\n", prefix, target.Agent.Name, target.Source)
 	if target.ConfigDir != "" {
-		fmt.Printf("  %sset   %s=%s\n", prefix, agent.ConfigDirEnv(target.Type), target.ConfigDir)
+		fmt.Printf("  %sset   %s=%s (%s)\n", prefix, agent.ConfigDirEnv(target.Type), target.ConfigDir, used)
 	} else {
 		fmt.Printf("  %sconfig dir: the %s CLI default (no config_dir on this agent)\n", prefix, target.Type)
 	}

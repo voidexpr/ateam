@@ -467,7 +467,7 @@ func exportProfile(f *launchFlags, out string) error {
 	}
 	profileFile := filepath.Join(out, profileName)
 	plan.argv = []string{"true"}
-	argv, err := plan.wrapped(context.Background(), modeRun, profileFile)
+	argv, err := plan.wrapped(context.Background(), profileFile)
 	if err != nil {
 		return err
 	}

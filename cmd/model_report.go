@@ -49,7 +49,9 @@ func nativeConfigFor(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime
 			return runtime.NativeConfig{Source: agentType + " native config", Note: "not inspected: the run happens in a container"}
 		}
 	}
-	dir, err := agentConfigDirPath(ac, env.StateDir())
+	// The config dir of the mode ateam runs in: only a mode block sets it.
+	run := rtCfg.ForMode(*ac, runMode())
+	dir, err := agentConfigDirPath(&run, env.StateDir())
 	if err != nil {
 		dir = ""
 	}

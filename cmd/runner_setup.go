@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -139,8 +140,11 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 		// inside a container that can't run tmux.
 		return nil, nil, fmt.Errorf("codex-tmux is host-only in v1; profile %q binds it to container type %q. Use a container=none profile or `--agent codex-tmux`", label, launch.Type)
 	}
-	run := rtCfg.AgentForRun(prof, ac, runInsideContainer(launch))
+	run := rtCfg.AgentForRun(prof, ac, runInsideContainer(launch), runMode())
 	ac = &run
+	if dir, err := agentConfigDirPath(ac, env.StateDir()); err == nil {
+		runConfigDirNotice.Do(func() { configDirNotice(os.Stderr, ac.TypeName(), dir) })
+	}
 	pre := run
 	pre.Env = maps.Clone(run.Env)
 	resolved := &resolvedRun{rtCfg: rtCfg, prof: prof, ac: &pre, cc: cc}
@@ -329,10 +333,11 @@ func minimalRunnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig
 		Agent:   buildAgent(ac),
 		HomeDir: env.HomeDir,
 		Sandbox: runner.SandboxConfig{
-			Settings: ac.Sandbox,
-			RWPaths:  ac.RWPaths,
-			ROPaths:  ac.ROPaths,
-			Denied:   ac.DeniedPaths,
+			Settings:      ac.Sandbox,
+			AgentSettings: ac.Settings,
+			RWPaths:       ac.RWPaths,
+			ROPaths:       ac.ROPaths,
+			Denied:        ac.DeniedPaths,
 		},
 		ConfigDir: ac.ConfigDir,
 	}
@@ -391,6 +396,7 @@ func runnerFromAgentConfig(env *root.ResolvedEnv, ac *runtime.AgentConfig) *runn
 		ProjectName: env.ProjectName,
 		Sandbox: runner.SandboxConfig{
 			Settings:       ac.Sandbox,
+			AgentSettings:  ac.Settings,
 			RWPaths:        ac.RWPaths,
 			ROPaths:        ac.ROPaths,
 			Denied:         ac.DeniedPaths,
@@ -628,6 +634,10 @@ func rejectUnenforcedPolicy(prof *runtime.ProfileConfig, cc *runtime.ContainerCo
 // sandboxProfileSeq numbers the backend profiles one process writes: a
 // command can build several runners.
 var sandboxProfileSeq atomic.Int64
+
+// runConfigDirNotice says once per command that the environment's config
+// dir is not used: a command may build a runner per role.
+var runConfigDirNotice sync.Once
 
 // buildSandboxContainer renders the profile of an unattended run into the
 // profile of its sandbox backend (nono or ateam-fence) and returns the container
