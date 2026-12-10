@@ -629,6 +629,41 @@ ateam profile gen --dry-run                              # the prompt, with what
 - **Checks before anything is written**: the file holds one profile block and nothing else; it writes only `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands` (and `agent`, `model`, `agent_extra_args` when given); it holds what the command line asked for; it loads; a launch of it plans on this machine. A failure prints the agent's answer and writes nothing. A `WARNING` names each risky grant the agent added: an `override` line, a write outside the project, an include of `~` or `/`, an outside command `@ unsandboxed` or ending in `*`, a `*/open`, `*/native` or `agent/ateam` profile, a profile whose outside commands run `@ unsandboxed` (`dev/macos`, `dev/ios`: one line per entry).
 - **Then**: it prints `ateam probe --start-sandbox --profile FILE`; `--probe` runs it.
 
+### `ateam vm`
+
+The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today the proxy runs alone, with no VM yet.
+
+```bash
+ateam vm proxy --domain example.com --domain '*.github.com'   # a filtering proxy in the foreground
+ateam vm log NAME --blocked                                   # what a VM's proxy refused
+```
+
+**`ateam vm proxy`** runs the proxy a VM's network will go through, alone, until Ctrl-C. It prints its URL (with its password) on stderr, then one JSON line per decision on stdout.
+
+| Flag | Description |
+|---|---|
+| `--domain HOST` | A host the proxy allows: `HOST`, `*.HOST` (its subdomains), or either with `:PORT`. Without a port, 443 and 80. Repeatable. |
+| `--deny-domain HOST` | A host it refuses, even when a `--domain` covers it. Repeatable. |
+| `--listen ADDR:PORT` | The loopback address and port. Default: `127.0.0.1` and a free port. |
+
+- A client reaches a listed host through it and gets `403` for any other; a request without the password gets `407`:
+  ```bash
+  curl -x "$URL" https://example.com/       # allowed when listed
+  curl -x "$URL" https://www.google.com/    # 403
+  ```
+- `localhost` entries are refused: this machine's localhost is not reachable through a VM's proxy yet.
+- The proxy never decrypts: it reads the host a client asks for, and for TLS checks that the connection names the same host.
+- It is two processes: a broker, and a child that reads the clients' traffic. On macOS the child starts under a sandbox with no network and no file access but its own; where `sandbox-exec` cannot start (inside another sandbox), the proxy says so on stderr and runs the child unconfined.
+- The proxy's code is DevVM's, copied as it is (`internal/vmproxy/README.md`): its own log lines begin with `devvm proxy`.
+
+**`ateam vm log NAME|FILE`** prints what a proxy allowed and blocked, a line per decision. `NAME` is a VM's name (its log is under `~/.ateam/state/vm/NAME/`); `FILE` is a log file by its path.
+
+| Flag | Description |
+|---|---|
+| `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
+| `-f`, `--follow` | Go on with the decisions made after the end of the log. |
+| `--json` | The log's own JSON lines. |
+
 ### `ateam filter`
 
 ```bash

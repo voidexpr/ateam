@@ -1,6 +1,7 @@
 # Build spec: a Lima VM per project, with Docker and a filtering proxy
 
-Status, 2026-12-09: **spec, to review with the owner; nothing built.**
+Status, 2026-12-09: **reviewed with the owner; steps 1 and 2 of "Order
+of work" built** (see "Build log" at the end). The VM itself is not.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
 this one says what to build, in what order, and what is left open.
@@ -380,3 +381,46 @@ traffic right (its API, its updates) without transparent mode.
 
 **Estimate**: a few days once this build is done; a spec of its own
 before, mostly about the reference VM's content and the agent's login.
+
+## Build log
+
+**Step 1, 2026-12-09 (commit `00bfe93`).** `internal/vmproxy/`: DevVM's
+proxy and seven packages, from commit `406ce535`, made by
+`scripts/sync-devvm-proxy.sh`. Go 1.27 (`go.mod`, the Docker test image,
+the race build image, `install.sh`). Lint and deadcode leave the folder
+out. The script makes three changes: import paths, the fixture tests
+left out, and a skip in `daemon`'s `TestDetach` where `ps` cannot run
+(a macOS sandbox refuses it, and `make run-ci` in an agent's session runs
+in one).
+
+**Step 2, 2026-12-09.** `internal/vm`: the profile's entries turned into
+the proxy's policy file (`PolicyText`), the proxy's config written for
+the user alone with a password that survives a rewrite (`WriteProxy`),
+and the macOS sandbox of the proxy's child (adapted from DevVM's
+`internal/seatbelt`, which could not be copied: it imports DevVM's paths
+and messages). Commands: `ateam vm proxy` (the proxy alone, in the
+foreground), `ateam vm log`, and the hidden `_proxy-child` the broker
+starts.
+
+- Differences from the spec: the broker runs in the `ateam vm proxy`
+  process for now; the detached `_vm-proxy` comes with the VM's start
+  (step 4), where a proxy must outlive the command.
+- `localhost` entries are refused for a VM: the proxy would have to dial
+  this machine's loopback, and a client in the VM does not send
+  `localhost` to a proxy. To design with the first need for it.
+- Run by the owner in a plain terminal, macOS, 2026-12-10:
+  `ateam vm proxy --domain example.com` starts its child
+  `confined: full seatbelt` (the ateam binary runs under the child's
+  profile); through it `https://example.com/` answers 200 and
+  `http://www.google.com/` 403.
+- Run from the agent's session (itself sandboxed), 2026-12-09: a request
+  without the password gets 407, an unlisted host 403 with a `blocked`
+  line. The child fell back to unconfined there, since `sandbox-exec`
+  cannot nest.
+- `ateam vm proxy` is a trial proxy with no name: it belongs to no VM.
+  From step 3 a VM's proxy carries the VM's name, which is what
+  `ateam vm log NAME` reads.
+- **To decide:** DevVM's proxy starts its child unconfined, with a
+  warning, when `sandbox-exec` fails. For a VM ateam should refuse
+  instead (the proxy records how its child is confined, in
+  `proxy.confined`, which ateam can read after the start).

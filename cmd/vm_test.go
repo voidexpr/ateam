@@ -1,0 +1,56 @@
+package cmd
+
+import (
+	"bytes"
+	"io"
+	"strings"
+	"testing"
+)
+
+const vmLogSample = `{"time":"2026-12-09T10:00:00Z","vm":"ateam-x","event":"tunnel","host":"example.com","port":443,"rule":"example.com"}
+{"time":"2026-12-09T10:00:01Z","vm":"ateam-x","event":"blocked","host":"www.google.com","port":443,"reason":"no rule allows it"}
+not json
+{"time":"2026-12-09T10:00:02Z","vm":"ateam-x","event":"forward","host":"example.com","port":80,"method":"GET","path":"/x","rule":"example.com"}
+`
+
+func TestPrintVMLog(t *testing.T) {
+	var out bytes.Buffer
+	if err := printVMLog(nil, strings.NewReader(vmLogSample), &out, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "2026-12-09T10:00:00Z  tunnel    example.com:443  (example.com)\n" +
+		"2026-12-09T10:00:01Z  blocked   www.google.com:443  (no rule allows it)\n" +
+		"2026-12-09T10:00:02Z  forward   example.com:80 GET /x  (example.com)\n"
+	if out.String() != want {
+		t.Errorf("got:\n%swant:\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	if err := printVMLog(nil, strings.NewReader(vmLogSample), &out, true, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, `{"time":"2026-12-09T10:00:01Z"`) {
+		t.Errorf("blocked, as JSON:\n%s", got)
+	}
+}
+
+// With --follow a line the proxy writes in two parts is printed once it
+// is whole, and the command ends when it is told to.
+func TestPrintVMLogFollows(t *testing.T) {
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	var out bytes.Buffer
+	finished := make(chan error, 1)
+	go func() { finished <- printVMLog(done, r, &out, false, false, true) }()
+	line := strings.SplitN(vmLogSample, "\n", 2)[0] + "\n"
+	_, _ = w.Write([]byte(line[:20]))
+	_, _ = w.Write([]byte(line[20:]))
+	_ = w.Close()
+	close(done)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "2026-12-09T10:00:00Z  tunnel    example.com:443  (example.com)\n" {
+		t.Errorf("got %q", got)
+	}
+}
