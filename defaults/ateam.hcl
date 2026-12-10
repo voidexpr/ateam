@@ -1585,6 +1585,21 @@ profile "tools/docker" {
   domains      = ["auth.docker.io"]
 }
 
+// Docker in a VM of the project's own (ateam vm): a clone of the image
+// of vm "docker", made at the first use and kept, whose Docker daemon the
+// command reaches (DOCKER_HOST). Unlike tools/docker, the daemon is not
+// the machine's: a container mounts what the VM sees, the working folder
+// here, and the VM, its containers and its builds reach the hosts of
+// domains and no other, by a rule root in the VM cannot change. Add the
+// hosts a build needs in a profile of your own that uses this one
+// (`ateam vm log NAME --blocked` names them). For a place:
+//   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"]
+profile "tools/docker-vm" {
+  vm      = "docker"
+  mounts  = ["./:w"]
+  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+}
+
 // The working folder readable, nothing writable, no host: to look at a
 // code base without changing it, one that is not trusted yet included.
 // On the closed starting point: nothing else of the home is readable. An

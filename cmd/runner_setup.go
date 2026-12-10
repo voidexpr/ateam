@@ -683,6 +683,13 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if err != nil {
 		return nil, err
 	}
+	machine, err := planLaunchVM(rtCfg, &composed, env.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	if list, err = withVMUp(list, machine); err != nil {
+		return nil, err
+	}
 	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
 	if err != nil {
 		return nil, err
@@ -720,8 +727,11 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	}
 	return &container.SandboxContainer{
 		Kind: cc.Type, Prefix: prefix, WorkDir: policy.WorkDir,
-		OnPrepare: func(context.Context) error {
+		OnPrepare: func(ctx context.Context) error {
 			if err := runGitChecks.start(policy.WorkDir, dir); err != nil {
+				return err
+			}
+			if err := machine.up(ctx); err != nil {
 				return err
 			}
 			return outside.begin()

@@ -43,6 +43,10 @@ type Machines struct {
 	waitListen func(ctx context.Context, addr string) error
 	// processArgs is the command line of a process: tests replace it.
 	processArgs func(pid int) ([]string, error)
+	// processAlive reports whether a process runs, and startKeeper
+	// starts a VM's keeper, detached: tests replace them.
+	processAlive func(pid int) bool
+	startKeeper  func(name string, idle time.Duration, log *os.File) (int, error)
 }
 
 // RunSpec is a VM to have running, and its network.
@@ -75,6 +79,12 @@ func (m *Machines) goos() string {
 		return m.GOOS
 	}
 	return hostOS
+}
+
+// Create returns the VM of spec as it is, made as a clone when it does
+// not exist, and not started.
+func (m *Machines) Create(ctx context.Context, spec UpSpec) (Instance, bool, error) {
+	return m.Lima.ensure(ctx, spec)
 }
 
 // Up returns the VM of spec running, cloned when it does not exist and
@@ -267,6 +277,9 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err := m.selfCheck(ctx, name, guestURL); err != nil {
 		return fail(err)
 	}
+	if err := m.keepAgain(name); err != nil {
+		return fail(err)
+	}
 	return nil
 }
 
@@ -452,6 +465,7 @@ func (m *Machines) Stop(ctx context.Context, name string) error {
 	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
+	m.stopKeeper(name)
 	_ = os.Remove(filepath.Join(m.dir(name), "started"))
 	return err
 }
@@ -461,6 +475,7 @@ func (m *Machines) Remove(ctx context.Context, name string) error {
 	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
+	m.stopKeeper(name)
 	if err := m.Lima.Delete(ctx, name); err != nil {
 		return err
 	}

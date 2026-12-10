@@ -122,6 +122,9 @@ type outsidePlace struct {
 
 	// A sandbox backend.
 	policy *sandboxpolicy.Policy
+	// vm is the VM the place's profile gives its commands, nil without
+	// one: made when the broker starts, started when a command runs.
+	vm     *launchVM
 	file   string   // the backend profile
 	prefix []string // the backend's command line, up to the command
 
@@ -182,8 +185,12 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 		if err != nil {
 			return fail("%v", err)
 		}
+		machine, err := planLaunchVM(cfg, prof, o.workDir)
+		if err != nil {
+			return fail("%v", err)
+		}
 		o.places[entry.Where] = &outsidePlace{
-			container: cc, policy: policy,
+			container: cc, policy: policy, vm: machine,
 			file: filepath.Join(sandboxStateDir(ateamHome), fmt.Sprintf("profile.%d.outside.%d.json", os.Getpid(), sandboxProfileSeq.Add(1))),
 		}
 	}
@@ -240,6 +247,13 @@ func (o *outsideBroker) preparePlaces() error {
 		if err := os.MkdirAll(filepath.Dir(place.file), 0o700); err != nil {
 			return err
 		}
+		if place.vm != nil {
+			// Made now, when a first build may print for minutes; started
+			// when a command of the place runs.
+			if err := place.vm.create(context.Background()); err != nil {
+				return fmt.Errorf("outside commands of %s: %w", where, err)
+			}
+		}
 		prefix, err := sandboxPrefix(context.Background(), place.policy, place.container, place.file, true, nil, "", nil)
 		if err != nil {
 			return fmt.Errorf("outside commands of %s: %w", where, err)
@@ -265,6 +279,11 @@ func (o *outsideBroker) command(entry broker.Entry, cwd string) (*exec.Cmd, erro
 		}
 		argv := slices.Concat(move, []string{inside}, entry.Run)
 		return place.docker.CmdFactory()(context.Background(), argv[0], argv[1:]...), nil
+	}
+	// Started when stopped: after its idle stop, a stop by hand, a sleep
+	// of the machine.
+	if err := place.vm.up(context.Background()); err != nil {
+		return nil, err
 	}
 	argv := slices.Concat(place.prefix, move, []string{cwd}, entry.Run)
 	cmd := exec.Command(argv[0], argv[1:]...)

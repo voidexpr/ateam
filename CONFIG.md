@@ -693,7 +693,7 @@ vm "docker" {
 | `provision` | Scripts run in the VM, as root, in order, while the image is built. Paths beside the file that names them (the built-in ones are embedded). |
 | `build_domains` | The hosts the VM reaches **while the image is built**, added to those of the blocks it is built on. Nothing else is reachable then. |
 | `cpus`, `memory`, `disk` | Sizes; the block's it is built on when unset. `disk` is the template's block's: a disk does not shrink or grow after. |
-| `idle_stop` | How long a VM stays up unused: a duration, `"0"` or `"never"`. Read, not applied yet. |
+| `idle_stop` | How long a VM a launch started stays up unused (no launch that uses it still runs, and its proxy let nothing through): a duration, `"0"` (stops with its last launch) or `"never"`. Default `"30m"`. Stopping loses nothing on disk; it ends running containers. |
 
 - A layer overrides a block attribute by attribute: `vm "base" { memory = 8 }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
 - A name is lowercase letters, digits and dashes, at most 16.
@@ -766,6 +766,8 @@ profile "myproject" {
 | `listen` | Ports the command serves on, for others to reach: `"3000"` or `"127.0.0.1:3000"` (this machine only), `"0.0.0.0:3000"` (other machines too). |
 | `mac_services` | macOS system services the command may reach, by group: `"clipboard"`, `"disks"`, `"authorization"`. A group no profile of the launch lists is closed. See [ISOLATION.md → System services](ISOLATION.md#system-services-macos). |
 | `sockets` | Unix sockets the command may connect to, by path: `"~/.colima/default/docker.sock"`. A path starts with `~` or `/`. Each is readable too, and replaces an exclude on that path. See [ISOLATION.md → Unix sockets](ISOLATION.md#unix-sockets). |
+| `vm` | A [`vm` block](#vm-images): the launch gets a VM of its own, a clone of that block's image, and reaches its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The VM's network is the profile's `domains` (no `localhost` entry), held by a rule root in the VM cannot change. See [`ateam vm`](COMMANDS.md#ateam-vm). |
+| `mounts` | With `vm`: folders of this machine the VM sees, at the same path: `"PATH"` (read-only) or `"PATH:w"`. `"./"` is the launch's working folder. None by default. Lists add up across `use`. |
 | `env` | Variables set in the command's environment: `"NAME=VALUE"`. A value starting with `~/` is under the home. Across `use` the last entry of a name wins. Under a sandbox backend only, as every rule. |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |

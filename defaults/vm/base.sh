@@ -5,5 +5,8 @@
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git make
+# sshfs: how Lima shares a folder of the host with a QEMU VM. Lima would
+# install it at the start of a VM that has a mount, when the network is
+# the project's and no longer holds the package mirrors.
+apt-get install -y -q --no-install-recommends ca-certificates curl git make sshfs
 apt-get clean

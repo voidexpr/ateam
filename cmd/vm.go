@@ -175,16 +175,9 @@ func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string) (strin
 	if err != nil {
 		return "", err
 	}
-	blocks, err := cfg.VMChain(name)
+	chain, _, err := vmChain(cfg, name)
 	if err != nil {
 		return "", err
-	}
-	chain := make([]vm.ImageLayer, len(blocks))
-	for i, b := range blocks {
-		chain[i] = vm.ImageLayer{Name: b.Name, Template: b.Template, CPUs: b.CPUs, Memory: b.Memory, Disk: b.Disk, BuildDomains: b.BuildDomains}
-		for _, s := range b.Scripts {
-			chain[i].Scripts = append(chain[i].Scripts, vm.Script{Name: s.Name, Content: s.Content})
-		}
 	}
 	return machines.BuildImage(cmd.Context(), chain, func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) })
 }
@@ -273,6 +266,28 @@ var vmPipeCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		return nil
+	},
+}
+
+// vmKeeperCmd keeps one VM: started detached with it, it stops the VM
+// once no launch uses it and nothing went through its proxy for IDLE.
+var vmKeeperCmd = &cobra.Command{
+	Use:    vm.KeeperCommand + " NAME IDLE",
+	Short:  "Stop a VM once it is unused (started by ateam with the VM)",
+	Hidden: true,
+	Args:   cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		idle, err := time.ParseDuration(args[1])
+		if err != nil {
+			return err
+		}
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return (&vm.Keeper{M: machines, Name: args[0], Idle: idle, Log: os.Stdout}).Run(ctx)
 	},
 }
 
@@ -547,5 +562,5 @@ func init() {
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
 	vmCmd.AddCommand(vmUpCmd, vmBuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
-	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd)
+	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd, vmKeeperCmd)
 }

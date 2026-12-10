@@ -97,6 +97,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	scalar("effort", &dst.Effort, src.Effort)
 	scalar("max_budget_usd", &dst.MaxBudgetUSD, src.MaxBudgetUSD)
 	scalar("ateam_files", &dst.AteamFiles, src.AteamFiles)
+	scalar("vm", &dst.VM, src.VM)
 	number := func(attr string, d *int, s int) {
 		if s != 0 {
 			*d = s
@@ -132,6 +133,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("mac_services", &dst.Services, src.Services)
 	set("sockets", &dst.Sockets, src.Sockets)
 	set("env", &dst.Env, src.Env)
+	set("mounts", &dst.Mounts, src.Mounts)
 	set("outside_commands", &dst.OutsideCommands, src.OutsideCommands)
 	// Arguments may repeat on purpose, so they are not deduplicated.
 	dst.AgentExtraArgs = append(dst.AgentExtraArgs, src.AgentExtraArgs...)

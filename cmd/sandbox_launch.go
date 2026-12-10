@@ -163,6 +163,8 @@ type launchPlan struct {
 	// or without a sandbox.
 	outside broker.List
 	broker  *outsideBroker
+	// vm is the VM the profile gives the launch, nil without one.
+	vm *launchVM
 	// showPaths: describe lists each path a wildcard rule matched, not
 	// their number alone (profile show, profile export).
 	showPaths bool
@@ -312,6 +314,12 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
+		if plan.vm, err = planLaunchVM(cfg, prof, grantDir); err != nil {
+			return nil, err
+		}
+		if plan.outside, err = withVMUp(plan.outside, plan.vm); err != nil {
+			return nil, err
+		}
 		if plan.broker, plan.outside, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
 			return nil, err
 		}
@@ -444,9 +452,16 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	for _, entry := range prof.Env {
 		env = append(env, sandboxpolicy.EnvEntry{Entry: entry, Source: prof.EntryOrigin("env", entry)})
 	}
+	// A profile's VM: its Docker is reached like any socket a profile
+	// lists. The VM itself is made and started by the caller.
+	machine, err := planLaunchVM(cfg, prof, grantDir)
+	if err != nil {
+		return nil, err
+	}
+	connect, env, extra := machine.grant(connect, env, prof.Extra)
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
-		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: prof.Extra,
+		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: extra,
 		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded,
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services,
@@ -657,10 +672,16 @@ func (p *launchPlan) describe(w io.Writer) {
 	if len(p.policy.DropEnv) > 0 {
 		fmt.Fprintf(w, "env        removed: %s (a terminal multiplexer, closed)\n", strings.Join(p.policy.DropEnv, ", "))
 	}
+	if p.vm != nil {
+		fmt.Fprintf(w, "vm         %s\n", p.vm.describe())
+	}
 	describeOutside(w, p.outside, p.policy)
 	if p.broker != nil {
 		for _, where := range slices.Sorted(maps.Keys(p.broker.places)) {
 			place := p.broker.places[where]
+			if place.vm != nil {
+				fmt.Fprintf(w, "outside in %s: vm %s\n", where, place.vm.describe())
+			}
 			if place.docker != nil {
 				fmt.Fprintf(w, "outside in %s: a %s container; the project is in it as that container mounts it\n", where, place.container.Type)
 				continue
@@ -887,6 +908,9 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	}
 	if plan.policy == nil {
 		return syscall.Exec(argv[0], argv, append(os.Environ(), plan.env...))
+	}
+	if err := plan.vm.up(context.Background()); err != nil {
+		return err
 	}
 	warnFilters(os.Stderr, plan.policy, false)
 	warnPlaces(os.Stderr, plan.broker)

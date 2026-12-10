@@ -1,0 +1,119 @@
+package cmd
+
+import (
+	"bytes"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/sandboxpolicy"
+)
+
+func TestLaunchVMName(t *testing.T) {
+	a := launchVMName("/Users/x/projects/My Project_2", "docker")
+	if !strings.HasPrefix(a, "my-project-2-") || !strings.HasSuffix(a, "-docker") {
+		t.Errorf("name: %s", a)
+	}
+	if b := launchVMName("/Users/y/projects/My Project_2", "docker"); a == b {
+		t.Errorf("two folders of one name share a VM: %s", a)
+	}
+	long := launchVMName("/x/a-very-long-project-folder-name-indeed", "a-sixteen-ch-vm1")
+	if len(long) > 40 {
+		t.Errorf("%s: %d characters", long, len(long))
+	}
+	if n := launchVMName("/", "docker"); !strings.HasPrefix(n, "vm-") {
+		t.Errorf("a folder with no name: %s", n)
+	}
+}
+
+// A launch whose profile names a VM: planned without a side effect, its
+// Docker reached through the launch's rules, its VM shown, and the
+// command that starts it again among the outside commands.
+func TestLaunchWithAVM(t *testing.T) {
+	needFence(t)
+	work := launchFixture(t)
+	home := shortHome(t)
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project", "tools/docker-vm"}, ruleFlags: ruleFlags{
+		read:    readOwnBinary(t),
+		domains: []string{"localhost:8080", "example.com"},
+	}}
+	plan, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := plan.vm
+	if v == nil || v.block != "docker" || len(v.chain) != 2 || !strings.HasSuffix(v.name, "-docker") {
+		t.Fatalf("vm: %+v", v)
+	}
+	if len(v.mounts) != 1 || v.mounts[0].Path != work || !v.mounts[0].Writable {
+		t.Errorf("mounts: %+v", v.mounts)
+	}
+	// The profile's hosts, and no port of this machine.
+	if !slices.Contains(v.allow, "example.com") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.ContainsFunc(v.allow, func(h string) bool { return strings.HasPrefix(h, "localhost") }) {
+		t.Errorf("hosts: %v", v.allow)
+	}
+	if !v.idleEver || v.idle.Minutes() != 30 {
+		t.Errorf("idle stop: %v %v", v.idle, v.idleEver)
+	}
+	socket := filepath.Join(home, "lima", v.name, "sock", "docker.sock")
+	config := filepath.Join(home, "state", "vm", v.name, "docker")
+	if !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == socket }) {
+		t.Errorf("the VM's Docker socket is not the launch's: %v", pathsOfRules(plan.policy.Sockets))
+	}
+	env := map[string]string{}
+	for _, e := range plan.policy.SetEnv {
+		env[e.Name] = e.Value
+	}
+	if env["DOCKER_HOST"] != "unix://"+socket || env["DOCKER_CONFIG"] != config {
+		t.Errorf("env: %v", env)
+	}
+	if !slices.Contains(pathsOfRules(plan.policy.Write), filepath.Join(config, "buildx")) {
+		t.Errorf("buildx's folder is not writable: %v", pathsOfRules(plan.policy.Write))
+	}
+	entry, ok := plan.outside.Match([]string{vmUpCommand})
+	if !ok || entry.Where != broker.Unsandboxed || !slices.Equal(entry.Run[1:], []string{"vm", "up", v.name}) {
+		t.Errorf("the command that starts the VM again: %+v", entry)
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "vm         "+v.name+` (vm "docker"); mounted: `+work+":w; network held to ") || !strings.Contains(out.String(), "stopped after 30m0s unused") {
+		t.Errorf("the launch does not show its VM:\n%s", out.String())
+	}
+	if dirExists(filepath.Join(home, "lima")) || dirExists(filepath.Join(home, "state", "vm")) {
+		t.Error("planning a launch made something of its VM")
+	}
+}
+
+// A place with a VM: the place's own, not the session's.
+func TestPlaceWithAVM(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	shortHome(t)
+	where := "sandbox/ateam-fence/project,tools/docker-vm"
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{
+		read:    readOwnBinary(t),
+		outside: []string{"make test-docker @ " + where},
+	}}
+	plan, err := planLaunch(f, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := plan.broker.places[where]
+	if plan.vm != nil || place == nil || place.vm == nil || place.vm.block != "docker" {
+		t.Fatalf("launch vm %v, place %+v", plan.vm, place)
+	}
+	if _, ok := plan.outside.Match([]string{vmUpCommand}); ok {
+		t.Error("a session with no VM of its own got the command that starts one")
+	}
+	if !slices.ContainsFunc(place.policy.SetEnv, func(e sandboxpolicy.EnvVar) bool { return e.Name == "DOCKER_HOST" }) ||
+		slices.ContainsFunc(plan.policy.SetEnv, func(e sandboxpolicy.EnvVar) bool { return e.Name == "DOCKER_HOST" }) {
+		t.Errorf("DOCKER_HOST: place %v, session %v", place.policy.SetEnv, plan.policy.SetEnv)
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "outside in "+where+": vm "+place.vm.name) {
+		t.Errorf("the launch does not show the place's VM:\n%s", out.String())
+	}
+}

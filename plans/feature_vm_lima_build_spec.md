@@ -622,3 +622,56 @@ build), `defaults/vm/base.sh` and `docker.sh`, `ateam vm build VM`,
   the template passes confined; `docker.sh` finds its packages), clones
   `dk6`, and `make test-docker` passes through it (Docker 29.10.2).
   On disk: base 2.7 GiB, docker 2.9 GiB. Linux: not run yet.
+
+### Step 7, 2026-12-10: a profile's VM, leases, idle stop
+
+`cmd/vm_launch.go` (the VM of a launch), `internal/vm/keeper.go` (leases
+and the keeper), profile attributes `vm` and `mounts`, the built-in
+profile `tools/docker-vm`.
+
+- **Planned with no side effect.** A profile with `vm` gives the launch
+  the Docker socket of its VM (a `sockets` entry), `DOCKER_HOST`,
+  `DOCKER_CONFIG` (the config ateam writes for the VM, readable, its
+  `buildx` folder writable). The names are computed: nothing is made by
+  a dry run or `profile show`.
+- **The VM's name**: the working folder's name (16 characters), six hex
+  of its path's hash, the block: `myproject-1a2b3c-docker`. Not the
+  project's id as the spec said: a launch outside a project has a VM
+  too.
+- **When it is made and started.**
+  - The launch's own profile (`ateam run`, `shell`, `chat`, and the
+    unattended runs): made and started before the command.
+  - A place: made when the broker starts (a first build prints then),
+    started when a command of the place runs, each time it is found
+    stopped. So a place's VM comes back by itself after an idle stop.
+- **Hosts**: the composed profile's `domains` and `deny_domains`, less
+  the `localhost` entries (the command's alone). Rewritten at each use.
+- **Mounts**: recorded when the VM is made. Other mounts later are
+  refused with the command that removes the VM; the spec's
+  stop-edit-start is not built.
+- **Leases**: a file named by the pid of the ateam process of the
+  launch. No release: a lease whose process is gone counts for nothing.
+- **Keeper**: `ateam _vm-keeper NAME IDLE`, detached, started when a
+  launch starts the VM. It looks every tenth of IDLE (2 to 30 s) and
+  stops the VM after IDLE with no live lease and no request the proxy
+  let through. Blocked requests do not count: a guest asks for updates
+  for ever (`api.snapcraft.io` in the Linux run). It leaves when the VM
+  is stopped or started again by someone else. Not the proxy process as
+  the spec said: the proxy's code is DevVM's, unedited.
+- A VM started again another way (`ateam vm up NAME`, `ateam-vm-up`)
+  gets the keeper it had: the idle time is recorded beside the VM.
+- **`ateam-vm-up`**, not `ateam vm up`, is what a session types: an
+  outside command is typed by its first word, and a shim named `ateam`
+  would stand in front of ateam itself inside the sandbox.
+- `base.sh` installs `sshfs`: Lima shares a folder with a QEMU VM
+  through it and would install it at the first start of a VM with a
+  mount, when the package mirrors are no longer reachable. This renames
+  the images: they are built again.
+- Tested with stand-ins: the plan of a launch and of a place, the
+  keeper's rules with a clock of the test's. Not run for real.
+- **Run by the owner, macOS, 2026-12-10**:
+  `ateam run --profile sandbox/ateam-fence/project,tools/docker-vm --domain ... -- make test-docker`
+  rebuilds the two images (`sshfs` in base), clones
+  `ateam-a9df8b-docker`, starts it with the working folder mounted, and
+  `make test-docker` passes inside the sandbox through the VM's Docker.
+  Not run yet: a place, the idle stop, `ateam-vm-up`, Linux.

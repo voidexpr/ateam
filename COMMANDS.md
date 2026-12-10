@@ -631,7 +631,21 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 ### `ateam vm`
 
-The Linux VM of a project and the proxy that holds its network to an allow list. **Being built** (`plans/feature_vm_lima_build_spec.md`): today a VM is made and started by hand, from an image ateam builds, with its network held to the hosts you list.
+The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one (`vm = "docker"`, the built-in `tools/docker-vm`); the commands below make, start and inspect VMs by hand.
+
+**A VM for a launch.** A profile with `vm` gives its command a VM named after the working folder and the block (`myproject-1a2b3c-docker`): a clone of the block's image, made at the first use and kept, with its Docker in `DOCKER_HOST`.
+
+```bash
+ateam run --profile sandbox/ateam-fence/project,tools/docker-vm -- docker ps
+# or, for one command of a session, a place of its own (ateam.hcl):
+#   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"]
+```
+
+- The VM is made when the launch starts (the first time builds the image: minutes) and started before the command runs. A place's VM is started when one of its commands runs, each time it is found stopped.
+- Its network is the profile's `domains`; its mounts the profile's `mounts`. `ateam shell --dry-run ...` shows both on the `vm` line.
+- A VM made with other mounts than the profile's now is refused, not changed: `ateam vm rm NAME`.
+- **Idle stop**: the VM is stopped once no launch that uses it still runs and its proxy let nothing through for the block's `idle_stop` (30 minutes). Nothing on disk is lost.
+- **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm`.
 
 ```bash
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps

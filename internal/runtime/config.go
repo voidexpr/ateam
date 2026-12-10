@@ -325,7 +325,14 @@ type ProfileConfig struct {
 	// user directory and the project's .ateam), which a sandbox closes by
 	// default: for a command that runs ateam itself. "" or "closed" otherwise.
 	AteamFiles string
-	Command    []string // saved command for `ateam run`
+	// VM names a `vm` block: the launch gets a VM of its project, a clone
+	// of that block's image, whose Docker it reaches. Its network is the
+	// profile's Domains. Mounts lists the folders of this machine the VM
+	// sees, at the same path: "PATH" or "PATH:w"; "./" is the launch's
+	// working folder.
+	VM      string
+	Mounts  []string
+	Command []string // saved command for `ateam run`
 
 	// From records which profile each composed value came from: the
 	// attribute name for scalars ("agent"), originKey for list entries.
@@ -335,7 +342,7 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != ""
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != "" || p.VM != ""
 }
 
 // FilterRules counts the rule lines of the profile's own filters.
@@ -512,6 +519,8 @@ type hclProfile struct {
 	Env                []string  `hcl:"env,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
+	VM                 string    `hcl:"vm,optional"`
+	Mounts             []string  `hcl:"mounts,optional"`
 	Command            []string  `hcl:"command,optional"`
 
 	AgentExtraArgsPrepend     []string `hcl:"agent_extra_args_prepend,optional"`
@@ -619,6 +628,11 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	}
 	if err := cfg.composeProfiles(); err != nil {
 		return nil, err
+	}
+	for name, p := range cfg.Profiles {
+		if _, ok := cfg.VMs[p.VM]; p.VM != "" && !ok {
+			return nil, fmt.Errorf("profile %q: vm = %q: no vm block of that name", name, p.VM)
+		}
 	}
 	if err := cfg.FilterSource().Check(); err != nil {
 		return nil, err
@@ -1309,6 +1323,12 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "ateam_files":
 			p.AteamFiles = h.AteamFiles
 			value = h.AteamFiles
+		case "vm":
+			p.VM = h.VM
+			value = h.VM
+		case "mounts":
+			p.Mounts = h.Mounts
+			value = renderList(h.Mounts)
 		case "command":
 			p.Command = h.Command
 			value = renderList(h.Command)
