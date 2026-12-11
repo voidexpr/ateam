@@ -4,7 +4,7 @@ Status, 2026-12-10: **built, steps 1 to 8 of "Order of work"** (see
 "Build log" at the end, which records each step, what differs from this
 spec, and the owner's real runs). `make test-vm` passes on macOS and on
 Linux. What is left is under "Left after this build"
-at the very end.
+at the very end, and in full in `plans/feature_vm_followups.md`.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
 this one says what to build, in what order, and what is left open.
@@ -719,7 +719,19 @@ profile `tools/docker-vm`.
   all eight checks pass. macOS, minimon's `make build build-all` under
   `tools/docker-vm`: passes, the `linux/amd64` build included.
 
+- **Owner, 2026-12-10**: more runs of `ateam run`, `exec` and `chat`
+  with a VM profile, on macOS: "things look ok".
+- Beside this work, the same day: `--profile` takes a `.hcl` file for
+  every command (716bb8a), and the profile `sandbox` is the short name
+  of `sandbox/ateam-fence/project` (f15beb7).
+
 ### Left after this build
+
+**The full list of open issues, and the design ideas discussed after
+the build (profile blocks `docker {}` and `vm {}`, `limactl` for the
+agent, one proxy for the sandbox and the VM), are in
+`plans/feature_vm_followups.md`.** The list below is the short form.
+
 
 - Changed mounts: refused today; stop, `limactl edit`, start is not
   built.
