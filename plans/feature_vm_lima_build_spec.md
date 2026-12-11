@@ -2,8 +2,8 @@
 
 Status, 2026-12-10: **built, steps 1 to 8 of "Order of work"** (see
 "Build log" at the end, which records each step, what differs from this
-spec, and the owner's real runs). Run for real on macOS through step 8
-(`make test-vm` passes); on Linux through step 5. What is left is under "Left after this build"
+spec, and the owner's real runs). `make test-vm` passes on macOS and on
+Linux. What is left is under "Left after this build"
 at the very end.
 It follows the investigation in `plans/feature_vm_docker_capability.md`
 (the experiments, the tools compared, the reasons). That file says why;
@@ -715,10 +715,12 @@ profile `tools/docker-vm`.
   `qemu-user-static` and `binfmt-support` on older releases). This
   renames the `docker` image. To run again.
 
+- **Run by the owner, 2026-12-10, at a4e4d29**: Linux, `make test-vm`:
+  all eight checks pass. macOS, minimon's `make build build-all` under
+  `tools/docker-vm`: passes, the `linux/amd64` build included.
+
 ### Left after this build
 
-- **Not run for real yet**: Linux past step 5 (images, a mount through
-  sshfs on QEMU, the keeper): `make test-vm` there covers them.
 - Changed mounts: refused today; stop, `limactl edit`, start is not
   built.
 - The proxy's password is on `limactl edit`'s command line for a moment.
