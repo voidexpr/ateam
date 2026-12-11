@@ -226,9 +226,12 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	guestURL := strings.Replace(files.URL, "@"+listen, "@"+held.proxy, 1)
 
 	// The VM is told its proxy in its own config, not through limactl's
-	// environment: that one is limactl's too, on this machine.
+	// environment: that one is limactl's too, on this machine. The URL
+	// holds the proxy's password, and a command line is read by other
+	// processes (ps): limactl is given a stand-in, which is then replaced
+	// in the VM's config file.
 	env := map[string]string{
-		"HTTP_PROXY": guestURL, "HTTPS_PROXY": guestURL, "http_proxy": guestURL, "https_proxy": guestURL,
+		"HTTP_PROXY": proxyStandIn, "HTTPS_PROXY": proxyStandIn, "http_proxy": proxyStandIn, "https_proxy": proxyStandIn,
 		"NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
 	}
 	envJSON, _ := json.Marshal(env)
@@ -244,6 +247,9 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		// forwards (Docker's) stay.
 		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
 	); err != nil {
+		return err
+	}
+	if err := m.Lima.replaceInConfig(name, proxyStandIn, guestURL); err != nil {
 		return err
 	}
 
@@ -278,7 +284,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err := m.writeDockerConfig(name, guestURL); err != nil {
 		return fail(err)
 	}
-	if err := m.selfCheck(ctx, name, guestURL); err != nil {
+	if err := m.selfCheck(ctx, name); err != nil {
 		return fail(err)
 	}
 	if err := m.keepAgain(name); err != nil {
@@ -293,6 +299,19 @@ const ignoreGuestPorts = `[` +
 	`{"guestIP":"127.0.0.1","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
 	`{"guestIP":"0.0.0.0","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
 	`{"guestIP":"::","guestPortRange":[1,65535],"proto":"any","ignore":true}]`
+
+// StartProxy starts a proxy whose files were written (WriteProxy),
+// detached, and returns its pid once it listens with its child confined.
+func (m *Machines) StartProxy(ctx context.Context, files ProxyFiles, listen string) (int, error) {
+	return m.launchProxy(ctx, files.Config, filepath.Join(filepath.Dir(files.Log), "proxy.log"), listen)
+}
+
+// StopProxy ends a proxy by its pid.
+func StopProxy(pid int) {
+	if daemon.Alive(pid) {
+		_ = daemon.Signal(pid, 15)
+	}
+}
 
 // launchProxy starts the proxy of a VM, detached, and waits for it to
 // listen.
@@ -474,6 +493,15 @@ func (m *Machines) writeDockerConfig(name, guestURL string) error {
 	return os.Symlink(m.UserDockerPlugins, link)
 }
 
+// proxyStandIn is written where the VM's proxy URL goes while limactl
+// edits a VM's config, and replaced by the URL in the file after.
+const proxyStandIn = "http://ateam:stand-in@proxy.invalid:3128"
+
+// guestProxyEnv starts a shell command run in a VM: it gives the command
+// the proxy variables the VM was told (Lima writes them to
+// /etc/environment), when the session did not have them already.
+const guestProxyEnv = `[ -n "${HTTP_PROXY:-}" ] || { set -a; . /etc/environment; set +a; }; `
+
 // SelfCheckHost is a name no allow list holds: the proxy must refuse it.
 // The check of each start asks for it, which a VM's log then shows.
 const SelfCheckHost = "ateam-self-check.invalid"
@@ -481,7 +509,7 @@ const SelfCheckHost = "ateam-self-check.invalid"
 // selfCheck shows, from inside the VM, that its network is held: a
 // connection that skips the proxy fails, and the proxy answers and
 // refuses a host that is on no list.
-func (m *Machines) selfCheck(ctx context.Context, name, guestURL string) error {
+func (m *Machines) selfCheck(ctx context.Context, name string) error {
 	if m.goos() == "linux" {
 		if err := m.checkQEMURestricted(name); err != nil {
 			return fmt.Errorf("%w. It was stopped", err)
@@ -497,8 +525,10 @@ func (m *Machines) selfCheck(ctx context.Context, name, guestURL string) error {
 	if !strings.Contains(string(direct), "held") {
 		return fmt.Errorf("the VM %s is NOT confined: it reached the internet without its proxy. It was stopped", name)
 	}
-	code, err := m.Lima.Shell(ctx, name, nil, "curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}",
-		"-x", guestURL, "http://"+SelfCheckHost+"/")
+	// The proxy as the VM itself was told it: its URL is not written on
+	// a command line of this machine.
+	code, err := m.Lima.Shell(ctx, name, nil, "sh", "-c", guestProxyEnv+
+		`curl -s -m 8 -o /dev/null -w '%{http_code}' -x "$HTTP_PROXY" http://`+SelfCheckHost+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("the VM %s does not reach its proxy as expected (got %q, want 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), errors.Join(err))
 	}

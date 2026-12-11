@@ -235,7 +235,7 @@ func TestLinkForward(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(c)
-	auth := "Proxy-Authorization: Basic ZGV2dm06azN5\r\n" // devvm:k3y
+	auth := "Proxy-Authorization: Basic YXRlYW06azN5\r\n" // ateam:k3y
 	get := func(u, host string) (int, string) {
 		t.Helper()
 		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n%sProxy-Connection: keep-alive\r\n\r\n", u, host, auth)
@@ -264,7 +264,7 @@ func TestLinkForward(t *testing.T) {
 		t.Fatalf("the link's socket saw %d connections, want 2: %q", len(seen), seen)
 	}
 	for _, req := range seen {
-		if !strings.HasPrefix(req, "GET /") || strings.Contains(req, "Proxy-") || strings.Contains(req, "k3y") || strings.Contains(req, "ZGV2dm06azN5") {
+		if !strings.HasPrefix(req, "GET /") || strings.Contains(req, "Proxy-") || strings.Contains(req, "k3y") || strings.Contains(req, "YXRlYW06azN5") {
 			t.Errorf("the link got %q", req)
 		}
 	}

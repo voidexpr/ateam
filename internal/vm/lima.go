@@ -287,6 +287,25 @@ func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
 	return err
 }
 
+// replaceInConfig replaces old by new in the config file of a stopped
+// VM, which must hold it: for a value that must not be written on a
+// command line.
+func (l *Lima) replaceInConfig(name, old, new string) error {
+	path := filepath.Join(l.Dir(name), "lima.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(data, []byte(old)) {
+		return fmt.Errorf("%s does not hold what limactl was told to write in it", path)
+	}
+	tmp := path + ".ateam"
+	if err := os.WriteFile(tmp, bytes.ReplaceAll(data, []byte(old), []byte(new)), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // Shell runs a command in a running VM, as its user, with stdin as its
 // input, and returns its output; what it writes to its error output goes
 // to Out. A command that fails is an error.

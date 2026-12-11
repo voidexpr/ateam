@@ -15,7 +15,7 @@ func TestString(t *testing.T) {
 	key := strings.Repeat("0123456789abcdef", 2)
 	for _, tc := range []struct{ in, want string }{
 		{"plain line", "plain line"},
-		{"http://devvm:" + key + "@host:3128", "http://devvm:<key>@host:3128"},
+		{"http://ateam:" + key + "@host:3128", "http://ateam:<key>@host:3128"},
 		{"HTTPS_PROXY=http://alice:s3cr%40t@proxy.corp:8080", "HTTPS_PROXY=http://alice:<password>@proxy.corp:8080"},
 		{"value `http://bob:pw@127.0.0.1:3128` and \"https://c:d@e\"", "value `http://bob:<password>@127.0.0.1:3128` and \"https://c:<password>@e\""},
 		{"no user https://host:443/a@b", "no user https://host:443/a@b"},
@@ -23,7 +23,7 @@ func TestString(t *testing.T) {
 		// A proxy URL without a scheme, with its port.
 		{"HTTPS_PROXY=alice:s3cr%40t@proxy.corp:8080", "HTTPS_PROXY=alice:<password>@proxy.corp:8080"},
 		{"proxy alice:pw@10.0.0.1:3128/ and 'bob:p:w@[::1]:80'", "proxy alice:<password>@10.0.0.1:3128/ and 'bob:<password>@[::1]:80'"},
-		{"devvm:" + key + "@192.168.5.2:3129", "devvm:<key>@192.168.5.2:3129"},
+		{"ateam:" + key + "@192.168.5.2:3129", "ateam:<key>@192.168.5.2:3129"},
 		// Ordinary text with an "@" is left alone: ssh targets, emails, a user without a password.
 		{"git@github.com:org/repo.git and ssh alice@host -p 22", "git@github.com:org/repo.git and ssh alice@host -p 22"},
 		{"mailto:bob@example.com, Contact: carol@example.com:25", "mailto:bob@example.com, Contact: carol@example.com:25"},
@@ -98,7 +98,7 @@ func FuzzSplit(f *testing.F) {
 		{"HTTPS_PROXY=", "alice:", "@proxy.corp:8080 next"},
 		{"get ", "http://alice:", "@proxy:3128/x"},
 		{`"`, "https://u:", `@h:1"`},
-		{"x ", "devvm:", "@127.0.0.1:3128"},
+		{"x ", "ateam:", "@127.0.0.1:3128"},
 		{"\n", "bob:", "@[::1]:80\r"},
 		{"x ", "http://alice:", "@proxy:3128/" + strings.Repeat("a", 300)},
 		{"=", "alice:", "@proxy.corp:8080" + strings.Repeat("b", 300)},
@@ -152,7 +152,7 @@ func TestInFile(t *testing.T) {
 	key := strings.Repeat("fedcba9876543210", 4)
 	path := filepath.Join(t.TempDir(), "ha.stderr.log")
 	before := `level=info msg="Replacing \"HTTPS_PROXY\" value ` + "`http://alice:" + pass + "@127.0.0.1:3128`" + `"` + "\n" +
-		"proxy http://devvm:" + key + "@192.168.5.2:3129 kept\nno user https://host:443/a@b\n"
+		"proxy http://ateam:" + key + "@192.168.5.2:3129 kept\nno user https://host:443/a@b\n"
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // the test's own file
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func (c *counting) ReadAt(p []byte, off int64) (int, error) {
 func TestIn(t *testing.T) {
 	t.Parallel()
 	pass := "e2e-not-a-secret" //nolint:gosec // a fake password
-	log := Bytes("[  OK  ] boot\n+ echo HTTPS_PROXY=http://devvm:" + pass[:5])
+	log := Bytes("[  OK  ] boot\n+ echo HTTPS_PROXY=http://ateam:" + pass[:5])
 	at, err := In(log, int64(len(log)), Look{}, 1<<20)
 	if err != nil || at.Line != int64(len("[  OK  ] boot\n")) || at.Read != int64(len(log)) {
 		t.Fatalf("look %+v, %v", at, err)
@@ -205,7 +205,7 @@ func TestIn(t *testing.T) {
 		t.Errorf("after the line ended: %q", log)
 	}
 	// A reboot writes it again, past where the last look ended.
-	log = append(log, "+ echo HTTPS_PROXY=http://devvm:"+pass+"@192.168.5.2:3129\n"...)
+	log = append(log, "+ echo HTTPS_PROXY=http://ateam:"+pass+"@192.168.5.2:3129\n"...)
 	if _, err := In(log, int64(len(log)), at, 1<<20); err != nil || strings.Contains(string(log), pass) {
 		t.Errorf("written again: %q, %v", log, err)
 	}
@@ -303,9 +303,9 @@ func TestInLeading(t *testing.T) {
 func TestUnended(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{ //nolint:gosec // fake passwords
-		"a\nproxy http://devvm:0123abcd":   "a\nproxy http://devvm:********",
+		"a\nproxy http://ateam:0123abcd":   "a\nproxy http://ateam:********",
 		"a\nHTTPS_PROXY=http://alice:s3cr": "a\nHTTPS_PROXY=http://alice:****",
-		"a\nhttp://devvm:0123abcd@h:1\n":   "a\nhttp://devvm:0123abcd@h:1\n",
+		"a\nhttp://ateam:0123abcd@h:1\n":   "a\nhttp://ateam:0123abcd@h:1\n",
 		"plain text, cut":                  "plain text, cut",
 		"":                                 "",
 	} {

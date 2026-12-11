@@ -129,7 +129,7 @@ const maxConnects = 1024
 
 // ProxyUser is the user every request names with its password, a VM's or a build's own, as devvm's
 // backends put it in a guest's proxy settings.
-const ProxyUser = "devvm"
+const ProxyUser = "ateam"
 
 // authorized: the request carries the VM's password (Basic, user ProxyUser). Lima's hostagent makes the
 // VM's connections, so the port alone can't tell the VM apart from anything else on the host that

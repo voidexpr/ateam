@@ -83,10 +83,10 @@ func TestBuildImage(t *testing.T) {
 	if !sized {
 		t.Errorf("the second layer's sizes: %v", fake.called("edit"))
 	}
-	// The scripts, as root, told the proxy, in order.
+	// The scripts, as root, with the proxy the VM was told, in order.
 	var scripts []string
 	for _, c := range fake.called("shell") {
-		if strings.Contains(c, "sudo env HTTP_PROXY=http://devvm:") && strings.HasSuffix(c, "sh -c exec sh -s >&2") {
+		if strings.HasSuffix(c, "-- sudo sh -c set -a; . /etc/environment; set +a; exec sh -s >&2") {
 			scripts = append(scripts, strings.Fields(c)[2])
 		}
 	}
@@ -133,7 +133,7 @@ func TestBuildImageFails(t *testing.T) {
 	lima, fake := newFakeLima(t, map[string]string{})
 	fail := true
 	fake.shell = func(args []string) ([]byte, error) {
-		if fail && strings.Contains(strings.Join(args, " "), "sudo env") {
+		if fail && strings.Contains(strings.Join(args, " "), "exec sh -s") {
 			return nil, errors.New("exit status 100")
 		}
 		return goodGuest(args)

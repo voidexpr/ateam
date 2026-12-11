@@ -324,7 +324,7 @@ func TestUpstreamTunnel(t *testing.T) {
 	useUpstream(t, s, f, "")
 	out := logs(s)
 	addr := listen(t, s)
-	vmAuth := "Proxy-Authorization: " + authOf("devvm", "k3y") + "\r\n"
+	vmAuth := "Proxy-Authorization: " + authOf(ProxyUser, "k3y") + "\r\n"
 
 	c, err := new(net.Dialer).DialContext(t.Context(), "tcp", addr)
 	must(t, err)
@@ -564,7 +564,7 @@ func TestUpstreamPlainHTTP(t *testing.T) {
 	useUpstream(t, s, f, "")
 	out := logs(s)
 	addr := listen(t, s)
-	pu, _ := url.Parse("http://devvm:k3y@" + addr)
+	pu, _ := url.Parse("http://ateam:k3y@" + addr)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://allowed.test/x?y=1", nil)
 	resp, err := client.Do(req)
@@ -582,12 +582,12 @@ func TestUpstreamPlainHTTP(t *testing.T) {
 	}
 	// The upstream gets the host that was checked, canonical, whatever the VM's spelling.
 	if c, _ := roundTrip(t, addr,
-		"GET http://ALLOWED.test.:8080/y HTTP/1.1\r\nHost: x\r\nProxy-Authorization: "+authOf("devvm", "k3y")+"\r\nConnection: close\r\n\r\n"); c != http.StatusForbidden {
+		"GET http://ALLOWED.test.:8080/y HTTP/1.1\r\nHost: x\r\nProxy-Authorization: "+authOf(ProxyUser, "k3y")+"\r\nConnection: close\r\n\r\n"); c != http.StatusForbidden {
 		t.Errorf("a port the policy doesn't allow: %d", c)
 	}
 	s.egress.pol = writePolicy(t, "allowed.test\nallowed.test:8080\n")
 	code, _ := roundTrip(t, addr,
-		"GET http://ALLOWED.test.:8080/y HTTP/1.1\r\nHost: x\r\nProxy-Authorization: "+authOf("devvm", "k3y")+"\r\nConnection: close\r\n\r\n")
+		"GET http://ALLOWED.test.:8080/y HTTP/1.1\r\nHost: x\r\nProxy-Authorization: "+authOf(ProxyUser, "k3y")+"\r\nConnection: close\r\n\r\n")
 	if reqs := f.requests(); code != http.StatusOK || len(reqs) != 2 || !strings.HasPrefix(reqs[1], "GET http://allowed.test:8080/y ") {
 		t.Errorf("an odd spelling: %d, the upstream saw %q", code, reqs)
 	}
@@ -596,7 +596,7 @@ func TestUpstreamPlainHTTP(t *testing.T) {
 	// host:port alone.
 	f.status = http.StatusProxyAuthRequired
 	code, body := roundTrip(t, addr,
-		"CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\nProxy-Authorization: "+authOf("devvm", "k3y")+"\r\n\r\n")
+		"CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\nProxy-Authorization: "+authOf(ProxyUser, "k3y")+"\r\n\r\n")
 	if l := out.String(); code != http.StatusForbidden || !strings.Contains(l, "answered 407") || strings.Contains(body+l, upPassword) {
 		t.Errorf("refused upstream: %d %q, the logs %s", code, body, l)
 	}

@@ -629,6 +629,28 @@ ateam profile gen --dry-run                              # the prompt, with what
 - **Checks before anything is written**: the file holds one profile block and nothing else; it writes only `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands` (and `agent`, `model`, `agent_extra_args` when given); it holds what the command line asked for; it loads; a launch of it plans on this machine. A failure prints the agent's answer and writes nothing. A `WARNING` names each risky grant the agent added: an `override` line, a write outside the project, an include of `~` or `/`, an outside command `@ unsandboxed` or ending in `*`, a `*/open`, `*/native` or `agent/ateam` profile, a profile whose outside commands run `@ unsandboxed` (`dev/macos`, `dev/ios`: one line per entry).
 - **Then**: it prints `ateam probe --start-sandbox --profile FILE`; `--probe` runs it.
 
+### `ateam proxy`
+
+Every command under the ateam-fence sandbox and every VM has a network proxy of its own, the same program for both: it decides what is reached (the profile's `domains`) and logs each decision. See [VM_DOCKER_PROXY_DESIGN.md](VM_DOCKER_PROXY_DESIGN.md).
+
+```bash
+ateam proxy logs --blocked     # what this folder's commands and VMs were refused
+ateam proxy logs -n 50         # the last 50 decisions
+```
+
+**`ateam proxy logs`** prints the decisions of the proxies of the current folder (the project's root inside a project), merged in the order they were made. Each line names its proxy: `FOLDER-ID-sandbox` for a sandboxed command, or the VM.
+
+| Flag | Description |
+|---|---|
+| `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
+| `-n`, `--last N` | Only the last N decisions. |
+| `--json` | The logs' own JSON lines. |
+| `--all` | The proxies of every folder. |
+
+- While a command runs, its decisions are there as they are made: run the command again to see more.
+- One log file a proxy: `~/.ateam/state/proxy/FOLDER-ID-sandbox/WHEN-PID/logs/network.jsonl` for a sandboxed command (the last 30 of a folder are kept), `~/.ateam/state/vm/NAME/logs/network.jsonl` for a VM.
+- A launch with `domains = ["*"]` (every host), or under nono, is not decided by ateam's proxy and not logged here.
+
 ### `ateam vm`
 
 The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one (`vm = "docker"`, the built-in `tools/docker-vm`); the commands below make, start and inspect VMs by hand.

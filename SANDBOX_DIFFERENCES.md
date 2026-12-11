@@ -118,7 +118,7 @@ Source: `nono profile show default --json` (the groups of the default profile) a
 - A path nono sets per launch (`$TMPDIR`) is not a rule there.
 - ateam lifts a block for a path its own rules make readable (`bypass_protection`): under `sandbox/nono/open` the shell startup files are readable.
 
-### fence (the fork ateam builds with, `v0.0.0-20261207223918-e6e71df4fc11`)
+### fence (the fork ateam builds with, `v0.0.0-20261211140834-9dc873e2f10d`)
 
 Source: the code of the fork in the module cache, `internal/sandbox/dangerous.go`, `macos.go`, `linux.go`.
 

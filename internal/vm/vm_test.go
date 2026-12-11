@@ -94,7 +94,7 @@ func TestWriteProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	password := cfg.Password.Reveal()
-	if len(password) < 32 || files.URL != "http://devvm:"+password+"@127.0.0.1:18080" {
+	if len(password) < 32 || files.URL != "http://ateam:"+password+"@127.0.0.1:18080" {
 		t.Errorf("URL %q for a password of %d characters", files.URL, len(password))
 	}
 	if cfg.Log != files.Log || files.Log == "" || cfg.ProxyLog == "" || cfg.Listen != spec.Listen || len(cfg.Policies) != 1 {

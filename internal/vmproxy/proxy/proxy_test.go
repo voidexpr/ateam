@@ -1075,9 +1075,9 @@ func TestProxyAuth(t *testing.T) {
 		want int
 	}{
 		{"", http.StatusProxyAuthRequired},
-		{basic("devvm:wrong"), http.StatusProxyAuthRequired},
+		{basic("ateam:wrong"), http.StatusProxyAuthRequired},
 		{basic("other:k3y"), http.StatusProxyAuthRequired},
-		{basic("devvm:k3y"), http.StatusOK},
+		{basic("ateam:k3y"), http.StatusOK},
 	} {
 		for _, req := range []string{"GET http://devvm.proxy/blocked HTTP/1.1\r\nHost: devvm.proxy\r\n", "CONNECT devvm.proxy:443 HTTP/1.1\r\nHost: devvm.proxy:443\r\n"} {
 			h := req
@@ -1511,7 +1511,7 @@ func TestMainRuns(t *testing.T) {
 	if got := <-kept; !slices.Equal(got, []string{serial}) {
 		t.Errorf("kept %q", got)
 	}
-	pu, _ := url.Parse("http://devvm:k3y@" + addr)
+	pu, _ := url.Parse("http://ateam:k3y@" + addr)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 	fetch := func(u string) (int, string, error) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)

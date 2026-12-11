@@ -1,0 +1,166 @@
+package cmd
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ateam/internal/vm"
+	"github.com/ateam/internal/vmproxy/proxy"
+	"github.com/spf13/cobra"
+)
+
+var proxyCmd = &cobra.Command{
+	Use:   "proxy",
+	Short: "The network proxies of sandboxed commands and VMs",
+	Long: `Every sandboxed command and every VM has a proxy of its own, which
+decides what it reaches (the profile's domains) and logs each decision.
+The same proxy for both; a log file each.`,
+}
+
+var (
+	proxyLogsBlocked bool
+	proxyLogsJSON    bool
+	proxyLogsAll     bool
+	proxyLogsLast    int
+)
+
+var proxyLogsCmd = &cobra.Command{
+	Use:   "logs",
+	Short: "What the proxies of this folder's commands and VMs allowed and blocked",
+	Long: `Prints the decisions of the proxies of the current folder (the project's
+root inside a project), merged in the order they were made: those of
+its sandboxed commands, one proxy a command, and those of its VMs. Each
+line names its proxy: FOLDER-ID-sandbox, or the VM.
+
+  ateam proxy logs --blocked     # the hosts to add to a profile's domains
+  ateam proxy logs -n 50         # the last 50 decisions
+
+While a command runs, its decisions are there as they are made. The logs
+of the last ` + fmt.Sprint(sandboxProxyKept) + ` sandboxed commands of a folder are kept; a VM's log stays
+with the VM. ` + "`ateam vm log NAME -f`" + ` follows one VM's.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		grantDir, _, _, err := launchPlaces()
+		if err != nil {
+			return err
+		}
+		prefix := ""
+		if !proxyLogsAll {
+			prefix = strings.TrimSuffix(launchVMName(grantDir, "x"), "x")
+		}
+		lines, err := proxyLogLines(proxyLogFiles(homeDirFlag(), prefix))
+		if err != nil {
+			return err
+		}
+		if n := proxyLogsLast; n > 0 {
+			// Counted among the lines that will be shown.
+			kept := lines[:0:0]
+			for _, l := range lines {
+				if !proxyLogsBlocked || l.event.Event == "blocked" {
+					kept = append(kept, l)
+				}
+			}
+			lines = kept[max(0, len(kept)-n):]
+		}
+		for _, l := range lines {
+			printProxyEvent(os.Stdout, l.raw, l.event, proxyLogsBlocked, proxyLogsJSON, true)
+		}
+		return nil
+	},
+}
+
+// proxyLogFiles returns the logs of the proxies whose name starts with
+// prefix ("" for all): those of sandboxed commands, a folder a command,
+// and those of VMs.
+func proxyLogFiles(ateamHome, prefix string) []string {
+	var files []string
+	for _, pattern := range []string{
+		filepath.Join(ateamHome, "state", "proxy", prefix+"*", "*", "logs", "network.jsonl"),
+		filepath.Join(ateamHome, "state", "vm", prefix+"*", "logs", "network.jsonl"),
+	} {
+		found, _ := filepath.Glob(pattern)
+		files = append(files, found...)
+	}
+	return files
+}
+
+type proxyLogLine struct {
+	raw   []byte
+	event proxy.Event
+}
+
+// proxyLogLines reads the decisions of the log files, in the order they
+// were made.
+func proxyLogLines(files []string) ([]proxyLogLine, error) {
+	var lines []proxyLogLine
+	for _, file := range files {
+		f, err := os.Open(file)
+		if err != nil {
+			continue // removed since it was listed
+		}
+		r := bufio.NewReader(f)
+		for {
+			raw, err := r.ReadBytes('\n')
+			if err != nil {
+				break // the end, or a line still being written
+			}
+			var e proxy.Event
+			if json.Unmarshal(raw, &e) == nil && e.Event != "" {
+				lines = append(lines, proxyLogLine{raw: raw, event: e})
+			}
+		}
+		_ = f.Close()
+	}
+	slices.SortStableFunc(lines, func(a, b proxyLogLine) int { return strings.Compare(a.event.Time, b.event.Time) })
+	return lines, nil
+}
+
+// printProxyEvent prints one decision of a proxy: its own JSON line, or
+// when it was made, by which proxy when named, what it was, for what, and
+// why.
+func printProxyEvent(w io.Writer, raw []byte, e proxy.Event, blockedOnly, asJSON, named bool) {
+	if blockedOnly && e.Event != "blocked" {
+		return
+	}
+	if asJSON {
+		_, _ = w.Write(raw)
+		return
+	}
+	// The check ateam makes at each start of a VM, not the VM's own
+	// doing: in the log's own lines (--json) only.
+	if e.Host == vm.SelfCheckHost {
+		return
+	}
+	target := fmt.Sprintf("%s:%d", e.Host, e.Port)
+	if e.Method != "" {
+		target += " " + e.Method + " " + e.Path
+	}
+	why := e.Rule
+	if e.Reason != "" {
+		why = e.Reason
+	}
+	fmt.Fprintf(w, "%s  ", e.Time)
+	if named {
+		fmt.Fprintf(w, "%-28s ", string(e.VM))
+	}
+	fmt.Fprintf(w, "%-9s %s", e.Event, target)
+	if why != "" {
+		fmt.Fprintf(w, "  (%s)", why)
+	}
+	fmt.Fprintln(w)
+}
+
+func init() {
+	proxyLogsCmd.Flags().BoolVar(&proxyLogsBlocked, "blocked", false, "only what was blocked")
+	proxyLogsCmd.Flags().BoolVar(&proxyLogsJSON, "json", false, "the logs' own JSON lines")
+	proxyLogsCmd.Flags().BoolVar(&proxyLogsAll, "all", false, "the proxies of every folder, not this one's alone")
+	proxyLogsCmd.Flags().IntVarP(&proxyLogsLast, "last", "n", 0, "only the last N decisions")
+	proxyCmd.AddCommand(proxyLogsCmd)
+	rootCmd.AddCommand(proxyCmd)
+}

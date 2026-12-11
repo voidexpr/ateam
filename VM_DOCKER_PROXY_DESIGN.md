@@ -3,8 +3,9 @@
 The reference design of ateam's network proxies: how they work today,
 what each piece protects against, the direction decided with the owner,
 and the future work. Started 2026-12-10, after the VM work was built.
-**Sections 2 and 3 describe what is built. From section 4 on, nothing is
-built unless it says so.**
+**Section 2 describes the first state (two proxies), section 11 what
+was built after from this design. In between, nothing is built unless it
+says so.**
 
 Related: `plans/feature_vm_followups.md` (state of the VM work, open
 issues, other ideas), `plans/feature_vm_lima_build_spec.md` (what was
@@ -308,3 +309,64 @@ A simpler first step the owner also named: an outside command that runs
 To check before building: that `ssh`, `git` and `scp` are content with
 an agent that refuses everything but list and sign (DevVM's relay says
 yes); the helper under ateam-fence on both systems.
+
+## 11. Built from this design (2026-12-10)
+
+Four things, in the order the owner asked for them.
+
+**The URL says `ateam`, and each proxy has its own password.**
+
+- `http://ateam:PASSWORD@HOST:PORT`. The name is a constant of the
+  proxy and of what keeps a key out of logs (`redact`), both in the copy
+  of DevVM's code: `scripts/sync-devvm-proxy.sh` now changes it in both,
+  and in their tests, which pass.
+- A password per proxy: one per VM (kept over its restarts), one per
+  sandboxed command (made at its start).
+
+**No secret on a command line.**
+
+- A VM's proxy URL was in `limactl edit`'s arguments. limactl is now
+  given a stand-in, which ateam replaces in the VM's `lima.yaml` by a
+  file write.
+- The start check and the provision scripts no longer carry the URL in
+  their arguments: they read it in the VM, where Lima wrote it
+  (`/etc/environment`).
+- A test reads every command line of a confined start and wants the
+  password on none.
+
+**One log a proxy, each line naming its proxy; `ateam proxy logs`.**
+
+- Each line had the proxy's name already (`vm`): a VM's name, or
+  `FOLDER-ID-sandbox` for the commands of a working folder.
+- `ateam proxy logs [--blocked] [-n N] [--json] [--all]` merges the logs
+  of the current folder's proxies in time order. It does not follow
+  (`ateam vm log NAME -f` follows one VM's).
+
+**ateam's proxy takes over from fence's for a sandboxed command.**
+
+- Started by `ateam fence-exec`, the process that starts the command
+  under fence, and ended with it: one proxy a sandboxed command, also
+  for a place's command and an unattended run. Planning and a dry run
+  start nothing.
+- Its port and password are made at that moment and never leave that
+  process and the proxy's own config file (removed when it ends; its
+  log stays).
+- fence's lists are emptied and its `upstreamProxy` is set, with
+  `defaultAction = "proxy"`: every HTTP and HTTPS request goes to
+  ateam's proxy. fence's SOCKS proxy then refuses everything: SOCKS is
+  closed for the command.
+- **A change in the fence fork**: its CONNECT to an upstream proxy now
+  sends the credentials of the upstream's URL (it did for plain HTTP
+  only). Without it HTTPS gets a 407 from ateam's proxy.
+- Differences a user sees: a host with no port is ports 443 and 80
+  (fence took any port); nothing but HTTP and HTTPS leaves the sandbox;
+  `domains = ["*"]` stays fence's, not logged. The nono backend is
+  untouched: its network is nono's own.
+- The proxy's child must be confined, as for a VM: a command whose
+  proxy cannot confine its child does not start.
+
+Run for real: the ateam-fence probes on Linux in a container
+(`make test-sandbox-docker`), with the fork's change: an allowed host is
+reached, another refused, a direct connection refused. Not run yet: the
+same on macOS (`make test-sandbox`), a VM start with the stand-in
+(`make test-vm`), an agent run.

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -74,6 +75,13 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	if err != nil {
 		return 0, err
 	}
+	// The hosts of the command are decided and logged by ateam's proxy,
+	// started here with the command.
+	stopProxy, err := startSandboxProxy(context.Background(), cfg, workDir)
+	if err != nil {
+		return 0, fmt.Errorf("the proxy of this command: %w", err)
+	}
+	defer stopProxy()
 	manager := fence.NewManager(cfg, false, false)
 	defer manager.Cleanup()
 	if len(exposures) > 0 {

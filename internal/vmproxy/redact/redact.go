@@ -17,7 +17,7 @@ import (
 
 // proxyKey is a VM's proxy key (32 hex digits) or the build proxy's password (64) in a proxy
 // URL, which lets a process act as that VM or build.
-var proxyKey = regexp.MustCompile(`devvm:([0-9a-f]{32,64})@`)
+var proxyKey = regexp.MustCompile(`ateam:([0-9a-f]{32,64})@`)
 
 // urlPassword is the password in a URL's user info (scheme://user:password@), of any length, as a
 // token in a URL can run to kilobytes.
@@ -47,10 +47,10 @@ const (
 	passwordStandIn = "<password>"
 )
 
-// String is s with each proxy key written as devvm:<key>@ and each other URL password as
+// String is s with each proxy key written as ateam:<key>@ and each other URL password as
 // user:<password>@, in a URL with a scheme or a proxy URL without one.
 func String(s string) string {
-	s = proxyKey.ReplaceAllString(s, "devvm:"+keyStandIn+"@")
+	s = proxyKey.ReplaceAllString(s, "ateam:"+keyStandIn+"@")
 	for _, re := range secrets()[1:] {
 		s = replaceLast(s, re)
 	}
@@ -176,7 +176,7 @@ func In(f File, size int64, at Look, limit int64) (Look, error) {
 // unendedKey and unendedPassword are the starts of a secret that a line cut before its end can
 // hold: a proxy key without its "@" yet, and a URL's password without its "@" yet.
 var (
-	unendedKey      = regexp.MustCompile(`devvm:([0-9a-f]{1,64})$`)
+	unendedKey      = regexp.MustCompile(`ateam:([0-9a-f]{1,64})$`)
 	unendedPassword = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@"'` + "`" + `]*:([^\s@/?#]+)$`)
 )
 

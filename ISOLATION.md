@@ -255,6 +255,14 @@ Differences from nono (the full table per operating system, with the network rul
 
 `ateam profile export NAME --backend ateam-fence` (or `nono`) writes a profile for the other backend than its own.
 
+**The network of a command under ateam-fence goes through ateam's own proxy**, the one a VM has (`ateam proxy logs`, [VM_DOCKER_PROXY_DESIGN.md](VM_DOCKER_PROXY_DESIGN.md)).
+
+- A proxy is started with each sandboxed command and ends with it. fence still holds the command to one port; what passes it is handed to ateam's proxy, which decides by the profile's `domains` and `deny_domains` and logs every decision.
+- A host with no port is its ports 443 and 80. Another port is written: `example.com:8443`.
+- HTTP and HTTPS only. Nothing else leaves the sandbox: there is no SOCKS proxy for the command any more, so a tool that speaks neither (ssh, for one) reaches no host. ssh through the proxy is future work.
+- A command with no `domains` has no proxy and no network. `domains = ["*"]` is left to fence, with every host open and no log.
+- The `localhost` entries are fence's, as before.
+
 ### Where a sandbox backend can start
 
 Both backends use the operating system's own sandbox. Where that is not available, the launch fails; ateam does not fall back to running without it.

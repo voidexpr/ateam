@@ -15,7 +15,7 @@ import (
 
 // ProxyUser is the user name of a proxy URL: the proxy checks the
 // password alone, and this is the name its clients are given.
-const ProxyUser = "devvm"
+const ProxyUser = proxy.ProxyUser
 
 // ProxySpec is what a VM's proxy runs with.
 type ProxySpec struct {

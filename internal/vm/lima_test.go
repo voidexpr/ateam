@@ -80,6 +80,16 @@ func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, erro
 		return []byte(out.String()), nil
 	case "create":
 		f.vms[strings.TrimPrefix(args[1], "--name=")] = "Stopped"
+	case "edit":
+		// The VM's config, as far as a test reads it: what was set.
+		name := args[len(args)-1]
+		_ = os.MkdirAll(filepath.Join(home, name), 0o755)
+		file, err := os.OpenFile(filepath.Join(home, name, "lima.yaml"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		_, _ = file.WriteString(line + "\n")
+		_ = file.Close()
 	case "clone":
 		to := args[3]
 		f.vms[to] = "Stopped"
@@ -324,7 +334,7 @@ func TestUpConfined(t *testing.T) {
 		t.Errorf("the proxy's config: %+v", cfg)
 	}
 	_, port, _ := net.SplitHostPort(cfg.Listen)
-	guest := "http://devvm:" + cfg.Password.Reveal() + "@192.168.5.2:" + port
+	guest := "http://ateam:" + cfg.Password.Reveal() + "@192.168.5.2:" + port
 
 	// The order: the config edited while stopped, then the start under
 	// the sandbox, then the guest.
@@ -340,8 +350,19 @@ func TestUpConfined(t *testing.T) {
 		t.Errorf("order of limactl calls: %s\n%s", got, strings.Join(fake.calls, "\n"))
 	}
 	edit := fake.called("edit")[1]
-	if !strings.Contains(edit, ".propagateProxyEnv = false") || !strings.Contains(edit, `"HTTPS_PROXY":"`+guest+`"`) {
+	if !strings.Contains(edit, ".propagateProxyEnv = false") {
 		t.Errorf("the VM is not told its proxy: %s", edit)
+	}
+	told, _ := os.ReadFile(filepath.Join(lima.Home, "build", "lima.yaml"))
+	if !strings.Contains(string(told), `"HTTPS_PROXY":"`+guest+`"`) || strings.Contains(string(told), "stand-in") {
+		t.Errorf("the VM's config does not hold its proxy:\n%s", told)
+	}
+	// The proxy's password is on no command line: other processes read
+	// those.
+	for _, c := range fake.calls {
+		if strings.Contains(c, cfg.Password.Reveal()) {
+			t.Errorf("the proxy's password is on a command line: %s", c)
+		}
 	}
 	profile := filepath.Join(dir, "sandbox.sb")
 	if start := fake.called("start"); len(start) != 1 || start[0] != "[/usr/bin/sandbox-exec -f "+profile+"] start --tty=false --timeout 5m build" {
@@ -511,9 +532,9 @@ func TestUpConfinedLinux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guest := "http://devvm:" + cfg.Password.Reveal() + "@192.168.5.4:3128"
-	if edit := fake.called("edit")[1]; !strings.Contains(edit, `"HTTPS_PROXY":"`+guest+`"`) {
-		t.Errorf("the VM is not told its proxy: %s", edit)
+	guest := "http://ateam:" + cfg.Password.Reveal() + "@192.168.5.4:3128"
+	if told, _ := os.ReadFile(filepath.Join(lima.Home, "build", "lima.yaml")); !strings.Contains(string(told), `"HTTPS_PROXY":"`+guest+`"`) {
+		t.Errorf("the VM's config does not hold its proxy:\n%s", told)
 	}
 	wrapper := filepath.Join(dir, "qemu")
 	if start := fake.called("start"); len(start) != 1 || start[0] != "start --tty=false --timeout 5m build" {

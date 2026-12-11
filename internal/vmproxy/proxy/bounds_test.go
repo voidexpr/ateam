@@ -154,7 +154,7 @@ func TestProxyWaitingConnections(t *testing.T) {
 	}
 	// The VM's own connection still gets its room, however many wait.
 	c := dialProxy(t, addr)
-	_, _ = io.WriteString(c, "GET http://devvm.proxy/blocked HTTP/1.1\r\nHost: devvm.proxy\r\nProxy-Authorization: Basic ZGV2dm06azN5\r\n\r\n")
+	_, _ = io.WriteString(c, "GET http://devvm.proxy/blocked HTTP/1.1\r\nHost: devvm.proxy\r\nProxy-Authorization: Basic YXRlYW06azN5\r\n\r\n")
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatal(err)

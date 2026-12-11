@@ -588,31 +588,7 @@ func printVMEvent(w io.Writer, line []byte, blockedOnly, asJSON bool) {
 	if json.Unmarshal(line, &e) != nil || e.Event == "" {
 		return
 	}
-	if blockedOnly && e.Event != "blocked" {
-		return
-	}
-	if asJSON {
-		_, _ = w.Write(line)
-		return
-	}
-	// The check ateam makes at each start of the VM, not the VM's own
-	// doing: in the log's own lines (--json) only.
-	if e.Host == vm.SelfCheckHost {
-		return
-	}
-	target := fmt.Sprintf("%s:%d", e.Host, e.Port)
-	if e.Method != "" {
-		target += " " + e.Method + " " + e.Path
-	}
-	why := e.Rule
-	if e.Reason != "" {
-		why = e.Reason
-	}
-	fmt.Fprintf(w, "%s  %-9s %s", e.Time, e.Event, target)
-	if why != "" {
-		fmt.Fprintf(w, "  (%s)", why)
-	}
-	fmt.Fprintln(w)
+	printProxyEvent(w, line, e, blockedOnly, asJSON, false)
 }
 
 func init() {

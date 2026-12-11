@@ -62,6 +62,19 @@ EOF
 perl -0pi -e 's#(func TestDetach\(t \*testing\.T\) \{\n)#$1\t// Added by scripts/sync-devvm-proxy.sh: see that script.\n\tif p, err := os.StartProcess("/bin/ps", []string{"ps"}, &os.ProcAttr{}); err != nil {\n\t\tt.Skip("ps cannot run here (a macOS sandbox refuses it):", err)\n\t} else {\n\t\t_, _ = p.Wait()\n\t}\n#' "$DST/daemon/daemon_test.go"
 grep -q 'Added by scripts/sync-devvm-proxy.sh' "$DST/daemon/daemon_test.go" || { echo "TestDetach was not found in daemon_test.go: the skip was not added" >&2; exit 1; }
 
+# The user of a proxy URL is ateam's, not devvm's: http://ateam:KEY@host.
+# The name is in the check of a request's password (proxy) and in what
+# keeps a key out of the logs (redact), and in their tests. The copy's own
+# tests of both are what shows the change is whole.
+find "$DST/proxy" "$DST/redact" -name '*.go' -exec perl -pi -e '
+  s#^const ProxyUser = "devvm"#const ProxyUser = "ateam"#;
+  s#authOf\("devvm", #authOf(ProxyUser, #g;
+  s#devvm:(?=k3y|wrong|<key>|0123abcd|\*{8}|\(\[0-9a-f\]|"\s*\+|",\s*"\@)#ateam:#g;
+  s#ZGV2dm06azN5#YXRlYW06azN5#g;
+  s#// devvm:k3y#// ateam:k3y#' {} +
+grep -q 'const ProxyUser = "ateam"' "$DST/proxy/proxy.go" || { echo "ProxyUser was not found in proxy.go" >&2; exit 1; }
+grep -q 'ateam:(\[0-9a-f\]{32,64})@' "$DST/redact/redact.go" || { echo "the proxy key pattern was not found in redact.go" >&2; exit 1; }
+
 cp "$SRC/LICENSE" "$DST/LICENSE"
 commit=$(cd "$SRC" && git rev-parse HEAD)
 when=$(cd "$SRC" && git log -1 --format=%ad --date=short)

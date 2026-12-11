@@ -6,12 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/ateam/internal/vmproxy/proxy"
 )
 
 // An image is a VM built once from a recipe, stopped, and never started
@@ -149,21 +146,14 @@ func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer Im
 		return err
 	}
 	stop := func() error { return m.Stop(context.WithoutCancel(ctx), name) }
-	guestURL, err := m.guestProxyURL(name)
-	if err != nil {
-		_ = stop()
-		return err
-	}
 	for _, s := range layer.Scripts {
 		say(fmt.Sprintf("image %s: running %s", name, s.Name))
 		// sudo gives a command none of the caller's environment: the
-		// script is told the VM's proxy here.
-		_, err := m.Lima.Shell(ctx, name, bytes.NewReader(s.Content), "sudo", "env",
-			"HTTP_PROXY="+guestURL, "HTTPS_PROXY="+guestURL, "http_proxy="+guestURL, "https_proxy="+guestURL,
-			"NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1",
-			// Its output beside its errors: shown when asked for, and
-			// the end of it in the error when it fails.
-			"sh", "-c", "exec sh -s >&2")
+		// script reads the VM's proxy where the VM was told it. Its
+		// output goes beside its errors: shown when asked for, and the
+		// end of it in the error when it fails.
+		_, err := m.Lima.Shell(ctx, name, bytes.NewReader(s.Content), "sudo", "sh", "-c",
+			"set -a; . /etc/environment; set +a; exec sh -s >&2")
 		if err != nil {
 			_ = stop()
 			return fmt.Errorf("%s: %w\n%s", s.Name, err, m.blockedHint(name))
@@ -179,24 +169,6 @@ func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer Im
 // reason a script fails.
 func (m *Machines) blockedHint(name string) string {
 	return fmt.Sprintf("If a host was refused, `ateam vm log %s --blocked` names it: add it to the vm block's build_domains", name)
-}
-
-// guestProxyURL is the proxy of a VM ateam started confined, as the VM
-// names it, password included.
-func (m *Machines) guestProxyURL(name string) (string, error) {
-	cfg, err := proxy.ReadConfig(filepath.Join(m.dir(name), "proxy.json"))
-	if err != nil {
-		return "", fmt.Errorf("the proxy of the VM %s: %w", name, err)
-	}
-	at := ProxyInVM
-	if m.goos() != "linux" {
-		_, port, err := net.SplitHostPort(cfg.Listen)
-		if err != nil {
-			return "", err
-		}
-		at = net.JoinHostPort(HostInVM, port)
-	}
-	return "http://" + ProxyUser + ":" + cfg.Password.Reveal() + "@" + at, nil
 }
 
 // IsImage reports whether a Lima VM's name is an image's.
