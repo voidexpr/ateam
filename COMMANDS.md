@@ -636,9 +636,10 @@ Every command under the ateam-fence sandbox and every VM has a network proxy of 
 ```bash
 ateam proxy logs --blocked     # what this folder's commands and VMs were refused
 ateam proxy logs -n 50         # the last 50 decisions
+ateam proxy logs ~/projects/x  # another folder's, from anywhere
 ```
 
-**`ateam proxy logs`** prints the decisions of the proxies of the current folder (the project's root inside a project), merged in the order they were made. Each line names its proxy: `FOLDER-ID-sandbox` for a sandboxed command, or the VM.
+**`ateam proxy logs [FOLDER]`** prints the decisions of the proxies of a folder, merged in the order they were made: the current folder (the project's root inside a project), or `FOLDER`, the folder the commands were started in, from anywhere. Each line names its proxy: `FOLDER-ID-sandbox` for a sandboxed command, or the VM.
 
 | Flag | Description |
 |---|---|

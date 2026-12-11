@@ -31,32 +31,56 @@ var (
 )
 
 var proxyLogsCmd = &cobra.Command{
-	Use:   "logs",
-	Short: "What the proxies of this folder's commands and VMs allowed and blocked",
-	Long: `Prints the decisions of the proxies of the current folder (the project's
-root inside a project), merged in the order they were made: those of
-its sandboxed commands, one proxy a command, and those of its VMs. Each
-line names its proxy: FOLDER-ID-sandbox, or the VM.
+	Use:   "logs [FOLDER]",
+	Short: "What the proxies of a folder's commands and VMs allowed and blocked",
+	Long: `Prints the decisions of the proxies of a folder, merged in the order they
+were made: those of its sandboxed commands, one proxy a command, and
+those of its VMs. Each line names its proxy: FOLDER-ID-sandbox, or the
+VM. The folder is the current one (the project's root inside a project),
+or FOLDER: the folder the commands were started in.
 
   ateam proxy logs --blocked     # the hosts to add to a profile's domains
   ateam proxy logs -n 50         # the last 50 decisions
+  ateam proxy logs ~/projects/x  # another folder's, from anywhere
+  ateam proxy logs --all         # every folder's
 
 While a command runs, its decisions are there as they are made. The logs
 of the last ` + fmt.Sprint(sandboxProxyKept) + ` sandboxed commands of a folder are kept; a VM's log stays
 with the VM. ` + "`ateam vm log NAME -f`" + ` follows one VM's.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		grantDir, _, _, err := launchPlaces()
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		prefix, where := "", "any folder"
+		switch {
+		case proxyLogsAll && len(args) > 0:
+			return fmt.Errorf("--all is every folder: give no FOLDER with it")
+		case proxyLogsAll:
+		case len(args) > 0:
+			// As a launch started there names its folder: resolved.
+			folder, err := filepath.Abs(args[0])
+			if err != nil {
+				return err
+			}
+			if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+				folder = resolved
+			}
+			prefix, where = strings.TrimSuffix(launchVMName(folder, "x"), "x"), folder
+		default:
+			grantDir, _, _, err := launchPlaces()
+			if err != nil {
+				return err
+			}
+			prefix, where = strings.TrimSuffix(launchVMName(grantDir, "x"), "x"), grantDir
+		}
+		files := proxyLogFiles(homeDirFlag(), prefix)
+		lines, err := proxyLogLines(files)
 		if err != nil {
 			return err
 		}
-		prefix := ""
-		if !proxyLogsAll {
-			prefix = strings.TrimSuffix(launchVMName(grantDir, "x"), "x")
-		}
-		lines, err := proxyLogLines(proxyLogFiles(homeDirFlag(), prefix))
-		if err != nil {
-			return err
+		if len(lines) == 0 {
+			// Said, not left as an empty output: a command that asked the
+			// network for nothing has a proxy and an empty log.
+			fmt.Fprintf(os.Stderr, "ateam: no decision logged for %s (%d proxy logs, all empty or none); --all lists every folder's\n", where, len(files))
+			return nil
 		}
 		if n := proxyLogsLast; n > 0 {
 			// Counted among the lines that will be shown.

@@ -365,8 +365,19 @@ Four things, in the order the owner asked for them.
 - The proxy's child must be confined, as for a VM: a command whose
   proxy cannot confine its child does not start.
 
-Run for real: the ateam-fence probes on Linux in a container
-(`make test-sandbox-docker`), with the fork's change: an allowed host is
-reached, another refused, a direct connection refused. Not run yet: the
-same on macOS (`make test-sandbox`), a VM start with the stand-in
-(`make test-vm`), an agent run.
+Run for real:
+
+- Linux, in a container (`make test-sandbox-docker`), with the fork's
+  change: an allowed host is reached, another refused, a direct
+  connection refused.
+- macOS, by the owner, 2026-12-11, at 44f2a3b:
+  `make test-sandbox-ateam-fence` and `make test-vm` (all eight checks)
+  pass. The sandbox proxies ran with their child confined (`full
+  seatbelt`).
+- Not run yet: `make test-vm` on Linux with these changes; an agent run
+  (`exec`, `chat`) under the new proxy.
+
+After that run, `ateam proxy logs` takes a folder
+(`ateam proxy logs FOLDER`, from anywhere) and says when there is no
+decision to show: a command that asks the network for nothing (the
+`docker` client talks to a socket) has a proxy and an empty log.

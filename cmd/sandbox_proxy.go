@@ -91,6 +91,9 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (
 		// Its logs stay; what holds its password does not.
 		_ = os.Remove(files.Config)
 		_ = os.Remove(lifeline)
+		for _, left := range []string{"proxy.pid", "proxy-child.pid", "proxy.confined"} {
+			_ = os.Remove(filepath.Join(dir, left))
+		}
 	}, nil
 }
 
