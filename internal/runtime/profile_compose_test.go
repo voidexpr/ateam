@@ -246,6 +246,22 @@ func TestBuiltinProfilesUnchangedByComposition(t *testing.T) {
 		if name == "profile-gen" {
 			continue // the run of `ateam profile gen`: built on a sandbox profile on purpose
 		}
+		if name == "sandbox" {
+			// The short name of sandbox/ateam-fence/project: the same
+			// profile, by another name.
+			short, err := cfg.ComposeProfiles([]string{"sandbox"}, ProfileConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := cfg.ComposeProfiles([]string{"sandbox/ateam-fence/project"}, ProfileConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if short.Container != full.Container || !slices.Equal(short.Domains, full.Domains) || !slices.Equal(short.OutsideCommands, full.OutsideCommands) || short.FilterRules() != full.FilterRules() {
+				t.Errorf("sandbox is not sandbox/ateam-fence/project:\n%+v\n%+v", short, full)
+			}
+			continue
+		}
 		if p.Agent == "" || p.Container == "" {
 			t.Errorf("built-in profile %q lost its agent or container", name)
 		}

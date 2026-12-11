@@ -1504,6 +1504,12 @@ profile "sandbox/ateam-fence/project" {
   write_filter = "."
 }
 
+// The short name of the default base profile: sandbox/ateam-fence/project
+// and nothing more. `--profile sandbox,dev/go`.
+profile "sandbox" {
+  use = ["sandbox/ateam-fence/project"]
+}
+
 profile "sandbox/ateam-fence/open" {
   use          = ["sandbox/ateam-fence", "sandbox/secrets", "sandbox/private-files", "tools/ps"]
   read_filter  = "~"
