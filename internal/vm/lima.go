@@ -287,6 +287,19 @@ func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
 	return err
 }
 
+// SetMounts replaces the mounts of a stopped VM.
+func (l *Lima) SetMounts(ctx context.Context, name string, mounts []Mount) error {
+	args := []string{"edit", "--tty=false"}
+	if len(mounts) == 0 {
+		args = append(args, "--mount-none")
+	}
+	for _, m := range mounts {
+		args = append(args, "--mount-only", m.flag())
+	}
+	_, err := l.exec(ctx, l.Out, append(args, name)...)
+	return err
+}
+
 // replaceInConfig replaces old by new in the config file of a stopped
 // VM, which must hold it: for a value that must not be written on a
 // command line.

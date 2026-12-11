@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ateam/internal/vmproxy/daemon"
+	"github.com/ateam/internal/vmproxy/guest"
 	"github.com/ateam/internal/vmproxy/proxy"
 )
 
@@ -278,13 +279,17 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err := writePrivate(filepath.Join(dir, "started"), pid); err != nil {
 		return fail(err)
 	}
+	transparent, err := m.setupTransparent(ctx, name, guestURL)
+	if err != nil {
+		return fail(err)
+	}
 	if err := m.setupGuest(ctx, name, guestURL); err != nil {
 		return fail(err)
 	}
-	if err := m.writeDockerConfig(name, guestURL); err != nil {
+	if err := m.writeDockerConfig(name, guestURL, transparent); err != nil {
 		return fail(err)
 	}
-	if err := m.selfCheck(ctx, name); err != nil {
+	if err := m.selfCheck(ctx, name, transparent); err != nil {
 		return fail(err)
 	}
 	if err := m.keepAgain(name); err != nil {
@@ -399,6 +404,35 @@ func waitListening(ctx context.Context, addr string) error {
 	}
 }
 
+// transparentScript is where the guest's side of transparent mode is put
+// in a VM, at each start.
+const transparentScript = "/usr/local/lib/ateam/transparent.sh"
+
+// setupTransparent starts transparent mode in a VM: every name resolves
+// to one stand-in address there, and what connects to it is carried to
+// the VM's proxy, which reads the host in the connection's first bytes
+// and judges it like any other. A tool that is told no proxy (a
+// container, a build step) then works, and is held to the same list.
+// It is DevVM's (internal/vmproxy/guest), given the proxy's URL on its
+// input. It is no boundary: the VM is held to its proxy from outside.
+//
+// False without an error: an image that lacks its programs (dnsmasq,
+// socat, nft), made before ateam installed them. Tools in it must be told
+// the proxy.
+func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) (bool, error) {
+	if _, err := m.Lima.Shell(ctx, name, bytes.NewReader(guest.Transparent), "sudo", "sh", "-c",
+		"mkdir -p "+filepath.Dir(transparentScript)+" && cat > "+transparentScript); err != nil {
+		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
+	}
+	out, err := m.Lima.Shell(ctx, name, strings.NewReader(guestURL+"\n"), "sudo", "sh", "-c",
+		"bash "+transparentScript+" setup "+proxy.SentinelAddr+" "+proxy.TransparentHost+
+			`; rc=$?; if [ "$rc" = 3 ]; then echo no-programs; exit 0; fi; exit "$rc"`)
+	if err != nil {
+		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
+	}
+	return !strings.Contains(string(out), "no-programs"), nil
+}
+
 // setupGuest tells Docker's daemon in the VM its proxy: it reads no
 // /etc/environment, where Lima put the VM's own. A VM without Docker is
 // left as it is.
@@ -470,14 +504,19 @@ func pingDocker(ctx context.Context, socket string) error {
 // command gives the proxies it names to every container and build step
 // it starts, so a Makefile or a Dockerfile needs no change. The user's
 // plugins (buildx) are linked in.
-func (m *Machines) writeDockerConfig(name, guestURL string) error {
+func (m *Machines) writeDockerConfig(name, guestURL string, transparent bool) error {
 	dir := filepath.Join(m.dir(name), "docker")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	cfg := map[string]any{"proxies": map[string]any{"default": map[string]string{
-		"httpProxy": guestURL, "httpsProxy": guestURL, "noProxy": "localhost,127.0.0.1",
-	}}}
+	// With transparent mode the containers need no setting, and the
+	// client's config holds no proxy and no password.
+	cfg := map[string]any{}
+	if !transparent {
+		cfg["proxies"] = map[string]any{"default": map[string]string{
+			"httpProxy": guestURL, "httpsProxy": guestURL, "noProxy": "localhost,127.0.0.1",
+		}}
+	}
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := writePrivate(filepath.Join(dir, "config.json"), append(data, '\n')); err != nil {
 		return err
@@ -509,16 +548,17 @@ const SelfCheckHost = "ateam-self-check.invalid"
 // selfCheck shows, from inside the VM, that its network is held: a
 // connection that skips the proxy fails, and the proxy answers and
 // refuses a host that is on no list.
-func (m *Machines) selfCheck(ctx context.Context, name string) error {
+func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool) error {
 	if m.goos() == "linux" {
 		if err := m.checkQEMURestricted(name); err != nil {
 			return fmt.Errorf("%w. It was stopped", err)
 		}
 	}
-	// By name and by number: the VM has no DNS of its own, so a name alone
-	// would fail for that reason and show nothing.
+	// By number: a connection that names no host cannot be the proxy's.
+	// And by a name on no list: with transparent mode a name does reach
+	// the proxy, which must refuse this one (-f: a refusal is a failure).
 	direct, err := m.Lima.Shell(ctx, name, nil, "sh", "-c",
-		`if curl -s -m 5 --noproxy '*' -o /dev/null https://example.com/ || curl -s -m 5 --noproxy '*' -o /dev/null http://1.1.1.1/; then echo REACHED; else echo held; fi`)
+		`if curl -sf -m 5 --noproxy '*' -o /dev/null http://1.1.1.1/ || curl -sf -m 5 --noproxy '*' -o /dev/null http://`+SelfCheckHost+`/; then echo REACHED; else echo held; fi`)
 	if err != nil {
 		return fmt.Errorf("checking the VM %s is confined: %w", name, err)
 	}
@@ -532,8 +572,28 @@ func (m *Machines) selfCheck(ctx context.Context, name string) error {
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("the VM %s does not reach its proxy as expected (got %q, want 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), errors.Join(err))
 	}
+	if !transparent {
+		return nil
+	}
+	// Transparent mode, in its two halves. A name resolves to the
+	// stand-in address: asked for a name that is no special one (the
+	// VM's resolver answers ".invalid" itself, with no server asked).
+	// And a connection to that address is carried to the proxy, which
+	// refuses the host it names: the same 403, for a tool told no proxy.
+	code, err = m.Lima.Shell(ctx, name, nil, "sh", "-c",
+		`a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
+			`[ "$a" = `+proxy.SentinelAddr+` ] || { echo "names resolve to '$a'"; exit 0; }; `+
+			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
+	if err != nil || strings.TrimSpace(string(code)) != "403" {
+		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))
+	}
 	return nil
 }
+
+// transparentCheckName is a name the start check resolves in a VM, and
+// never connects to: with transparent mode every name gets the stand-in
+// address.
+const transparentCheckName = "resolve-check.ateam.example.com"
 
 // Stop stops a VM; its proxy ends with it. A VM that does not run is left
 // as it is.
@@ -554,6 +614,15 @@ func (m *Machines) Stop(ctx context.Context, name string) error {
 	m.stopKeeper(name)
 	_ = os.Remove(filepath.Join(m.dir(name), "started"))
 	return err
+}
+
+// SetMounts gives a VM other mounts than it has: stopped when it runs,
+// its config changed, and left stopped. Its disk stays as it is.
+func (m *Machines) SetMounts(ctx context.Context, name string, mounts []Mount) error {
+	if err := m.Stop(ctx, name); err != nil {
+		return err
+	}
+	return m.Lima.SetMounts(ctx, name, mounts)
 }
 
 // Remove removes a VM, its disk and what ateam kept for it.

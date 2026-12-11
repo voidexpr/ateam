@@ -11,7 +11,8 @@
 # built-in profile tools/docker-vm:
 #   1. the launch reaches the Docker of a VM of its own
 #   2. the VM reaches nothing without its proxy
-#   3. a container reaches a host of the profile's domains, and no other
+#   3. a container, told no proxy, reaches a host of the profile's domains,
+#      and no other (transparent mode)
 #   4. a container sees the launch's folder, mounted
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
 #   6. a place's command starts it again by itself
@@ -78,6 +79,9 @@ out=$("$ATEAM" run $SESSION -- sh -c '
   docker run --rm curlimages/curl -s -m 15 -o /dev/null -w "other %{http_code}\n" https://example.com/ || echo "other refused"' 2>&1)
 case "$out" in *"listed 401"*) pass "a listed host answers (401 from the registry)" ;; *) fail "a listed host" "$out" ;; esac
 case "$out" in *"other 200"*) fail "a host on no list was reached" "$out" ;; *) pass "a host on no list is refused" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm curlimages/curl sh -c "env | grep -i _proxy= || echo told-no-proxy"' 2>&1)
+case "$out" in *told-no-proxy*) pass "the container was told no proxy: transparent mode carried it" ;; *) fail "the container was told a proxy (an image from before transparent mode?)" "$out" ;; esac
 
 echo "===== 4. a container sees the launch's folder"
 # shellcheck disable=SC2086

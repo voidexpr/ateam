@@ -12,6 +12,9 @@
 #     upgrades. A stub gives the one remaining test that walks them an
 #     empty list.
 #   - daemon's TestDetach gets a skip where ps cannot run (a macOS sandbox).
+#   - the user of a proxy URL is "ateam", in the proxy, in what keeps its
+#     key out of logs, and in their tests;
+#   - assets/guest/transparent.sh is copied too, as the package guest.
 # See internal/vmproxy/README.md and plans/feature_vm_lima_build_spec.md.
 set -eu
 
@@ -75,6 +78,29 @@ find "$DST/proxy" "$DST/redact" -name '*.go' -exec perl -pi -e '
 grep -q 'const ProxyUser = "ateam"' "$DST/proxy/proxy.go" || { echo "ProxyUser was not found in proxy.go" >&2; exit 1; }
 grep -q 'ateam:(\[0-9a-f\]{32,64})@' "$DST/redact/redact.go" || { echo "the proxy key pattern was not found in redact.go" >&2; exit 1; }
 
+# The guest's side of transparent mode, for tools that are told no proxy:
+# one script DevVM runs in a VM as root (assets/guest/transparent.sh). It
+# is copied as a file and embedded by a small package written here.
+mkdir -p "$DST/guest"
+cp "$SRC/assets/guest/transparent.sh" "$DST/guest/transparent.sh"
+cat > "$DST/guest/guest.go" <<'EOF'
+// Package guest holds what DevVM runs inside a VM, as files.
+//
+// Written by scripts/sync-devvm-proxy.sh; transparent.sh is DevVM's
+// assets/guest/transparent.sh, unedited.
+package guest
+
+import _ "embed"
+
+// Transparent is devvm-transparent: in a VM, it gives every name one
+// stand-in address and sends what connects there to the VM's proxy, for
+// tools that are told no proxy. Run as root: `setup ADDR HOST`, the
+// proxy's URL on its input.
+//
+//go:embed transparent.sh
+var Transparent []byte
+EOF
+
 cp "$SRC/LICENSE" "$DST/LICENSE"
 commit=$(cd "$SRC" && git rev-parse HEAD)
 when=$(cd "$SRC" && git log -1 --format=%ad --date=short)
@@ -84,7 +110,7 @@ dirty=$(cd "$SRC" && git status --porcelain -- internal | head -1)
   echo "commit: $commit"
   echo "date:   $when"
   [ -z "$dirty" ] || echo "note:   the checkout had uncommitted changes under internal/"
-  echo "copied: $PKGS"
+  echo "copied: $PKGS; assets/guest/transparent.sh as guest/"
 } > "$DST/UPSTREAM"
 
 unformatted=$(gofmt -l "$DST")

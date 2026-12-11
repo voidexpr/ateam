@@ -198,6 +198,22 @@ func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolic
 	return connect, env, extra
 }
 
+// logFile is the log of the VM's proxy, and logSize how long it is now:
+// what a launch reads after its command to say what the VM was refused.
+func (v *launchVM) logFile() string {
+	return filepath.Join(vm.LogDir(filepath.Join(v.machines.State, v.name)), "network.jsonl")
+}
+
+func (v *launchVM) logSize() int64 {
+	if v == nil {
+		return 0
+	}
+	if fi, err := os.Stat(v.logFile()); err == nil {
+		return fi.Size()
+	}
+	return 0
+}
+
 // mountsFile records what a VM was made to see of this machine.
 func (v *launchVM) mountsFile() string {
 	return filepath.Join(v.machines.State, v.name, "mounts")
@@ -235,10 +251,8 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		return err
 	}
 	if found {
-		if had, err := os.ReadFile(v.mountsFile()); err == nil && string(had) != v.mountsText() {
-			return fmt.Errorf("the VM %s was made with other mounts than the profile's now:\n%sRemove it to have it made again (ateam vm rm %s): its Docker images and build cache go with it", v.name, had, v.name)
-		}
-		return nil
+		_, err := v.syncMounts(ctx)
+		return err
 	}
 	say := func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) }
 	image, err := v.machines.BuildImage(ctx, v.chain, say)
@@ -253,6 +267,27 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		return err
 	}
 	return os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
+}
+
+// syncMounts gives a VM that exists the profile's mounts when it was made
+// with others, and reports whether it stopped the VM for it.
+func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
+	had, err := os.ReadFile(v.mountsFile())
+	if err != nil || string(had) == v.mountsText() {
+		return false, nil
+	}
+	// Other mounts than it was made with: the VM is stopped, given the
+	// profile's, and started again by what follows. Its disk, and
+	// Docker's images and cache in it, stay. Not under another launch
+	// that uses it: its containers would end.
+	if others := v.machines.OtherUsers(v.name, os.Getpid()); others > 0 {
+		return false, fmt.Errorf("the VM %s was made with other mounts than the profile's now, and %d other launch(es) use it: it is not restarted under them. Its mounts:\n%sEnd them, or use the same mounts", v.name, others, had)
+	}
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: its mounts change (now: %s): it is stopped and started again\n", v.name, strings.ReplaceAll(strings.TrimSpace(v.mountsText()), "\n", ", "))
+	if err := v.machines.SetMounts(ctx, v.name, v.mounts); err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
 }
 
 // up has the VM running for this process, which holds a lease on it
@@ -276,6 +311,10 @@ func (v *launchVM) up(ctx context.Context) error {
 		if err := v.createLocked(ctx); err != nil {
 			return err
 		}
+	} else if stopped, err := v.syncMounts(ctx); err != nil {
+		return err
+	} else if stopped {
+		inst.Status = "Stopped"
 	}
 	if !inst.Running() {
 		fmt.Fprintf(os.Stderr, "ateam: VM %s: starting it (a few seconds)\n", v.name)

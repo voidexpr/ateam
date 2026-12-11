@@ -89,3 +89,50 @@ func TestPruneSandboxProxies(t *testing.T) {
 		t.Errorf("%d left, the oldest %s", len(left), left[0].Name())
 	}
 }
+
+// Read as it grows: each read gives what was written since the one
+// before, and the hosts a proxy refused are counted for the line a
+// launch ends with.
+func TestProxyLogTailAndRefused(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "network.jsonl")
+	add := func(text string) {
+		t.Helper()
+		f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := func(host string) string {
+		return `{"time":"2026-12-11T10:00:00Z","vm":"x","event":"blocked","host":"` + host + `","port":443}` + "\n"
+	}
+	add(blocked("a.example") + `{"time":"2026-12-11T10:00:01Z","vm":"x","event":"tunnel","host":"ok.example","port":443}` + "\n")
+	tail := &proxyLogTail{}
+	if got := tail.read([]string{file}); len(got) != 2 {
+		t.Fatalf("first read: %d", len(got))
+	}
+	if got := tail.read([]string{file}); len(got) != 0 {
+		t.Errorf("read again with nothing new: %d", len(got))
+	}
+	seen, _ := os.Stat(file)
+	add(blocked("b.example") + blocked("b.example") + blocked("ateam-self-check.invalid") + `{"time":"t","vm":"x","event":"blo`)
+	if got := tail.read([]string{file}); len(got) != 3 {
+		t.Errorf("the new lines, without the one being written: %d", len(got))
+	}
+	hosts := refusedHosts(file, seen.Size())
+	if len(hosts) != 1 || hosts["b.example:443"] != 2 {
+		t.Errorf("refused since the launch began: %v", hosts)
+	}
+	var out bytes.Buffer
+	sayRefused(&out, "this command", refusedHosts(file, 0), "/w")
+	if want := "ateam: this command was refused 3 request(s) to 2 host(s): b.example:443, a.example:443 (ateam proxy logs --blocked /w)\n"; out.String() != want {
+		t.Errorf("got %q", out.String())
+	}
+	out.Reset()
+	if sayRefused(&out, "x", nil, "/w"); out.Len() != 0 {
+		t.Error("a line for nothing refused")
+	}
+}

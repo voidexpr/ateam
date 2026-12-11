@@ -87,6 +87,8 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (
 	cfg.Network.UpstreamProxy = files.URL
 	cfg.Network.DefaultAction = "proxy"
 	return func() {
+		// What it refused the command, said once the command has ended.
+		sayRefused(os.Stderr, "this command", refusedHosts(files.Log, 0), workDir)
 		vm.StopProxy(pid)
 		// Its logs stay; what holds its password does not.
 		_ = os.Remove(files.Config)

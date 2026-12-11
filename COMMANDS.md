@@ -645,10 +645,10 @@ ateam proxy logs ~/projects/x  # another folder's, from anywhere
 |---|---|
 | `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
 | `-n`, `--last N` | Only the last N decisions. |
+| `-f`, `--follow` | Go on with the decisions made from now on, also by a command or a VM started after. |
 | `--json` | The logs' own JSON lines. |
 | `--all` | The proxies of every folder. |
 
-- While a command runs, its decisions are there as they are made: run the command again to see more.
 - One log file a proxy: `~/.ateam/state/proxy/FOLDER-ID-sandbox/WHEN-PID/logs/network.jsonl` for a sandboxed command (the last 30 of a folder are kept), `~/.ateam/state/vm/NAME/logs/network.jsonl` for a VM.
 - A launch with `domains = ["*"]` (every host), or under nono, is not decided by ateam's proxy and not logged here.
 
@@ -666,7 +666,8 @@ ateam run --profile sandbox/ateam-fence/project,tools/docker-vm -- docker ps
 
 - The VM is made when the launch starts (the first time builds the image: minutes) and started before the command runs. A place's VM is started when one of its commands runs, each time it is found stopped.
 - Its network is the profile's `domains`; its mounts the profile's `mounts`. `ateam shell --dry-run ...` shows both on the `vm` line.
-- A VM made with other mounts than the profile's now is refused, not changed: `ateam vm rm NAME`.
+- A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
+- After its command, a launch says in one line what its own proxy and its VM's refused, by host.
 - **Idle stop**: the VM is stopped once no launch that uses it still runs and its proxy let nothing through for the block's `idle_stop` (30 minutes). Nothing on disk is lost.
 - **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm`.
 
@@ -698,7 +699,7 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
 - A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
 - Given no `--domain`, a VM keeps the list it had, over a stop too.
-- Tools that ignore proxy settings get no network in a confined VM. `docker` build steps and containers get the proxy from `DOCKER_CONFIG`.
+- **Transparent mode**: in a confined VM every name resolves to one stand-in address, and what connects to it is carried to the VM's proxy, which reads the host in the connection's first bytes (a TLS server name, an HTTP Host) and judges it like any request. So a container, a build step or a tool that is told no proxy works, held to the same list, and the `docker` command is given no proxy setting and no password. A connection to an address by number, or one that names no host, is refused. An image built before this (no `dnsmasq`, `socat`, `nft` in it) has no transparent mode: its containers are told the proxy by `DOCKER_CONFIG`, as before.
 - **Linux**: a VM runs on QEMU (`qemu-system-<arch>` must be installed); a VM on another Lima driver is started with `--open` only.
 - A VM that exists is started when stopped and otherwise left as it is: it keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
 - A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
@@ -738,7 +739,7 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
 
 **`ateam vm prune`** removes the images that are no longer the image of a `vm` block of the configuration read in the current folder, nor one it is built on. The VMs cloned from them stay: a clone has its own disk. `--dry-run` lists them. A project that changes a `vm` block has images of its own, which a prune run from another folder takes for left behind.
 
-**`ateam vm log NAME|FILE`** prints what a proxy allowed and blocked, a line per decision. `NAME` is a VM's name (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path.
+**`ateam vm log [NAME|FILE]`** prints what a proxy allowed and blocked, a line per decision. With no argument: the VM of the current folder, when it has one. `NAME` is a VM's name (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path.
 
 | Flag | Description |
 |---|---|

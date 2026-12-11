@@ -171,3 +171,34 @@ func TestKeep(t *testing.T) {
 		t.Errorf("a VM kept for ever got a keeper: %v", *keepers)
 	}
 }
+
+// Other mounts for a VM: stopped, its config changed, left stopped. Not
+// counted as another user: the process that asks.
+func TestSetMountsAndOtherUsers(t *testing.T) {
+	m, fake, _ := keptVM(t)
+	m.processAlive = func(pid int) bool { return pid == 10 || pid == 11 }
+	for _, pid := range []int{10, 11, 12} { // 12 is gone
+		if err := m.Lease("build", pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := m.OtherUsers("build", 10); n != 1 {
+		t.Errorf("other users than 10: %d", n)
+	}
+	fake.calls = nil
+	if err := m.SetMounts(t.Context(), "build", []Mount{{Path: "/w/a", Writable: true}, {Path: "/w/tools"}}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.vms["build"] != "Stopped" {
+		t.Errorf("the VM is %s", fake.vms["build"])
+	}
+	if edit := fake.called("edit"); len(edit) != 1 || edit[0] != "edit --tty=false --mount-only /w/a:w --mount-only /w/tools build" {
+		t.Errorf("edit: %v", edit)
+	}
+	if err := m.SetMounts(t.Context(), "build", nil); err != nil {
+		t.Fatal(err)
+	}
+	if edit := fake.called("edit"); edit[len(edit)-1] != "edit --tty=false --mount-none build" {
+		t.Errorf("no mount: %v", edit)
+	}
+}

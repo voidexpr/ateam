@@ -523,13 +523,18 @@ var (
 )
 
 var vmLogCmd = &cobra.Command{
-	Use:   "log NAME|FILE",
+	Use:   "log [NAME|FILE]",
 	Short: "Print a VM proxy's log of decisions",
 	Long: `Prints what a VM's proxy allowed and blocked, a line per decision.
 NAME is a VM's name; FILE is a log file (network.jsonl) by its path.
+With neither, the VM of the current folder (the project's root inside a
+project), when it has one VM.
 
-  ateam vm log NAME --blocked    # the hosts to add to the profile's domains`,
-	Args: cobra.ExactArgs(1),
+  ateam vm log --blocked         # the hosts to add to the profile's domains
+  ateam vm log NAME -f           # as they are decided
+
+` + "`ateam proxy logs`" + ` shows a folder's sandboxed commands and VMs together.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: runVMLog,
 }
 
@@ -539,7 +544,35 @@ func vmStateDir(name string) string {
 	return filepath.Join(homeDirFlag(), "state", "vm", name)
 }
 
+// folderVMs returns the VMs of the current folder that have a log: the
+// ones ateam named after it.
+func folderVMs() ([]string, string, error) {
+	grantDir, _, _, err := launchPlaces()
+	if err != nil {
+		return nil, "", err
+	}
+	prefix := strings.TrimSuffix(launchVMName(grantDir, "x"), "x")
+	logs, _ := filepath.Glob(filepath.Join(homeDirFlag(), "state", "vm", prefix+"*", "logs", "network.jsonl"))
+	var names []string
+	for _, log := range logs {
+		names = append(names, filepath.Base(filepath.Dir(filepath.Dir(log))))
+	}
+	return names, grantDir, nil
+}
+
 func runVMLog(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		names, folder, err := folderVMs()
+		switch {
+		case err != nil:
+			return err
+		case len(names) == 0:
+			return fmt.Errorf("no VM with a log for %s: name one (ateam vm ls)", folder)
+		case len(names) > 1:
+			return fmt.Errorf("%s has several VMs: name one of %s, or see them together with ateam proxy logs", folder, strings.Join(names, ", "))
+		}
+		args = names
+	}
 	path := args[0]
 	if filepath.Base(path) == path {
 		path = filepath.Join(vm.LogDir(vmStateDir(args[0])), "network.jsonl")

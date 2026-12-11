@@ -916,7 +916,11 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
 		fmt.Fprintf(os.Stderr, "ateam: %s\n", warning)
 	}
+	seen := plan.vm.logSize()
 	code := runGuarded(argv, plan.policy.WorkDir, gitBackup, plan.broker)
+	if plan.vm != nil {
+		sayRefused(os.Stderr, "the VM "+plan.vm.name, refusedHosts(plan.vm.logFile(), seen), plan.policy.WorkDir)
+	}
 	if code != 0 {
 		os.Exit(code)
 	}

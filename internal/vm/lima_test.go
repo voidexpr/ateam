@@ -301,9 +301,11 @@ func confined(t *testing.T, lima *Lima) (*Machines, *[]string) {
 func goodGuest(args []string) ([]byte, error) {
 	line := strings.Join(args, " ")
 	switch {
-	case strings.Contains(line, "--noproxy"):
+	case strings.Contains(line, "echo REACHED"):
 		return []byte("held\n"), nil
 	case strings.Contains(line, SelfCheckHost):
+		// Through the proxy it was told, and with no proxy told
+		// (transparent mode): refused by the proxy either way.
 		return []byte("403"), nil
 	}
 	return nil, nil
@@ -346,7 +348,9 @@ func TestUpConfined(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(order, " "); got != "edit edit start shell shell shell" {
+	// In the guest: transparent mode (its script, its setup), Docker's
+	// proxy, then the three checks.
+	if got := strings.Join(order, " "); got != "edit edit start shell shell shell shell shell shell" {
 		t.Errorf("order of limactl calls: %s\n%s", got, strings.Join(fake.calls, "\n"))
 	}
 	edit := fake.called("edit")[1]
@@ -383,11 +387,18 @@ func TestUpConfined(t *testing.T) {
 			t.Errorf("the profile lacks %s:\n%s", want, text)
 		}
 	}
-	if len(fake.stdins) == 0 || !strings.Contains(fake.stdins[0], "Environment=HTTP_PROXY="+guest+" ") {
-		t.Errorf("Docker's drop-in: %q", fake.stdins)
+	// Transparent mode: DevVM's script put in the VM, then set up with
+	// the proxy's URL on its input.
+	if len(fake.stdins) < 3 || !strings.Contains(fake.stdins[0], "devvm-transparent") || fake.stdins[1] != guest+"\n" ||
+		!strings.Contains(fake.stdins[2], "Environment=HTTP_PROXY="+guest+" ") {
+		t.Errorf("what the guest was given: %d inputs", len(fake.stdins))
 	}
+	if setup := fake.called("shell")[1]; !strings.Contains(setup, "transparent.sh setup 198.18.0.1 transparent.devvm.proxy") {
+		t.Errorf("transparent mode's setup: %s", setup)
+	}
+	// With it, the Docker client's config holds no proxy and no password.
 	docker, err := os.ReadFile(filepath.Join(dir, "docker", "config.json"))
-	if err != nil || !strings.Contains(string(docker), `"httpsProxy": "`+guest+`"`) {
+	if err != nil || strings.Contains(string(docker), "roxy") || strings.Contains(string(docker), cfg.Password.Reveal()) {
 		t.Errorf("the Docker client config: %s, %v", docker, err)
 	}
 	if policy, _ := os.ReadFile(filepath.Join(dir, "policy")); !strings.Contains(string(policy), "example.com\n") {
@@ -440,14 +451,20 @@ func TestUpConfined(t *testing.T) {
 func TestUpConfinedFailsClosed(t *testing.T) {
 	for name, guest := range map[string]func([]string) ([]byte, error){
 		"reaches the internet directly": func(args []string) ([]byte, error) {
-			if strings.Contains(strings.Join(args, " "), "--noproxy") {
+			if strings.Contains(strings.Join(args, " "), "echo REACHED") {
 				return []byte("REACHED\n"), nil
 			}
 			return goodGuest(args)
 		},
 		"the proxy lets an unlisted host through": func(args []string) ([]byte, error) {
-			if strings.Contains(strings.Join(args, " "), SelfCheckHost) {
+			if strings.Contains(strings.Join(args, " "), `-x "$HTTP_PROXY"`) {
 				return []byte("200"), nil
+			}
+			return goodGuest(args)
+		},
+		"a tool told no proxy does not reach the proxy": func(args []string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "getent ahostsv4") {
+				return []byte("names resolve to ''\n"), nil
 			}
 			return goodGuest(args)
 		},
@@ -696,5 +713,34 @@ func TestUpWaitsForDocker(t *testing.T) {
 	}
 	if fake.vms["build"] != "Stopped" {
 		t.Errorf("the VM is %s", fake.vms["build"])
+	}
+}
+
+// An image without the programs of transparent mode: the VM starts all
+// the same, and its containers are told the proxy by the Docker client's
+// config, as before.
+func TestUpWithoutTransparentMode(t *testing.T) {
+	lima, fake := newFakeLima(t, map[string]string{"ref": "Stopped"})
+	fake.shell = func(args []string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "transparent.sh setup") {
+			return []byte("no-programs\n"), nil
+		}
+		return goodGuest(args)
+	}
+	m, configs := confined(t, lima)
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := proxy.ReadConfig((*configs)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	docker, _ := os.ReadFile(filepath.Join(m.State, "build", "docker", "config.json"))
+	if !strings.Contains(string(docker), `"httpsProxy": "http://ateam:`+cfg.Password.Reveal()+`@`) {
+		t.Errorf("the Docker client config: %s", docker)
+	}
+	// The check for a tool that is told no proxy is not made.
+	if n := len(fake.called("shell")); n != 5 {
+		t.Errorf("%d commands in the guest:\n%s", n, strings.Join(fake.called("shell"), "\n"))
 	}
 }

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ateam/internal/vm"
 	"github.com/ateam/internal/vmproxy/proxy"
@@ -28,6 +30,7 @@ var (
 	proxyLogsJSON    bool
 	proxyLogsAll     bool
 	proxyLogsLast    int
+	proxyLogsFollow  bool
 )
 
 var proxyLogsCmd = &cobra.Command{
@@ -44,7 +47,8 @@ or FOLDER: the folder the commands were started in.
   ateam proxy logs ~/projects/x  # another folder's, from anywhere
   ateam proxy logs --all         # every folder's
 
-While a command runs, its decisions are there as they are made. The logs
+With -f it goes on as decisions are made, also by a command started
+after. The logs
 of the last ` + fmt.Sprint(sandboxProxyKept) + ` sandboxed commands of a folder are kept; a VM's log stays
 with the VM. ` + "`ateam vm log NAME -f`" + ` follows one VM's.`,
 	Args: cobra.MaximumNArgs(1),
@@ -72,11 +76,9 @@ with the VM. ` + "`ateam vm log NAME -f`" + ` follows one VM's.`,
 			prefix, where = strings.TrimSuffix(launchVMName(grantDir, "x"), "x"), grantDir
 		}
 		files := proxyLogFiles(homeDirFlag(), prefix)
-		lines, err := proxyLogLines(files)
-		if err != nil {
-			return err
-		}
-		if len(lines) == 0 {
+		tail := &proxyLogTail{}
+		lines := tail.read(files)
+		if len(lines) == 0 && !proxyLogsFollow {
 			// Said, not left as an empty output: a command that asked the
 			// network for nothing has a proxy and an empty log.
 			fmt.Fprintf(os.Stderr, "ateam: no decision logged for %s (%d proxy logs, all empty or none); --all lists every folder's\n", where, len(files))
@@ -95,7 +97,21 @@ with the VM. ` + "`ateam vm log NAME -f`" + ` follows one VM's.`,
 		for _, l := range lines {
 			printProxyEvent(os.Stdout, l.raw, l.event, proxyLogsBlocked, proxyLogsJSON, true)
 		}
-		return nil
+		if !proxyLogsFollow {
+			return nil
+		}
+		// What is decided from now on, by these proxies and by the ones
+		// started since: a command begun after this one is followed too.
+		for {
+			select {
+			case <-cmd.Context().Done():
+				return nil
+			case <-time.After(400 * time.Millisecond):
+			}
+			for _, l := range tail.read(proxyLogFiles(homeDirFlag(), prefix)) {
+				printProxyEvent(os.Stdout, l.raw, l.event, proxyLogsBlocked, proxyLogsJSON, true)
+			}
+		}
 	},
 }
 
@@ -119,30 +135,92 @@ type proxyLogLine struct {
 	event proxy.Event
 }
 
-// proxyLogLines reads the decisions of the log files, in the order they
-// were made.
-func proxyLogLines(files []string) ([]proxyLogLine, error) {
+// proxyLogTail reads log files as they grow: each read returns the
+// decisions written since the one before.
+type proxyLogTail struct {
+	read0 map[string]int64 // how far each file was read
+}
+
+// read returns the decisions of the files not returned yet, in the order
+// they were made. A line still being written is left for the next read.
+func (t *proxyLogTail) read(files []string) []proxyLogLine {
+	if t.read0 == nil {
+		t.read0 = map[string]int64{}
+	}
 	var lines []proxyLogLine
 	for _, file := range files {
 		f, err := os.Open(file)
 		if err != nil {
 			continue // removed since it was listed
 		}
-		r := bufio.NewReader(f)
-		for {
-			raw, err := r.ReadBytes('\n')
-			if err != nil {
-				break // the end, or a line still being written
-			}
-			var e proxy.Event
-			if json.Unmarshal(raw, &e) == nil && e.Event != "" {
-				lines = append(lines, proxyLogLine{raw: raw, event: e})
+		offset := t.read0[file]
+		if fi, err := f.Stat(); err == nil && fi.Size() < offset {
+			offset = 0 // a new log under the same name
+		}
+		if _, err := f.Seek(offset, io.SeekStart); err == nil {
+			r := bufio.NewReader(f)
+			for {
+				raw, err := r.ReadBytes('\n')
+				if err != nil {
+					break
+				}
+				offset += int64(len(raw))
+				var e proxy.Event
+				if json.Unmarshal(raw, &e) == nil && e.Event != "" {
+					lines = append(lines, proxyLogLine{raw: raw, event: e})
+				}
 			}
 		}
+		t.read0[file] = offset
 		_ = f.Close()
 	}
 	slices.SortStableFunc(lines, func(a, b proxyLogLine) int { return strings.Compare(a.event.Time, b.event.Time) })
-	return lines, nil
+	return lines
+}
+
+// proxyLogLines reads the decisions of the log files, in the order they
+// were made.
+func proxyLogLines(files []string) ([]proxyLogLine, error) {
+	return (&proxyLogTail{}).read(files), nil
+}
+
+// refusedHosts counts, by host and port, the requests a proxy's log says
+// it blocked, from offset on; ateam's own start check is left out.
+func refusedHosts(file string, offset int64) map[string]int {
+	tail := &proxyLogTail{read0: map[string]int64{file: offset}}
+	hosts := map[string]int{}
+	for _, l := range tail.read([]string{file}) {
+		if l.event.Event == "blocked" && l.event.Host != vm.SelfCheckHost {
+			hosts[fmt.Sprintf("%s:%d", l.event.Host, l.event.Port)]++
+		}
+	}
+	return hosts
+}
+
+// sayRefused prints, after a command, what a proxy refused it: one line,
+// the hosts by how often they were asked for. Nothing when nothing was
+// refused.
+func sayRefused(w io.Writer, who string, hosts map[string]int, folder string) {
+	if len(hosts) == 0 {
+		return
+	}
+	names := slices.SortedFunc(maps.Keys(hosts), func(a, b string) int {
+		if hosts[a] != hosts[b] {
+			return hosts[b] - hosts[a]
+		}
+		return strings.Compare(a, b)
+	})
+	total := 0
+	for _, n := range hosts {
+		total += n
+	}
+	shown := names
+	more := ""
+	if len(shown) > 6 {
+		shown, more = shown[:6], fmt.Sprintf(" and %d more", len(names)-6)
+	}
+	fmt.Fprintf(w, "ateam: %s was refused %d request(s) to %d host(s): %s%s (ateam proxy logs --blocked %s)\n",
+		who, total, len(names), strings.Join(shown, ", "), more, folder)
 }
 
 // printProxyEvent prints one decision of a proxy: its own JSON line, or
@@ -185,6 +263,7 @@ func init() {
 	proxyLogsCmd.Flags().BoolVar(&proxyLogsJSON, "json", false, "the logs' own JSON lines")
 	proxyLogsCmd.Flags().BoolVar(&proxyLogsAll, "all", false, "the proxies of every folder, not this one's alone")
 	proxyLogsCmd.Flags().IntVarP(&proxyLogsLast, "last", "n", 0, "only the last N decisions")
+	proxyLogsCmd.Flags().BoolVarP(&proxyLogsFollow, "follow", "f", false, "go on with the decisions made from now on, by these proxies and by the ones started since")
 	proxyCmd.AddCommand(proxyLogsCmd)
 	rootCmd.AddCommand(proxyCmd)
 }

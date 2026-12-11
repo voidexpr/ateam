@@ -145,7 +145,7 @@ Two rules that follow from section 3:
   Lima config by a file write, not through `limactl edit`'s arguments.
 - **No secret in a file another project's sandbox can read.**
 
-## 5. The forwarder in the VM (proposed, not built)
+## 5. The forwarder in the VM (built 2026-12-11: section 12)
 
 The owner's summary of the flow, which is correct:
 
@@ -248,8 +248,9 @@ proxy and that path needs no password:
 ## 9. Still open
 
 1. The forwarder, or what Lima brings (8.3).
-2. Whether a sandboxed process on macOS can read other processes'
-   arguments without `ps` (8.5).
+2. ~~Whether a sandboxed process on macOS can read other processes'
+   arguments without `ps`~~: settled by the owner, 2026-12-11: assume
+   it can. Command-line arguments are not secret, ever.
 3. The blocks `docker {}` and `vm {}` and a VM's own list (8.1).
 
 ## 10. Future work: ssh
@@ -374,10 +375,69 @@ Run for real:
   `make test-sandbox-ateam-fence` and `make test-vm` (all eight checks)
   pass. The sandbox proxies ran with their child confined (`full
   seatbelt`).
-- Not run yet: `make test-vm` on Linux with these changes; an agent run
-  (`exec`, `chat`) under the new proxy.
+- Linux (`meerdog`), by the owner, 2026-12-11, at 1d9be60:
+  `make test-vm`, all eight checks pass.
+- An agent under the new proxy, macOS, by the owner: `ateam exec` in
+  minimon with a VM profile ran `make build-all` to the end.
 
 After that run, `ateam proxy logs` takes a folder
 (`ateam proxy logs FOLDER`, from anywhere) and says when there is no
 decision to show: a command that asks the network for nothing (the
 `docker` client talks to a socket) has a proxy and an empty log.
+
+## 12. Transparent mode: the forwarder, built (2026-12-11)
+
+The forwarder of section 5 exists in DevVM already, in two halves, and
+ateam uses both as they are.
+
+- **In the proxy** (copied before, `internal/vmproxy/proxy/transparent.go`):
+  a reserved CONNECT target, `transparent.devvm.proxy:PORT`. The proxy
+  reads the host in the connection's first bytes (a TLS server name, or
+  an HTTP request's Host) and judges it as it judges `CONNECT host:PORT`.
+  A connection that names no host is refused.
+- **In the VM** (`internal/vmproxy/guest/transparent.sh`, DevVM's
+  `assets/guest/transparent.sh`, copied by the sync script and
+  embedded): `dnsmasq` answers every name with one stand-in address,
+  `198.18.0.1`, and asks no server; `nftables` sends what connects to
+  that address (ports 80, 443 and those the VM's rules name) to a
+  `socat` listener, which makes it a CONNECT to the VM's proxy for the
+  reserved target, with the VM's password. DNS from containers goes to
+  the same `dnsmasq`.
+
+What ateam does:
+
+- `base.sh` installs `dnsmasq-base`, `socat` and `nftables` (the
+  program of dnsmasq alone: its package would start a service).
+- At each confined start, after the VM is up: the script is put in the
+  VM and run as `setup 198.18.0.1 transparent.devvm.proxy`, the proxy's
+  URL on its input (not on a command line). Exit 3 (an image without the
+  programs) is not an error: that VM has no transparent mode.
+- With it, **the Docker client's config holds no proxy and no
+  password**: containers and build steps are told nothing and work. The
+  Docker daemon is still told its proxy, in the VM.
+- The start check changed: a connection by number must fail; a name on
+  no list must be refused both through the proxy as told and with no
+  proxy told (which shows transparent mode carries to the proxy).
+- The password is in the VM (a file of the forwarder's user, the VM's
+  environment). As section 3 says, that is no secret from a command that
+  has the VM's Docker; it is no longer in anything the launch's sandbox
+  reads on the host.
+
+What it is not: a boundary. Root in the VM can remove it. The VM is held
+to its proxy from outside either way; transparent mode only makes tools
+that are told no proxy work, and takes the proxy out of Docker's client.
+
+First real run (owner, macOS, 2026-12-11): the image build stopped on
+the new check, "a tool that is told no proxy does not reach the proxy",
+curl saying the name did not resolve. The fault was the check's: it
+asked for `ateam-self-check.invalid`, and the VM's resolver
+(systemd-resolved) answers `.invalid` itself, without asking any server,
+so dnsmasq was never asked. The check now resolves an ordinary name and
+wants the stand-in address, then connects to that address with the
+unlisted host in its `Host` header and wants the proxy's 403. To run
+again.
+
+Tested with stand-ins (what the guest is given, the order, the config
+without a proxy, the three failures of the check, an image without the
+programs). Not run for real: `make test-vm` has a new check, a container
+that is told no proxy and reaches a listed host.

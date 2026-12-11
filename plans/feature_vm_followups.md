@@ -10,6 +10,49 @@ issues, and the design ideas discussed with the owner and not built.
   `plans/feature_vm_docker_capability.md`.
 - Where the code is: DEV.md, "VMs: where the pieces are".
 
+## 0. Priorities and order (owner, 2026-12-11)
+
+**"What is next" is answered here.** The owner's priorities, in order:
+
+1. HTTP allow and deny (the proxy): one implementation, built
+   (`VM_DOCKER_PROXY_DESIGN.md`, section 11).
+2. Docker as a capability of a profile.
+3. A whole VM as a capability.
+4. VMs faster and more flexible: Lima clones, folders shared read-only
+   between VMs, a maintenance VM pattern.
+
+Then, before going further: **a profile (`.hcl`) for each of the owner's
+projects, tested until it is solid**, with the refactoring that shows
+up. That will need the Playwright work (a Playwright server held to
+some hosts, with a log): it is part of that step, not optional.
+
+The order of work agreed on 2026-12-11:
+
+| # | What | State |
+|---|---|---|
+| a | The small items: `ateam proxy logs -f`; `ateam vm log` with no name in a project; a line at the end of a launch for what was refused; snapd removed in `base`; changed mounts applied, not refused | built 2026-12-11, tested with stand-ins; not run for real |
+| b | The forwarder in the VM (design doc, sections 5 and 12): containers and the Docker client need no proxy setting | built 2026-12-11 with DevVM's transparent mode, tested with stand-ins; not run for real |
+| c | `limactl` brokered to the VM of a launch (3.2): needs a short spec first. May run beside b | after a |
+| d | Image management: overlay disks on Linux, read-only shares between VMs, what goes in which image | after b and c |
+| e | A design session: the `docker {}` and `vm {}` blocks, with Playwright and ssh in view | later, with the owner |
+| f | Profiles for all the owner's projects; Playwright | after the priorities above |
+| g | ssh through the proxy and the broker (design doc, section 10) | after all of the above |
+
+Decided the same day:
+
+- **Command-line arguments are not secret.** Assume any process can
+  read them, whatever `ps` shows: no experiment needed. The rule "no
+  secret on a command line" is a requirement, not a precaution.
+- ssh waits (g): sandboxed commands have none since SOCKS was given up.
+
+Run for real since the proxy takeover (44f2a3b, 1d9be60):
+
+- macOS: `make test-sandbox-ateam-fence`, `make test-vm`: pass.
+- Linux (`meerdog`): `make test-vm` at 1d9be60: all eight checks pass.
+- An agent under the new proxy, macOS: `ateam exec "run: make
+  build-all ..." --profile ../minimon_sandbox.hcl --model sonnet` in
+  minimon: the agent ran, the VM was started for it, both CPUs built.
+
 ## 1. State
 
 **Goal 1, Docker for a launch through a Lima VM: built, and run for real

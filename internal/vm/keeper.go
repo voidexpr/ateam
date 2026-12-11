@@ -54,6 +54,19 @@ func (m *Machines) leases(name string) int {
 	return live
 }
 
+// OtherUsers counts the launches that use the VM besides the process
+// pid: the leases of other processes that still run.
+func (m *Machines) OtherUsers(name string, pid int) int {
+	entries, _ := os.ReadDir(m.leaseDir(name))
+	others := 0
+	for _, e := range entries {
+		if holder, err := strconv.Atoi(e.Name()); err == nil && holder != pid && m.alive(holder) {
+			others++
+		}
+	}
+	return others
+}
+
 func (m *Machines) alive(pid int) bool {
 	if m.processAlive != nil {
 		return m.processAlive(pid)
