@@ -182,6 +182,11 @@ possible.
 
 ### 3.3 One proxy (owner's direction)
 
+**Continued in `VM_DOCKER_PROXY_DESIGN.md`, at the repository's root**:
+the reference for the proxies, with the decisions taken after this was
+written (one implementation, a proxy per entity, SOCKS given up, ssh as
+future work). What follows is the first reading.
+
 Today there are two proxies, and the owner does not want two.
 
 | | The sandboxed command | The VM |

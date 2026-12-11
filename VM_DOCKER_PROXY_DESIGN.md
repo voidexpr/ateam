@@ -1,10 +1,10 @@
 # Proxy design for the sandbox, the VMs and Docker
 
-Started 2026-12-10, from the discussion with the owner after the VM
-work was built. **A design in progress: nothing in "Direction" is built
-unless it says so.** It records how the proxies work today, what each
-piece protects against, and the decisions taken so far, before they are
-forgotten.
+The reference design of ateam's network proxies: how they work today,
+what each piece protects against, the direction decided with the owner,
+and the future work. Started 2026-12-10, after the VM work was built.
+**Sections 2 and 3 describe what is built. From section 4 on, nothing is
+built unless it says so.**
 
 Related: `plans/feature_vm_followups.md` (state of the VM work, open
 issues, other ideas), `plans/feature_vm_lima_build_spec.md` (what was
@@ -216,18 +216,95 @@ proxy and that path needs no password:
 - A launch could end with one line: how many hosts were refused, and
   the command that lists them.
 
-## 8. Open questions
+## 8. Decisions on the open questions (owner, 2026-12-10)
 
-1. With one proxy per entity and one list today, when do the lists
-   differ, and who writes the VM's (the `docker {}` and `vm {}` blocks
-   of the follow-ups)?
-2. SOCKS: kept in fence, or closed?
-3. The forwarder: plain (an address containers are told) or transparent
-   (nothing told)? Is it part of every image (`base`) or of `docker`?
-4. One log file per launch with a tag per proxy, or one per proxy?
-5. Should the brokered `ps` on macOS hide the arguments of processes
-   that are not the launch's own? It is what lets one launch read
-   another's command lines. Not specific to proxies.
-6. Does the command of a launch need its VM's proxy port closed to it
-   on the host? Section 3 says it gains nothing from it; closing it is
-   still cheap where the profile opens no local port.
+1. **A list for the VM alone**: delayed, with the exact design of the
+   `docker {}` and `vm {}` blocks. Until then every proxy of a launch is
+   seeded with the profile's `domains`.
+2. **SOCKS: given up for now** (owner, 2026-12-10). ateam's proxy is
+   an HTTP proxy; the command gets no SOCKS proxy once ateam's takes
+   over from fence's. What this costs: traffic that is not HTTP, from a
+   tool that cannot go through an HTTP proxy's CONNECT, stops for the
+   command. ssh is not lost: it goes through CONNECT with a small helper
+   (section 10). For the record, fence's SOCKS proxy does filter by
+   name, not by address alone: fence sets `ALL_PROXY=socks5h://...`,
+   with which the client hands the name to the proxy.
+3. **The forwarder in the VM**: undecided. Lima may gain network
+   features of its own (the owner names lima-vm/lima pull 5813, not
+   read here). Until decided, containers are told the proxy as today,
+   through the Docker client's config.
+4. **Logs**: one file per proxy, each line naming its proxy, and a
+   command that merges them for display (`ateam proxy logs`).
+5. **The brokered `ps` on macOS**: wait. Hiding arguments in ateam's
+   `ps` is a weak guarantee: a program could ask the system for the
+   same. Whether the sandbox itself keeps a process from reading other
+   processes' arguments is to find out. The rule "no secret on a
+   command line" stays for ateam's own code.
+6. **The VM proxy's port, for the command on the host**: nothing to do.
+   The risk is a sandbox that opens local ports and a process trying
+   another VM's proxy with more hosts: it lacks that proxy's password.
+
+## 9. Still open
+
+1. The forwarder, or what Lima brings (8.3).
+2. Whether a sandboxed process on macOS can read other processes'
+   arguments without `ps` (8.5).
+3. The blocks `docker {}` and `vm {}` and a VM's own list (8.1).
+
+## 10. Future work: ssh
+
+The owner wants a good ssh story: `git` and `ssh` to chosen hosts, with
+a key of the project's own, from a sandboxed command and from a VM,
+with scripts unchanged. It needs no SOCKS and no VM: it is a feature of
+the proxy and of the command broker.
+
+How DevVM does it (its code read 2026-12-09, not run; the full notes
+are in `plans/feature_vm_docker_capability.md`, "How DevVM handles
+ssh"). Two independent parts.
+
+**Reaching the remote host.**
+
+- ssh cannot connect by itself where there is no network.
+- One line in the ssh config sends every connection through a helper
+  (`ProxyCommand`, about 20 lines of shell).
+- The helper asks the HTTP proxy for `CONNECT github.com:22`, with the
+  proxy's password, and copies bytes both ways. A refusal shows the
+  proxy's reason in ssh's own error.
+- For the proxy it is a request like any other: a rule must name the
+  host and the port (`github.com:22`), and the decision is logged. The
+  proxy does not see inside the connection.
+
+**Which key signs (the agent).**
+
+- The private key never enters where the command runs. The command has
+  a socket (`SSH_AUTH_SOCK`), not the key: it can use the key while
+  connected, not copy it.
+- In DevVM a relay stands behind that socket. It passes "list the keys",
+  "sign" and the extension `session-bind@openssh.com`, and refuses the
+  rest: the client cannot add, remove or lock keys.
+- Behind the relay, a stock `ssh-agent`: the user's own, or one DevVM
+  runs with the keys added to it (a lifetime, 12 hours by default; a
+  confirmation at each use if asked).
+- Its weak point: the relay does not filter by key, and DevVM's agent is
+  shared by the VMs that use it. Not one key per project by
+  construction.
+
+**For ateam** (the owner's design: the key encrypted with age, opened
+through keyit by ateam's broker after Touch ID; an agent that offers
+that one key):
+
+| Part | Take from DevVM | ateam's own |
+|---|---|---|
+| Reaching the host | The `host:22` rule on the proxy, logged; the `ProxyCommand` helper | The same helper for a sandboxed command on the host and in a VM |
+| Where the key rests | | Encrypted with age to the project's identity; never a plain file |
+| Who holds it open | | The broker of the launch, in memory, after Touch ID; gone when the launch ends |
+| What the client may ask | The idea: list and sign only, and let `session-bind` through | No relay and no `ssh-agent`: the broker is the agent (`golang.org/x/crypto/ssh/agent` gives the protocol) |
+| Which key a project gets | | Its own, by construction |
+| Handing the socket to the command | A VM: Lima's agent forwarding | A host sandbox: the profile's `sockets` and `env` (`SSH_AUTH_SOCK`), both built |
+
+A simpler first step the owner also named: an outside command that runs
+`ssh` outside the sandbox with the key.
+
+To check before building: that `ssh`, `git` and `scp` are content with
+an agent that refuses everything but list and sign (DevVM's relay says
+yes); the helper under ateam-fence on both systems.

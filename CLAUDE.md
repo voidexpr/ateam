@@ -25,6 +25,7 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * how to configure ateam: CONFIG.md
 * how isolation of agents work in ateam: ISOLATION.md
 * how a sandboxed command has an allowed command run with no sandbox (the command broker): OUTSIDE_COMMANDS.md
+* the network proxies of the sandbox, the VMs and Docker (how they work, what protects against what, the direction decided, future work such as ssh): VM_DOCKER_PROXY_DESIGN.md
 
 ## How to build
 * `make build-all`: after all code changes (runs `make build` + `make companion`)
