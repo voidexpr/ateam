@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/ateam/internal/container"
+	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -25,6 +26,10 @@ var rootCmd = &cobra.Command{
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		cmd.SilenceUsage = true
+		// The profile files the command line names by path are read by
+		// every configuration this process loads: one rule for every
+		// command that takes a profile.
+		runtime.UseProfileFiles(profileFilesOfFlags(cmd))
 		// Apply detection flags only when the user set them
 		// explicitly. Otherwise the value comes from runtime.hcl (via
 		// runtime.Load) or falls back to the built-in default.

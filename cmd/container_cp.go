@@ -40,7 +40,7 @@ func runContainerCp(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("cannot load runtime.hcl: %w", err)
 		}
-		_, _, cc, err := rtCfg.ResolveProfile(containerCpProfile)
+		_, _, cc, _, err := resolveRunProfile(rtCfg, containerCpProfile, noRules)
 		if err != nil {
 			return err
 		}

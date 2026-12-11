@@ -3,16 +3,20 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ateam/internal/agent"
 	"github.com/ateam/internal/calldb"
 	"github.com/ateam/internal/runner"
+	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const (
-	profileFlagUsage = "runtime profile, or several composed in order (repeatable, comma-separated); overrides config resolution"
+	profileFlagUsage = "runtime profile name or .hcl file, or several composed in order (repeatable, comma-separated); overrides config resolution"
 	agentFlagUsage   = "agent name from ateam.hcl: with --profile it replaces the profile's agent, alone it runs with no container"
 )
 
@@ -43,6 +47,31 @@ func (p *profileList) Set(value string) error {
 		*p.dst += "," + value
 	}
 	return nil
+}
+
+// profileFilesOfFlags returns the profile files the flags of cmd name by
+// path, absolute: the entries of --profile and of every flag that ends
+// in -profile, whatever the command.
+func profileFilesOfFlags(cmd *cobra.Command) []string {
+	var files []string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if !f.Changed || (f.Name != "profile" && !strings.HasSuffix(f.Name, "-profile")) {
+			return
+		}
+		var entries []string
+		if list, ok := f.Value.(pflag.SliceValue); ok {
+			entries = list.GetSlice()
+		} else {
+			// "a,b", or the name ateam gives a composed profile, "a+b".
+			entries = strings.FieldsFunc(f.Value.String(), func(r rune) bool { return r == ',' || r == '+' })
+		}
+		for _, entry := range entries {
+			if file, ok := runtime.ProfileFileArg(entry); ok && !slices.Contains(files, file) {
+				files = append(files, file)
+			}
+		}
+	})
+	return files
 }
 
 func addContainerNameFlag(cmd *cobra.Command, dst *string) {

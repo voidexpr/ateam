@@ -239,10 +239,19 @@ func profileNames(profile string) (names []string, agentName string) {
 // does.
 func resolveRunProfile(rtCfg *runtime.Config, profile string, rules runtime.ProfileConfig) (*runtime.ProfileConfig, *runtime.AgentConfig, *runtime.ContainerConfig, string, error) {
 	names, agentName := profileNames(profile)
+	// A file given by path stands for the profiles it defines, as for
+	// `ateam run`: the same reading of --profile for every command.
+	names, _, err := rtCfg.ExpandProfiles(names)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
 	if rules.Agent == "" && len(names) > 0 {
 		rules.Agent = agentName
 	}
 	if len(names) <= 1 && !rules.HasPolicy() && len(rules.OutsideCommands) == 0 && rules.Agent == "" {
+		if len(names) == 1 {
+			profile = names[0]
+		}
 		prof, ac, cc, err := rtCfg.ResolveProfile(profile)
 		return prof, ac, cc, profile, err
 	}

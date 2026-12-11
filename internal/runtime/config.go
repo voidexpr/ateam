@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -551,6 +552,61 @@ func Load(layerDirs []string) (*Config, error) {
 	return LoadWithFiles(layerDirs, nil)
 }
 
+// commandFiles are the profile files the command line of this process
+// names by path (UseProfileFiles): every load reads them, last.
+var commandFiles []string
+
+// UseProfileFiles sets the profile files the command line names by path,
+// absolute: every configuration this process loads from then on reads
+// them after its layers, whichever command loads it.
+func UseProfileFiles(files []string) { commandFiles = slices.Clone(files) }
+
+// ProfileFiles returns the profile files of the command line.
+func ProfileFiles() []string { return slices.Clone(commandFiles) }
+
+// ProfileFileArg reports whether a --profile entry names a profile file,
+// not a profile, and returns its absolute path: a path to a file that
+// exists, or anything ending in .hcl (so a file that is missing is said
+// to be missing, not an unknown profile).
+func ProfileFileArg(arg string) (string, bool) {
+	isFile := strings.HasSuffix(arg, ".hcl")
+	if !isFile && strings.ContainsRune(arg, filepath.Separator) {
+		info, err := os.Stat(arg)
+		isFile = err == nil && !info.IsDir()
+	}
+	if !isFile {
+		return "", false
+	}
+	abs, err := filepath.Abs(arg)
+	if err != nil {
+		return "", false
+	}
+	return abs, true
+}
+
+// ExpandProfiles turns the entries of a --profile into profile names, in
+// order: a name as it is, a file into the profiles it defines. files are
+// the files among them. The one reading of --profile for every command.
+func (c *Config) ExpandProfiles(entries []string) (names, files []string, err error) {
+	for _, entry := range entries {
+		file, ok := ProfileFileArg(entry)
+		if !ok {
+			names = append(names, entry)
+			continue
+		}
+		defined := c.ProfilesDefinedIn(file)
+		if len(defined) == 0 {
+			if !slices.ContainsFunc(c.Layers, func(l Layer) bool { return l.Label == file }) {
+				return nil, nil, fmt.Errorf("profile file %s was not loaded with the configuration", entry)
+			}
+			return nil, nil, fmt.Errorf("%s defines no profile", entry)
+		}
+		names = append(names, defined...)
+		files = append(files, file)
+	}
+	return names, files, nil
+}
+
 // ProfilesSubdir holds one profile per file in a layer directory, read
 // after its ateam.hcl: where `ateam profile save` writes.
 const ProfilesSubdir = "profiles"
@@ -560,6 +616,11 @@ const ProfilesSubdir = "profiles"
 // is an error.
 func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	cfg := newConfig()
+	for _, file := range commandFiles {
+		if !slices.Contains(files, file) {
+			files = append(slices.Clone(files), file)
+		}
+	}
 
 	defaultData, err := defaults.FS.ReadFile(ConfigFile)
 	if err != nil {

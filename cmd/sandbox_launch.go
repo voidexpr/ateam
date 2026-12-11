@@ -205,11 +205,7 @@ func launchPlaces() (grantDir, projectDir string, layers []string, err error) {
 // with a path separator or ending in .hcl), made absolute.
 func splitProfileArgs(args []string) (order []string, files []string, err error) {
 	for _, arg := range args {
-		if strings.ContainsRune(arg, filepath.Separator) && fileExists(arg) || strings.HasSuffix(arg, ".hcl") {
-			abs, err := filepath.Abs(arg)
-			if err != nil {
-				return nil, nil, err
-			}
+		if abs, ok := runtime.ProfileFileArg(arg); ok {
 			files = append(files, abs)
 			order = append(order, abs)
 			continue
@@ -249,18 +245,12 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 	if f.walks != nil {
 		cfg.UseWalks(f.walks)
 	}
-	var names []string
-	for _, entry := range order {
-		if !slices.Contains(files, entry) {
-			names = append(names, entry)
-			continue
-		}
-		defined := cfg.ProfilesDefinedIn(entry)
-		if len(defined) == 0 {
-			return nil, runtime.ProfileConfig{}, nil, fmt.Errorf("%s defines no profile", entry)
-		}
-		warnProfileOverrides(cfg, entry, entry)
-		names = append(names, defined...)
+	names, _, err := cfg.ExpandProfiles(order)
+	if err != nil {
+		return nil, runtime.ProfileConfig{}, nil, err
+	}
+	for _, file := range files {
+		warnProfileOverrides(cfg, file, file)
 	}
 	extra := f.profile()
 	extra.Agent, extra.Model = f.agent, f.model
@@ -466,7 +456,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services,
 		OpenAteam: prof.AteamFiles == "open",
-		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: files,
+		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: launchProfileFiles(files),
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect, Env: env,
 		Shims: outside.shimDir(), ShimTarget: shimTarget(outside), Environ: os.Getenv,
 	})
@@ -477,6 +467,15 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		policy.Warnings = append(policy.Warnings, drift)
 	}
 	return policy, checkShimTarget(policy, outside)
+}
+
+// launchProfileFiles are the profile files a launch was given by path:
+// its own, and those of the command line of this process (an unattended
+// command names them the same way).
+func launchProfileFiles(files []string) []string {
+	all := slices.Concat(files, runtime.ProfileFiles())
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // installedBackend says which version of a backend a launch would start;

@@ -111,7 +111,7 @@ ateam report --auto-roles --plan-only    # print the recommendation, don't run
 | `--roles LIST` | Comma-separated role list, or `all` (default: all enabled roles) |
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
+| `--profile NAME` | Runtime profile (overrides config resolution): a name, or a `.hcl` file by path, which stands for the profiles it defines. Several compose, in order: `sandbox/nono/open,dev/go`. Repeatable. Every command that takes a profile reads it this way |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
@@ -156,7 +156,7 @@ the standard framing still composes around it.
 |------|-------------|
 | `--pre-prompt TEXT` | Text wrapped at the very front of the assembled prompt, before anchor-discovered content (text or `@filepath`). [^wrap] |
 | `--post-prompt TEXT` | Text wrapped at the very end of the assembled prompt, after every other section (text or `@filepath`). [^wrap] |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
+| `--profile NAME` | Runtime profile (overrides config resolution): a name, or a `.hcl` file by path, which stands for the profiles it defines. Several compose, in order: `sandbox/nono/open,dev/go`. Repeatable. Every command that takes a profile reads it this way |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
@@ -236,7 +236,7 @@ ateam verify --dry-run
 | `--cheaper-model` | Use a cheaper model (sonnet); ignored if `--model` is also set (`--model` wins) |
 | `--model MODEL` | Model override; takes precedence over `--cheaper-model` |
 | `--effort VALUE` | Reasoning effort override, passed verbatim to the agent CLI (see [Effort levels](CONFIG.md#effort-levels)) |
-| `--profile NAME` | Runtime profile (overrides config resolution). Several names compose, in order: `sandbox/nono/open,dev/go`. Repeatable |
+| `--profile NAME` | Runtime profile (overrides config resolution): a name, or a `.hcl` file by path, which stands for the profiles it defines. Several compose, in order: `sandbox/nono/open,dev/go`. Repeatable. Every command that takes a profile reads it this way |
 | `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`, `--outside-command` | Rules added to the profile for this command, as for [`ateam run`](#ateam-chat-ateam-run-ateam-shell). They need a profile with a sandbox backend; refused with `--agent` |
 | `--agent NAME` | Agent name from ateam.hcl. With `--profile` it replaces the profile's agent, and a model the profile names for another agent is not used. Alone it is a shortcut: that agent with no container |
 | `--max-budget-usd USD` | USD spend cap for the supervisor (claude-only; errors on codex) |

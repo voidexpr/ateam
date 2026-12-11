@@ -8,6 +8,7 @@ require (
 	github.com/hashicorp/hcl/v2 v2.24.0
 	github.com/mattn/go-isatty v0.0.20
 	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.0.9
 	github.com/vbauerster/mpb/v8 v8.12.0
 	github.com/voidexpr/autoversion v0.0.0-20261204162744-3f035f962ac1
 	github.com/yuin/goldmark v1.8.2
@@ -35,7 +36,6 @@ require (
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/things-go/go-socks5 v0.1.3 // indirect
 	github.com/tidwall/jsonc v0.3.3 // indirect
 	golang.org/x/mod v0.37.0 // indirect
