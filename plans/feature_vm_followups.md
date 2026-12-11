@@ -30,8 +30,8 @@ The order of work agreed on 2026-12-11:
 
 | # | What | State |
 |---|---|---|
-| a | The small items: `ateam proxy logs -f`; `ateam vm log` with no name in a project; a line at the end of a launch for what was refused; snapd removed in `base`; changed mounts applied, not refused | built 2026-12-11, tested with stand-ins; not run for real |
-| b | The forwarder in the VM (design doc, sections 5 and 12): containers and the Docker client need no proxy setting | built 2026-12-11 with DevVM's transparent mode, tested with stand-ins; not run for real |
+| a | The small items: `ateam proxy logs -f`; `ateam vm log` with no name in a project; a line at the end of a launch for what was refused; snapd removed in `base`; changed mounts applied, not refused | built 2026-12-11; `make test-vm` passes on macOS at be611b1 (the idle stop, the VM log, snapd gone); mounts change and `-f` not run for real |
+| b | The forwarder in the VM (design doc, sections 5 and 12): containers and the Docker client need no proxy setting | built 2026-12-11 with DevVM's transparent mode; `make test-vm` passes on macOS at be611b1; Linux not run yet |
 | c | `limactl` brokered to the VM of a launch (3.2): needs a short spec first. May run beside b | after a |
 | d | Image management: overlay disks on Linux, read-only shares between VMs, what goes in which image | after b and c |
 | e | A design session: the `docker {}` and `vm {}` blocks, with Playwright and ssh in view | later, with the owner |

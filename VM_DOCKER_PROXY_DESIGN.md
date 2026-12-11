@@ -434,8 +434,12 @@ asked for `ateam-self-check.invalid`, and the VM's resolver
 (systemd-resolved) answers `.invalid` itself, without asking any server,
 so dnsmasq was never asked. The check now resolves an ordinary name and
 wants the stand-in address, then connects to that address with the
-unlisted host in its `Host` header and wants the proxy's 403. To run
-again.
+unlisted host in its `Host` header and wants the proxy's 403.
+
+**Run again by the owner, macOS, 2026-12-11, at be611b1**: `make
+test-vm` passes, all nine checks, the new one included: a container
+that is told no proxy reaches a listed host, and not another. The
+blocked list no longer holds snapd's requests. Linux: not run yet.
 
 Tested with stand-ins (what the guest is given, the order, the config
 without a proxy, the three failures of the check, an image without the
