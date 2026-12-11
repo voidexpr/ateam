@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -59,9 +60,22 @@ func TestLaunchWithAVM(t *testing.T) {
 	}
 	socket := filepath.Join(home, "lima", v.name, "sock", "docker.sock")
 	config := filepath.Join(home, "state", "vm", v.name, "docker")
-	if !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == socket }) {
+	if goruntime.GOOS == "linux" {
+		if !slices.Contains(pathsOfRules(plan.policy.Read), filepath.Dir(socket)) {
+			t.Errorf("the folder of the VM's Docker socket is not readable: %v", pathsOfRules(plan.policy.Read))
+		}
+	} else if !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == socket }) {
 		t.Errorf("the VM's Docker socket is not the launch's: %v", pathsOfRules(plan.policy.Sockets))
 	}
+	// On Linux the folder of the socket, never the socket's file.
+	v.os = "linux"
+	connect, _, extra := v.grant(nil, nil, nil)
+	if len(connect) != 0 || !slices.ContainsFunc(extra, func(r sandboxpolicy.LaunchRule) bool {
+		return r.Kind == sandboxpolicy.LaunchRead && r.Path == filepath.Dir(socket)
+	}) {
+		t.Errorf("on Linux: sockets %v, rules %v", connect, extra)
+	}
+	v.os = ""
 	env := map[string]string{}
 	for _, e := range plan.policy.SetEnv {
 		env[e.Name] = e.Value

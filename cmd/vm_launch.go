@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ type launchVM struct {
 	deny     []string
 	idle     time.Duration
 	idleEver bool
+	// os is the system; "" for this one.
+	os string
 
 	mu sync.Mutex
 }
@@ -156,6 +159,13 @@ func (v *launchVM) dockerSocket() string { return v.machines.Lima.DockerSocket(v
 func (v *launchVM) dockerConfig() string { return filepath.Join(v.machines.State, v.name, "docker") }
 func (v *launchVM) source() string       { return "vm " + v.block }
 
+func (v *launchVM) goos() string {
+	if v.os != "" {
+		return v.os
+	}
+	return goruntime.GOOS
+}
+
 // grant adds to a launch what reaches its VM's Docker: the socket, the
 // two variables the docker command reads, and the Docker client config
 // ateam writes for the VM, which hands its proxy to the containers and
@@ -164,11 +174,21 @@ func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolic
 	if v == nil {
 		return connect, env, extra
 	}
-	connect = append(connect, sandboxpolicy.SocketEntry{Path: v.dockerSocket(), Source: v.source()})
+	extra = slices.Clone(extra)
+	if v.goos() == "linux" {
+		// On Linux a sandbox holds the file it was shown, not its path:
+		// the socket of a VM started again is another file, which a
+		// session that began before would not see. The folder it is in
+		// is shown instead (it holds nothing else), and a socket that is
+		// visible can be connected to there.
+		extra = append(extra, sandboxpolicy.LaunchRule{Kind: sandboxpolicy.LaunchRead, Path: filepath.Dir(v.dockerSocket()), Source: v.source()})
+	} else {
+		connect = append(connect, sandboxpolicy.SocketEntry{Path: v.dockerSocket(), Source: v.source()})
+	}
 	env = append(env,
 		sandboxpolicy.EnvEntry{Entry: "DOCKER_HOST=unix://" + v.dockerSocket(), Source: v.source()},
 		sandboxpolicy.EnvEntry{Entry: "DOCKER_CONFIG=" + v.dockerConfig(), Source: v.source()})
-	extra = append(slices.Clone(extra),
+	extra = append(extra,
 		sandboxpolicy.LaunchRule{Kind: sandboxpolicy.LaunchRead, Path: v.dockerConfig(), Source: v.source()},
 		// buildx keeps its own notes beside the config it reads.
 		sandboxpolicy.LaunchRule{Kind: sandboxpolicy.LaunchWrite, Path: filepath.Join(v.dockerConfig(), "buildx"), Source: v.source()})

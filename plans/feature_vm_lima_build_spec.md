@@ -700,6 +700,21 @@ profile `tools/docker-vm`.
   restart by a place's command, `ateam-vm-up` after a stop under a
   session.
 
+- **Run by the owner, Linux, 2026-12-10, at 3bcd112**: `make test-vm`
+  passes seven of eight: images, the mount (sshfs on QEMU), the idle
+  stop and the restart by a place work on Linux. `ateam-vm-up` did not:
+  `ateam vm up` ended well and Docker answered on the host, yet the
+  session could not connect. On Linux a sandbox holds the file it was
+  shown, not its path, and the socket of a VM started again is another
+  file. The launch is now shown the socket's folder there
+  (`lima/NAME/sock`, which holds nothing else). To run again.
+- **minimon's `make build-all`, by the owner, macOS**: the Go builds
+  and the pull pass; `docker build --platform linux/amd64` stops on
+  "exec format error" in the arm64 VM. `docker.sh` now installs QEMU's
+  user emulation and its binfmt registration (`qemu-user-binfmt`, or
+  `qemu-user-static` and `binfmt-support` on older releases). This
+  renames the `docker` image. To run again.
+
 ### Left after this build
 
 - **Not run for real yet**: Linux past step 5 (images, a mount through
@@ -718,9 +733,13 @@ profile `tools/docker-vm`.
     gets the composed profile's `domains`, the command's own list. A
     profile should be able to add hosts for the VM alone, or give it
     fewer.
-  - Sharing between VMs to save disk and start time: Lima's clones are
+  - Image management, to get through before this work is closed:
+    sharing between VMs to save disk and start time (Lima's clones are
     used; read-only shares of common tools between VMs are not, nor a
-    disk shared by the clones of one image on Linux.
+    disk shared by the clones of one image on Linux), and what goes in
+    which image. QEMU's user emulation is in the built-in `docker`
+    image for now (owner, 2026-12-10): it could be an image of its own,
+    or a shared read-only tool.
   - `limactl` as a tool of the agent, brokered to the VM of its launch:
     shell, stop and start, but no change to the VM's definition except
     to narrow it. To spec (the second goal: a whole VM as a capability).
