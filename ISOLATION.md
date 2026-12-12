@@ -389,6 +389,34 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
   - A sandboxed `make test-docker` served as an outside command in a place of its own, with the socket, a Docker config folder of its own and `auth.docker.io`: built with buildx, the tests pass, exit 0. That run set the variables through the entry (`=> env DOCKER_CONFIG=... make test-docker`), before the profile could.
   - The same with `tools/docker` as it is now (`make test-docker @ sandbox/ateam-fence/project,tools/docker`), the folder made by ateam: exit 0.
 
+### What a VM sees of this machine
+
+A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **nothing of this machine by default**: not the home folder, not the working folder.
+
+- Lima's own default would mount the home folder read-only. ateam never uses it: an image is made with no mount at all, and a VM gets the profile's `mounts` and no other.
+- `mounts = ["PATH"]` is read-only, `"PATH:w"` writable, `"./"` the launch's working folder. A folder appears in the VM at the same path as here. The built-in `tools/docker-vm` has one mount: the working folder, writable.
+- The profile is where this is read and decided: a folder is in a VM only because a line of a profile says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
+- **A mount is visible to whatever runs in the VM, and so to whoever uses the VM.** ateam makes, starts and stops a VM and decides what it sees; the command that is given the VM uses it, and cannot change what it is. Using it is enough to reach its mounts: a command that has the VM's Docker reads and writes what the VM sees through a container, also a folder its own sandbox does not open.
+  - A session whose profile has the VM (`--profile sandbox,tools/docker-vm`): the session's command uses the VM, and reaches its mounts.
+  - A place (`"make test-docker @ sandbox,tools/docker-vm"`): only the commands of that place use the VM. The session that asks for them does not, and does not reach the VM's mounts through it.
+
+With Docker in the VM:
+
+- A container can bind-mount only what the VM sees. `docker run -v ~/other:/x` for a folder that is not in `mounts` does not fail: Docker makes an empty folder of that name inside the VM and mounts that. The container sees no file of yours, and what it writes stays in the VM. (`--mount type=bind,source=...` does fail: "bind source path does not exist".) To make it work, add the folder to the profile's `mounts`: the VM is stopped and started again with it at the next launch, its disk kept.
+- A named volume (`docker volume create`, `volumes:` in a compose file) is in the VM's own disk. It lasts as long as the VM, over its stops, and goes with `ateam vm rm`. To keep data on this machine instead, bind-mount a folder that is in `mounts` (`- ./data:/var/lib/data`).
+- `docker build` and `docker cp` send and fetch files through the `docker` command, which runs in the launch's sandbox: they reach what that sandbox reaches, with no mount needed.
+
+One thing to know about a writable mount: **a link made in the VM is a link on this machine.**
+
+```bash
+# in the VM, or in a container, inside a writable mount:
+ln -s /Users/you/.ssh/id_ed25519 ./notes.txt
+# on this machine, later, outside any sandbox:
+cat notes.txt      # reads your key: the link points where the VM chose
+```
+
+The VM itself cannot follow the link (that path does not exist in it). A program of yours that follows links in the shared folder, outside a sandbox, reads or overwrites what the link names: an editor, a backup, `cp -L`, `tar -h`. A sandboxed command is held by its own rules whatever the link says.
+
 ### Terminal multiplexers
 
 A terminal multiplexer (tmux, Herdr, Rex) serves a control socket. A sandboxed command that reaches it types into a terminal outside the sandbox. They are closed by default, on macOS and Linux, under both backends, for attended and unattended launches.

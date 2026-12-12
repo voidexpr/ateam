@@ -38,6 +38,54 @@ The order of work agreed on 2026-12-11:
 | f | Profiles for all the owner's projects; Playwright | after the priorities above |
 | g | ssh through the proxy and the broker (design doc, section 10) | after all of the above |
 
+**What a VM sees of this machine** (owner, 2026-12-11; the reason this
+work was started: never the home folder by default):
+
+- Closed by default, and a mount only where a profile lists it, is
+  enough for now. No further check on what a profile lists: the `.hcl`
+  file is the place of audit and of power.
+- Documented in ISOLATION.md, "What a VM sees of this machine": the
+  default, a container's bind mount of a folder that is not listed (an
+  empty folder, no error), named volumes (in the VM's disk), a link
+  made in the VM.
+- **Not done, on purpose**: restricting the files of Lima's own host
+  processes. They run as the user; a guest that took one over through a
+  bug of Lima or of the hypervisor would have the user's files. Lima
+  does not start under ateam-fence (tried 2026-12-09). Two ways if it is
+  ever wanted: on macOS, the profile ateam already puts around Lima's
+  host process, extended to deny the home folder but Lima's own folder,
+  its download cache and the VM's mounts; on Linux, the same for QEMU
+  through ateam's wrapper.
+- **To keep in mind**: the owner's use is chat agents in sandboxes on
+  one machine. Nothing ateam starts may be a local service they could
+  reach each other through. What listens today for a VM: Lima's ssh
+  port (wants Lima's key, in `~/.ateam/lima/_config`, closed to
+  sandboxes) and the proxy's port (wants its password). The Docker
+  socket is a file under `~/.ateam/lima`, closed to sandboxes. No port
+  of a guest is published. How Lima shares a folder: virtiofs on macOS
+  (the hypervisor's), and on Linux **9p** over virtio (QEMU's own:
+  checked on `meerdog`, 2026-12-11, `type 9p (ro,...,trans=virtio)`).
+  Neither is a file server on a port; no sftp is involved. So `sshfs`
+  in `base.sh`, installed on the guess that Lima used it with QEMU, is
+  not needed: to remove at the next change of that script (it renames
+  the images).
+- The word for it: a command **uses** a VM; it does not control it.
+  ateam controls it (makes it, starts it, decides what it sees). What a
+  VM mounts is visible to whatever runs in it, so to the command that
+  uses it. With a place, only the place's commands use the VM, not the
+  session.
+
+For the naming pass (with the design session, e):
+
+- `tools/docker`, the machine's own daemon, gets a name that says its
+  danger (`tools/docker-fullaccess-danger`); `tools/docker-vm` is the
+  reasonable one. Renamed once, with the `capability/...` names.
+- `vm = "docker"` misleads: it names a recipe. Ideas: `vm_image =
+  "lima-docker"`, or `vm = "docker-in-vm"`. Not settled.
+- Variables (`{{PROJECT_FULL_PATH}}`...) in `mounts`, and in most
+  profile fields in general, through the resolver container fields use:
+  one resolver, not a second.
+
 Decided the same day:
 
 - **Command-line arguments are not secret.** Assume any process can
@@ -48,7 +96,8 @@ Decided the same day:
 Run for real since the proxy takeover (44f2a3b, 1d9be60):
 
 - macOS: `make test-sandbox-ateam-fence`, `make test-vm`: pass.
-- Linux (`meerdog`): `make test-vm` at 1d9be60: all eight checks pass.
+- Linux (`meerdog`): `make test-vm` at 1d9be60: all eight checks pass;
+  at 821bfaa, with transparent mode: all nine pass.
 - An agent under the new proxy, macOS: `ateam exec "run: make
   build-all ..." --profile ../minimon_sandbox.hcl --model sonnet` in
   minimon: the agent ran, the VM was started for it, both CPUs built.
