@@ -222,7 +222,10 @@ proxy and that path needs no password:
 1. **A list for the VM alone**: delayed, with the exact design of the
    `docker {}` and `vm {}` blocks. Until then every proxy of a launch is
    seeded with the profile's `domains`.
-2. **SOCKS: given up for now** (owner, 2026-12-10). ateam's proxy is
+2. **SOCKS: given up for now** (owner, 2026-12-10). **Reversed on
+   2026-12-11: ateam's proxy gets SOCKS** (`plans/feature_vm_followups.md`,
+   section 4, row 4 and R3.7). Not built. What follows is the first
+   decision. ateam's proxy is
    an HTTP proxy; the command gets no SOCKS proxy once ateam's takes
    over from fence's. What this costs: traffic that is not HTTP, from a
    tool that cannot go through an HTTP proxy's CONNECT, stops for the

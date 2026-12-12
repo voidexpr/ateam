@@ -12,7 +12,13 @@ issues, and the design ideas discussed with the owner and not built.
 
 ## 0. Priorities and order (owner, 2026-12-11)
 
-**"What is next" is answered here.** The owner's priorities, in order:
+**"What is next" is answered here.** A critical review of the same day
+(section 4) goes against parts of this plan: its table "Where the
+review goes against the plan" must be settled before the order below is
+taken as it is. Decided already from it: **SOCKS comes back**, in
+ateam's proxy.
+
+The owner's priorities, in order:
 
 1. HTTP allow and deny (the proxy): one implementation, built
    (`VM_DOCKER_PROXY_DESIGN.md`, section 11).
@@ -92,6 +98,7 @@ Decided the same day:
   read them, whatever `ps` shows: no experiment needed. The rule "no
   secret on a command line" is a requirement, not a precaution.
 - ssh waits (g): sandboxed commands have none since SOCKS was given up.
+  (SOCKS comes back: section 4, row 4.)
 
 Run for real since the proxy takeover (44f2a3b, 1d9be60):
 
@@ -333,3 +340,472 @@ What was found (2026-12-10, reading the fence fork and the proxy):
 Not decided: the order (proxy first, or the blocks of 3.1 first), and
 what the policy of a shared proxy is when the command and its VM are
 meant to have different lists (3.1).
+
+## 4. Critical review (2026-12-11), merged from `plans/feature_vm_critic.md`
+
+A side discussion between the owner and Claude, written at commit
+1d9be60: the doubt that ateam builds a lot around VMs and proxies that
+another project may do already. Merged here whole, so that there is one
+file. Its sections are numbered R1 to R7 (its own numbers, with an R).
+**Nothing in it is built.** Where it goes against the plan of section 0
+is listed first.
+
+What was read for it: the plans, the commit log, `internal/vm/confine.go`,
+`internal/vm/seatbelt.go`, `internal/vm/qemu.go` (start),
+`cmd/vm_launch.go` (mounts), `internal/vmproxy/guest/transparent.sh`
+(header). The VM code was not reviewed line by line. Airlock was not
+tried. Also used: `plans/agent-vm-shortlist.md` (the owner's survey of
+VM tools) and, outside the repository, the owner's research on network
+proxies (Airlock, smolvm, DevVM, OpenShell, OpenSandbox, sing-box).
+
+### Where the review goes against the plan (to settle with the owner)
+
+| # | The plan (section 0, and what is built) | The review | State |
+|---|---|---|---|
+| 1 | Mounts: no check on what a profile lists; "closed by default and explicit mounts is enough" (owner, 2026-12-11) | R2.2 names a hole and R3.1 proposes a check first: `tools/docker-vm` mounts `./:w`, so through Docker the command writes `.git/hooks`, `.git/config` and the sealed `.ateam`, and reads what its `read_filter` excludes in the working folder. R2.3: a place does not keep the mounts from a session that can edit the Makefile it runs | **Open.** To check first: whether the git check ateam runs around a launch sees a hook written through Docker |
+| 2 | Lima's host processes: documented, nothing done | R3.2: confine them for files, second in its order | Open |
+| 3 | Images built from `vm` blocks (step 6), idle stop with a keeper and leases (step 7), `ateam vm build, ls, stop, prune, proxy`; item d (image management) next | R3.3: drop the recipes (an image is a Lima template or a VM the owner made), drop idle stop unless memory proves it needed, keep `up`, `rm`, `log`. Item d and open issues 13 to 17 fall away. To keep in mind: transparent mode needs `dnsmasq`, `socat` and `nft` in the image, which `base.sh` installs today | Open; "owner agrees with the direction" |
+| 4 | SOCKS given up (`VM_DOCKER_PROXY_DESIGN.md`, 8.2) | R3.7: a SOCKS5 listener in ateam's proxy | **Decided by the owner, 2026-12-11: add SOCKS**, with fence's feature set if it ports cheaply. See below |
+| 5 | `limactl` for an agent: a brokered filter, one VM, no change of its definition (`plans/feature_vm_limactl_spec.md`, set aside) | R3.5: `limactl` in a sandbox profile of its own; the agent makes any VM it wants and all are held | Open. Lima starts under ateam's own profile on macOS (network only), not under ateam-fence or nono; on Linux a `limactl` left to itself starts QEMU without ateam's wrapper |
+| 6 | Profile shape: `docker {}` and `vm { kind }` blocks (3.1), then the owner's lean to `capability/...` profiles with variables, blocks last | R3.4: two tiers, `docker {}` and `vm { up = "COMMAND" }` for any tool, with `network = "ateam"` or `"own"` | Open: three shapes for the design session (e) |
+| 7 | ssh: an agent socket served by the broker, through the proxy (design doc, section 10); last in the order (g) | R3.7: SOCKS covers ssh; R5: ssh as an outside command with a fixed list of command lines, "stricter than an ssh agent, and built already" | Open. Note: `ssh` does not use `ALL_PROXY`; with SOCKS it still needs a `ProxyCommand` |
+| 8 | Order: c `limactl`, d images, e design session, f profiles for every project with Playwright, g ssh | R6: mount check, Lima's files, simplify, SOCKS, secrets, then the `vm` block and `limactl`. R3.9: Playwright waits for the secrets | Open |
+| 9 | "No local change to the copy beyond the sync script" (R3.6) | Built since: the user of a proxy URL renamed to `ateam` by the sync script, in the proxy and its log redaction (about 35 places). Mechanical, but more than import paths | To judge |
+| 10 | The `lima` container type, later (open issue 19) | R3.3: not built, a VM tool's job. R5b: the owner's attended work may move to VM workspaces without ateam | Lowers issue 19; may lower the priority of `chat` with a VM |
+
+**The owner's answers to the table (2026-12-11, later the same day):**
+
+1. **Mounts: reopened.** `.git` and `.ateam` are devastating examples;
+   "explicit mounts are enough" does not stand. What to do is being
+   worked out: see "Mounts and the working folder" below.
+2. A place does not keep a mount from the session: agreed. ISOLATION.md
+   to correct.
+3. **Simplify, as was done for `container {}`**, which began with life
+   cycle hooks and was made simpler for the better: to discuss. Image
+   management does not become less important: cloning an existing image
+   instead of starting fresh is wanted; where an image is built is not
+   clear yet.
+4. **One proxy for the sandbox and the VM, which does HTTP and SOCKS.**
+   fence's own proxy is meant to be gone, not kept as a pass-through.
+   ssh: to document now (`GIT_SSH_COMMAND` with a `ProxyCommand` for
+   git, a `ProxyCommand` for plain ssh); an ssh agent that shows only
+   the allowed keys comes later, after proxy, Lima and Docker land.
+5. `limactl` in a sandbox of its own: folded into
+   `plans/feature_vm_limactl_spec.md`. Worth it on macOS alone, for
+   agents to do Linux experiments.
+6. Profile shape: more options to investigate and decide on.
+7. ssh decisions: later; then whether several approaches are warranted.
+8. **Order: the review's (R6), with secrets last**: the mount check,
+   (Lima's files: see 10), simplify, SOCKS, the `vm` block and
+   `limactl`, secrets.
+9. The rename of the proxy URL's user in the copy: nothing to decide.
+10. Confining Lima's host processes for files: not "cannot". Lima does
+    not start under ateam-fence; ateam's own profile around it could
+    deny files too, untried. Left undone for now.
+
+### Mounts and the working folder (open, 2026-12-11)
+
+The problem: a VM that mounts the working folder writable lets the
+command that uses the VM write `.git/hooks`, `.git/config` and `.ateam`
+through a container, and read what its `read_filter` excludes there.
+The sandbox's own rules do not apply to what the VM does.
+
+Facts:
+
+- **Lima mounts whole folders.** No exclusion, no partial mount. Several
+  folders can be listed.
+- **Nothing inside the VM holds against its root.** A read-only mount
+  laid over `.git` inside a writable one can be unmounted by root in
+  the VM, and a container can be privileged. What protects a file must
+  be on the host.
+- `docker build` and `docker cp` need no mount: the `docker` command
+  sends and fetches the files, under the launch's sandbox.
+
+Ways, to choose from:
+
+| | What | Protects | Costs |
+|---|---|---|---|
+| A | `tools/docker-vm` mounts nothing by default | Everything, for a build | A `docker run -v $PWD:...` sees an empty folder until a mount is listed |
+| B | A check: a mount is refused when it holds a path the launch's rules keep read-only (for a writable mount) or closed (for any mount). The message names the path | `.git`, `.ateam`, excluded files | The working folder of a git repository cannot be mounted whole and writable; subfolders are listed instead (`./src`, `./dist:w`) |
+| C | B, with a way to say "I know": a marked entry that the launch summary shows as a risk | The audit: the risk is written in the profile | Nothing is enforced for that entry |
+| D | A copy: ateam mounts a scratch copy of the folder without the protected paths, and brings back chosen outputs | Everything | New machinery: what is copied back, when; two trees to keep in step |
+| E | Host-side masking, Linux: QEMU started in a mount namespace where the protected paths are read-only or absent | `.git`, `.ateam`, exclusions, with the folder mounted whole | Linux only; ateam's QEMU wrapper grows |
+| F | Host-side masking, macOS: the sandbox profile around Lima's host process denies writes to the protected paths | The same | **Tried 2026-12-11: it does not work with virtiofs** (below) |
+
+**Option F, run by the owner on macOS, 2026-12-11**
+(`plans/vm_docker_experiments/mount-mask-check.sh`, Lima 2.2.1, `vz`,
+virtiofs). Lima started under a profile of `(allow default)` and three
+lines: no write under `PROJECT/.git`, no read and no write under
+`PROJECT/.ateam`. As root in the VM, every one of these was done, and
+was on the Mac after: a `.git/hooks/pre-commit` written, a line added to
+`.git/config`, `.ateam/state.txt` read, `.ateam` listed, a file written
+in it, `.ateam` renamed and replaced by a folder of the VM's.
+
+- So with virtiofs the shared folder is not served by Lima's host
+  process or a child of it: Apple's Virtualization service does it, and
+  a profile around Lima does not reach that process. **No file rule of
+  ateam's protects a part of a virtiofs mount on macOS.** (The network
+  is another matter: the VM's traffic does pass through Lima's process,
+  which is why its profile holds the network.)
+- One variant left to try, same script with
+  `MOUNT_TYPE=reverse-sshfs`: Lima then serves the folder itself, by a
+  program it starts on the Mac (`sftp-server`, over the VM's ssh
+  connection, no port), which is a child of Lima's host process and so
+  under the profile. Slower than virtiofs. **Run once, 2026-12-11:
+  it shows nothing yet.** The folder was not mounted in the VM at all:
+  the control (a read and a write in `src/`) failed with "No such file
+  or directory", so the refusals of `.git` and `.ateam` are not the
+  profile's doing. Why the mount did not come up is not known. The
+  script now checks the mount first, prints what Lima said about it,
+  and takes `NO_PROFILE=1` to tell a mount that fails by itself from one
+  the profile breaks.
+- Not to confuse with the attempt of 2026-12-09: there Lima was started
+  under `sandbox/ateam-fence/project`, a profile that denies everything
+  first, and it stopped on two sysctl reads that profile refuses. That
+  was not pursued and says nothing about files.
+
+**SOCKS, as decided (row 4).** The owner changed his mind: ateam's proxy
+gets SOCKS. What is known for the cheapest way:
+
+- fence's SOCKS proxy still runs inside `ateam fence-exec` for every
+  sandboxed command. Since the takeover its list is empty, so it refuses
+  everything.
+- R3.7 wants a listener of ateam's that calls the copied policy. A
+  cheaper way to look at first: fence's SOCKS proxy keeps listening and
+  opens each connection through ateam's proxy (`CONNECT name:port`, with
+  the credentials), as its HTTP side does since the fork's last change.
+  The rules and the log are then ateam's, the code a few lines in the
+  fork. A request by address would be judged by ateam's proxy like any
+  other, which needs a rule that names it.
+- A host with no port is ports 443 and 80 for ateam's proxy: another
+  port must be written (`github.com:22`).
+- Not checked: what ateam's proxy answers for an address, a local one
+  included (R3.7's proposal on local addresses is not decided).
+
+### R1. Three things, not two
+
+The owner's framing was "workspace" and "agent environment". Sharper
+with three:
+
+| | What | Whose |
+|---|---|---|
+| **Workspace** | Where a person works with agents, attended | ateam for a native one (`shell`, `chat`, `code`, outside commands); a VM tool (DevVM or another) for one where the agent lives inside the VM |
+| **Launch sandbox** | A native process under an OS sandbox | ateam's core. macOS builds force it |
+| **Capability** | Something a sandboxed launch is given: Docker in a VM, an outside command, later ssh, a browser | ateam. No VM tool does this |
+
+- A native attended workspace is a use ateam should embrace (owner):
+  native build and execution, fine-grained rules through outside
+  commands. DevVM cannot do that.
+- The test for a new feature: if it only makes sense with the agent
+  inside the VM, it is a workspace feature of a VM tool, not ateam's.
+
+### R2. Findings in today's code
+
+#### R2.1 What a Lima VM can touch
+
+- **The guest** sees the profile's `mounts` and nothing else of the
+  host (`--mount-only`, `--mount-none`).
+- **Lima's host process on macOS** runs under `(allow default)` with
+  the network closed (`internal/vm/confine.go`). The whole home is open
+  to it. Known: follow-up item 1.
+- **On Linux**, no file confinement of QEMU was found in `internal/vm`.
+  Only its network is held (`restrict=on`).
+
+#### R2.2 Mounts go around the profile's file rules (a hole)
+
+`cmd/vm_launch.go` parses `mounts` and hands them to Lima. They are not
+checked against the read and write filters.
+
+- The command of a launch that has the VM's Docker is root in that VM
+  (`VM_DOCKER_PROXY_DESIGN.md`, section 3).
+- So it reaches every file of a mount: `docker run -v PATH:/x ...`.
+- The built-in `tools/docker-vm` mounts `./:w`: the working folder,
+  writable.
+- Result: a file the `read_filter` excludes in the working folder is
+  readable through Docker. `.git/hooks`, `.git/config` and the sealed
+  `.ateam`, which the sandbox keeps read-only, are writable through
+  Docker.
+
+#### R2.3 Anything mounted is reachable by whatever runs an editable file
+
+The owner's statement, confirmed, with one addition.
+
+- Giving Docker only to an outside command
+  (`"make test-docker @ ...,tools/docker-vm"`) keeps the socket away
+  from the rest of the session.
+- It does not keep the mounts away: the session can edit the Makefile,
+  a Dockerfile, a test script or a compose file, and the outside
+  command then runs it against the VM.
+- A mount is closed to the session only when the outside command has a
+  fixed command line **and** runs no file the session can write.
+  `make ANYTHING` in a writable project never meets that.
+- The addition: this matters only for what the mount gives **beyond**
+  the launch's own rules. A mount that holds nothing the command could
+  not already read or write gives it nothing new. So the practical
+  rule is on the mount, not on the command line (R3.1).
+- The same holds for the network: a VM that reaches more hosts than
+  the command gives the command those hosts.
+
+#### R2.4 What the VM's network filtering does today
+
+A correction to an assumption made in the discussion: a VM is not open
+for tools that ignore proxy settings. Transparent mode came with the
+copy of DevVM's proxy and ateam turns it on (`setupTransparent`,
+`internal/vm/machines.go`).
+
+- A resolver in the guest answers every name with one stand-in
+  address. No DNS query leaves the VM.
+- The guest's firewall sends connections to that address, on ports 80,
+  443 and the ports the allow rules name (34 at most), to the proxy.
+- The proxy reads the host name from the first bytes of the connection
+  (the TLS server name, the HTTP `Host`) and judges it like any other
+  request.
+- Everything else is refused. None of the guest's side is the
+  boundary: the host holds the VM to its proxy's one port.
+
+So for HTTP and TLS the VM is closed by default and filtered by name,
+without proxy settings. This is stricter than a list of resolved
+addresses: two sites behind one CDN address are told apart.
+
+What it cannot do:
+
+- A protocol with no name in its first bytes: ssh, a database's own
+  protocol, plain TCP.
+- UDP, ICMP.
+- More than 34 ports.
+
+That is the real gap against smolvm and Airlock, which judge every
+connection at the network layer (smolvm by resolved address, Airlock by
+a synthetic address per name).
+
+### R3. Decisions and proposals
+
+#### R3.1 Check mounts against the launch's policy (proposed, first)
+
+`Policy.Access` (added with `ateam filter access`) answers what a path
+gets. For each mount:
+
+- refuse a mount the command could not read;
+- refuse a writable mount that holds a read-only or an excluded path.
+
+Lima cannot leave a subpath out of a mount. The working folder would
+then be mounted read-only, or as the subfolders a build needs, or the
+build copies its context (`docker build` and `docker cp` need no
+mount). To design: what `tools/docker-vm` mounts by default once
+`./:w` is refused in a git repository.
+
+#### R3.2 Confine Lima's host process for files (proposed)
+
+Follow-up item 1, on both systems. On macOS a profile that reads and
+writes the VM's Lima folder and the mounts, not the home.
+
+#### R3.3 Simplify the VM code (owner agrees with the direction)
+
+The same move as for containers, where start, stop and suspend were
+replaced by one "make sure it is up" command.
+
+| Today | Proposed |
+|---|---|
+| Image recipes: `vm` blocks with `from`, scripts, `build_domains`; `ateam vm build` | An image is a Lima template, or an existing instance to clone. The owner builds reference VMs; ateam ships one template for Docker. Drops follow-up items 3, 10, 13 to 17 |
+| Idle stop: a keeper process and leases | Removed unless memory use proves it is needed. A VM is up when asked for, and stopped by the user |
+| `ateam vm up, build, ls, stop, rm, prune, log, proxy` | `up`, `rm`, `log`. `limactl` does the rest |
+| The `lima` container type (agent inside the VM), follow-up item 19 | Not built: a workspace, a VM tool's job |
+
+Kept: the confinement of the VM's network, the proxy, `DOCKER_HOST`.
+Docker stays first class: many projects need it.
+
+Not checked: how much of `internal/vm/machines.go` (636 lines),
+`keeper.go` (243) and `image.go` (175) each row removes.
+
+#### R3.4 The `vm {}` block: two tiers (owner: "seems ok")
+
+- **`docker {}`**: Lima, enforced and tested by ateam.
+- **`vm { up = "COMMAND" }`**: any tool (smolvm, DevVM, Airlock), as a
+  container block takes any command that makes it be up. No driver
+  layer.
+
+The block states who enforces the network:
+
+- **`network = "ateam"`**: the tool must hold the VM to one port of
+  the host. ateam runs its proxy there: its rules, its log, later its
+  secrets. The proxy's password identifies the VM, as for Lima.
+- **`network = "own"`**: ateam hands `domains` to the tool. No log of
+  ateam's, no secrets. A profile's audit must say "enforced by TOOL".
+
+Checking that a VM is really held, for any tool: the block gives a
+command that runs something in the VM; at `up` ateam tries a direct
+connection from inside and refuses the VM when it succeeds.
+
+Files: no patterns. A list of folders, read-only or writable, nothing
+by default, each checked as in R3.1. Patterns were what made a common
+model of the sandboxes fail; a VM mounts little, so it does not need
+them. An external VM gets the project or a part of it, and no more
+(owner).
+
+The attribute names are examples, not decided.
+
+#### R3.5 `limactl` for an agent (owner's use case)
+
+The owner gave an agent `limactl`, unsandboxed, and it rehearsed a
+production upgrade, the bootloader that unlocks LUKS volumes included.
+Wanted: the same with strict file and network rules.
+
+Likely shape: `limactl` as an outside command in a sandbox profile of
+its own. Its only network is the proxy; its files are one Lima folder
+and the allowed mounts. The agent makes any VM it wants there, and all
+are held. The experiment of 2026-12-09 showed plain Lima under a
+sandbox with a filtering proxy on macOS. On Linux this shape is not
+tried.
+
+If it holds, part of `machines.go` becomes that profile.
+
+#### R3.6 The proxy: own it (owner torn, Claude's recommendation)
+
+- It is the one place where the rules, the log and later the secrets
+  are the same for the sandbox and for a VM.
+- "No true DNS allow list" is not a gap for HTTP and TLS: see R2.4.
+- Secret injection and an ssh agent relay are in the copied code, not
+  wired. Wiring and a secret store are the work, not a new design.
+- No local change to the copy beyond `scripts/sync-devvm-proxy.sh`.
+
+#### R3.7 SOCKS (owner's direction; reverses section 8.2 of the design)
+
+Add a SOCKS5 listener to ateam's proxy, taking back what fence had. It
+covers TCP that is not HTTP (ssh, a database) with the same rules and
+the same log.
+
+- **A request by address is refused.** Only a request that carries a
+  name is judged (`socks5h`: the client hands the name to the proxy).
+- This stays until the proxy does name lookups itself. Then: **an
+  address is refused unless an allowed name lookup, made through the
+  proxy earlier, resolved to it** (owner).
+- To record with that second step: it inherits the weakness of every
+  list of resolved addresses. Another site on the same address passes
+  (smolvm issue #2282).
+- **Local addresses, explicitly** (Claude's proposal, 2026-12-11; not
+  decided). The one exception to "an address is refused":
+  - an entry that names a local address with its port opens it:
+    `localhost:5432` (the syntax `domains` has already; `127.0.0.1`
+    and `::1` are the same entry), `192.168.1.10:5432` for a machine
+    of the local network;
+  - a port is required: through the proxy a port can be told apart,
+    which the macOS sandbox cannot do for a direct connection;
+  - `*` and a `*.name` entry never cover a local address;
+  - **a name that resolves to a loopback, private or link-local
+    address is refused**, allowed name or not: a local address is
+    reached by an entry that writes the address, never through a name
+    (DNS rebinding). To check: what the copied proxy does about it
+    already (`internal/vmproxy/proxy/dial.go`, not read);
+  - the proxy runs outside the sandbox, so it reaches the host's own
+    loopback. On Linux the sandbox's localhost is a private one: a
+    loopback entry served by the proxy gives the command a port of the
+    host it could not reach directly. It must then mean the same as
+    today's host port entries, and show as such in the launch summary;
+  - for a VM this is the only way to a service of the host, and the
+    list is the VM's own (today a VM's list drops the `localhost`
+    entries).
+- Built as a listener of ateam's that calls the copied policy, not as
+  a change to the copy.
+- To update: `VM_DOCKER_PROXY_DESIGN.md`, section 8.2 ("SOCKS: given up
+  for now").
+
+#### R3.8 Tools that honour no proxy at all
+
+After outside commands, environment variables, the HTTP proxy and
+SOCKS, what is left:
+
+- In the native sandbox, such a tool fails. Accepted.
+- In a Lima VM, HTTP and TLS work without settings (R2.4). What does
+  not: R2.4's list.
+- For that rest the owner's idea: run the command in smolvm or
+  Airlock, which filter at the network layer and start a command fast,
+  as an outside command wrapper. That is `network = "own"` of R3.4, with
+  the file rule of R3.4 (the project or a part of it, nothing else).
+- Not to build before a real project needs it.
+
+#### R3.9 Playwright (not designed)
+
+The owner's sketch: an independent server per project, a secret for
+its clients, reachable by this project only, held to the hosts under
+test, wrapped as ateam commands that a profile can hold. Waits for the
+secrets of R3.6.
+
+A goal that frames all of the above (owner): each project has one
+`.hcl` that lists every restriction and capability, to audit it and to
+sign it against tampering. A capability enforced by another tool must
+show as such there.
+
+### R4. smolvm, judged by its architecture
+
+The owner's point: many filed issues are a good sign, and ateam's own
+code has had less scrutiny. Agreed: the count of advisories is not the
+argument. What is architectural, from
+`plans/feature_vm_docker_capability.md` (a sub-agent's reading, not
+checked by us):
+
+- The allow list is by address (#2282, open).
+- On macOS the VM's host process is not confined (#2288). ateam can
+  close that itself, with its own sandbox.
+- One main author, a fork of libkrun, several releases a day.
+
+### R5. Always-on agents (not started)
+
+Monitoring production, curation, checks of backups and configuration.
+They do not need macOS.
+
+- ateam unattended on a small Linux host or VM, started by cron or a
+  systemd timer. No daemon of ateam's.
+- Production: ssh as an outside command with a fixed list of read-only
+  command lines. The key stays outside the sandbox and the agent gets
+  no shell there. Stricter than an ssh agent, and built already.
+- Network: the inference hosts, through the proxy and its log.
+- A personal assistant: later; it needs the secrets of R3.6.
+
+The owner's cases, in the order of sensitivity:
+
+- A monitor of production servers: no network beyond inference and
+  search, narrow ssh without seeing the keys, very narrow file access;
+  a loop that audits periodically and is triggered by events.
+- Less sensitive: curation lists from saved content, a travel plans
+  database, automatic fixes of backups, health checks, configuration
+  checks, file integrity in production.
+- A personal assistant on some mailboxes, with limited contact with
+  the outside. Not a priority.
+
+### R5b. Also said, for the record
+
+- **The owner's attended work** may move to VM workspaces for web
+  applications: agents, Playwright and Docker inside, no ateam, ateam
+  for unattended work only. Docker with tmux was tried before and
+  dropped (`docker exec` timing out on macOS, rendering problems). New
+  now: VMs that share one agent login between workspaces, herdr.
+- **The cost of the proxy copy**: about 14,000 lines without tests in
+  `internal/vmproxy`, 2,200 in `internal/vm`. Acceptable while the
+  sync stays mechanical; each local change makes it ateam's for good.
+- **No project found that removes the hybrid** (a native sandbox plus
+  a VM given to it). Airlock is the closest complete design, with the
+  agent inside the VM: a workspace tool, beside DevVM. sing-box is an
+  engine for a transparent gateway: not needed while a VM is held to
+  one proxy port (R2.4), and GPLv3.
+- **Lima-aware or VM-aware**: both, as the two tiers of R3.4. What
+  holds a VM's network is particular to each tool and cannot be made
+  generic.
+
+### R6. Order proposed
+
+1. Mount check against the policy (R3.1).
+2. File confinement of Lima's host process (R3.2).
+3. Simplify: images, idle stop, commands (R3.3).
+4. SOCKS listener (R3.7).
+5. Secrets in the proxy (R3.6).
+6. The `vm {}` block with `up` (R3.4), `limactl` for an agent (R3.5).
+
+### R7. Open
+
+- What `tools/docker-vm` mounts once `./:w` is refused (R3.1).
+- Whether idle stop is needed (R3.3).
+- Whether a sandboxed `limactl` holds on Linux (R3.5).
+- Which VM tools can be held to one host port (`network = "ateam"`,
+  R3.4): not checked for smolvm or Airlock.
+- Whether the copy of DevVM's proxy can stay unedited once SOCKS and
+  secrets are wired.

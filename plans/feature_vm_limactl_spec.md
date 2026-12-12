@@ -138,6 +138,34 @@ again after.
    the variable substitution ateam has elsewhere, if a variable for it
    exists (to check in COMMANDS.md and CONFIG.md).
 
+## A second approach, from the critical review (owner, 2026-12-11)
+
+To weigh against the brokered filter above, or to have beside it
+(`plans/feature_vm_followups.md`, section 4, R3.5).
+
+The owner's use: an agent was given `limactl`, unsandboxed, and
+rehearsed a production upgrade in VMs, the bootloader that unlocks LUKS
+volumes included. Wanted: the same, with strict file and network rules.
+
+- `limactl` itself is an outside command that runs **in a sandbox
+  profile of its own**: its only network is the proxy, its files one
+  Lima folder and the allowed mounts.
+- The agent makes **any VM it wants** there, with any template and any
+  config: all of them are held by that sandbox, whatever they are. No
+  filter of `limactl`'s arguments.
+- What is known: on macOS, plain Lima starts under a sandbox profile of
+  ateam's own with a filtering proxy (experiment of 2026-12-09, and what
+  `ateam vm up` does). It does not start under ateam-fence or nono. On
+  Linux this shape is not tried, and a `limactl` left to itself starts
+  QEMU without ateam's wrapper: nothing holds its network.
+- **Worth doing even on macOS alone** (owner): agents get Linux
+  machines to experiment in.
+- If it holds, part of `internal/vm/machines.go` becomes that profile.
+
+The two approaches differ in what they give: the filter gives one VM
+that ateam defines and the agent uses; the sandbox gives a place where
+the agent defines its own VMs.
+
 ## To decide (as first proposed)
 
 

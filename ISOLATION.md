@@ -398,7 +398,7 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **no
 - The profile is where this is read and decided: a folder is in a VM only because a line of a profile says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
 - **A mount is visible to whatever runs in the VM, and so to whoever uses the VM.** ateam makes, starts and stops a VM and decides what it sees; the command that is given the VM uses it, and cannot change what it is. Using it is enough to reach its mounts: a command that has the VM's Docker reads and writes what the VM sees through a container, also a folder its own sandbox does not open.
   - A session whose profile has the VM (`--profile sandbox,tools/docker-vm`): the session's command uses the VM, and reaches its mounts.
-  - A place (`"make test-docker @ sandbox,tools/docker-vm"`): only the commands of that place use the VM. The session that asks for them does not, and does not reach the VM's mounts through it.
+  - A place (`"make test-docker @ sandbox,tools/docker-vm"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
 
 With Docker in the VM:
 
