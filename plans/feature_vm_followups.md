@@ -18,6 +18,18 @@ review goes against the plan" must be settled before the order below is
 taken as it is. Decided already from it: **SOCKS comes back**, in
 ateam's proxy.
 
+### Decided, to implement (not built)
+
+| # | What | Where it is described |
+|---|---|---|
+| I1 | **A check of `.ateam` around a sandboxed command**, on the model of the git check: what `.ateam` is (folder or link, inode, target) and the content of the configuration in it, compared after the command; a change is said, with a copy. Not the database nor the logs | Section 4, "A check to add" |
+| I2 | **One proxy that does HTTP and SOCKS**, for the sandbox and for a VM; fence's own proxy gone, not kept as a pass-through. A SOCKS listener in ateam's proxy with fence's feature set if it ports cheaply; a way for fence to use a proxy it does not start | Section 4, row 4 and R3.7 |
+| I3 | **Document ssh through the proxy**: `GIT_SSH_COMMAND` with a `ProxyCommand` for git, a `ProxyCommand` for plain ssh. The ssh agent that shows only allowed keys comes later | Section 4, answer 4; `VM_DOCKER_PROXY_DESIGN.md`, section 10 |
+
+Decided and done as documentation only: what a VM opens again inside a
+mount (ISOLATION.md). Optional, not planned: `.ateam` outside the
+project behind a link; file rules around Lima with reverse-sshfs.
+
 The owner's priorities, in order:
 
 1. HTTP allow and deny (the proxy): one implementation, built
