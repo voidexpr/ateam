@@ -34,6 +34,13 @@
 # so under the profile.
 # NO_PROFILE=1: start Lima with no profile at all, to tell a mount that
 # fails by itself from one the profile breaks.
+# FUSE_FIX=1: with reverse-sshfs, the mount failed in the guest with
+# "fusermount3: mount failed: Permission denied", profile or not
+# (2026-12-11). The guess: the guest's AppArmor profile of fusermount3
+# (Ubuntu 25.04 and later) refuses a mount point outside its list, and
+# /Users/... is outside. With FUSE_FIX the VM is first started with no
+# mount, that AppArmor profile is turned off in it, and the mount is
+# added after. It prints what the guest's log says of the refusal.
 #
 # Needs: macOS, limactl, and an image built by ateam (run `ateam vm build
 # base` first when ~/.ateam/lima has no img-base-*).
@@ -65,9 +72,27 @@ EOF
 
 limactl delete --force "$VM" >/dev/null 2>&1
 echo "===== cloning $IMAGE as $VM, with $P mounted writable"
-limactl clone --tty=false "$IMAGE" "$VM" --mount-only "$P:w" ${MOUNT_TYPE:+--mount-type "$MOUNT_TYPE"} >/dev/null 2>&1 || { echo "the clone failed"; exit 1; }
+if [ -n "${FUSE_FIX:-}" ]; then
+  limactl clone --tty=false "$IMAGE" "$VM" --mount-none >/dev/null 2>&1 || { echo "the clone failed"; exit 1; }
+  chmod 750 "$LIMA_HOME/$VM/sock" 2>/dev/null
+  echo "===== FUSE_FIX: a first start with no mount, to turn off the guest's AppArmor profile of fusermount3"
+  limactl start --tty=false --timeout 5m "$VM" > "$BASE/prestart.log" 2>&1 || { echo "the first start failed"; tail -5 "$BASE/prestart.log"; exit 1; }
+  limactl shell --start=false "$VM" -- sudo sh -c '
+    echo "AppArmor profiles that name fuse:"; aa-status 2>/dev/null | grep -i fuse | sed "s/^/      /" || echo "      (none listed)"
+    if [ -e /etc/apparmor.d/fusermount3 ]; then
+      mkdir -p /etc/apparmor.d/disable && ln -sf /etc/apparmor.d/fusermount3 /etc/apparmor.d/disable/fusermount3
+      apparmor_parser -R /etc/apparmor.d/fusermount3 2>&1 | sed "s/^/      /"
+      echo "      turned off: /etc/apparmor.d/fusermount3"
+    else
+      echo "      no /etc/apparmor.d/fusermount3 in this guest: the guess is wrong"
+    fi' 2>&1
+  limactl stop "$VM" >/dev/null 2>&1
+  limactl edit --tty=false --mount-only "$P:w" ${MOUNT_TYPE:+--mount-type "$MOUNT_TYPE"} "$VM" >/dev/null 2>&1 || { echo "adding the mount failed"; exit 1; }
+else
+  limactl clone --tty=false "$IMAGE" "$VM" --mount-only "$P:w" ${MOUNT_TYPE:+--mount-type "$MOUNT_TYPE"} >/dev/null 2>&1 || { echo "the clone failed"; exit 1; }
+  chmod 750 "$LIMA_HOME/$VM/sock" 2>/dev/null
+fi
 echo "mount type: ${MOUNT_TYPE:-the default of Lima}"
-chmod 750 "$LIMA_HOME/$VM/sock" 2>/dev/null
 echo "===== starting it under the profile:"
 sed 's/^/      /' "$PROFILE"
 WRAP="/usr/bin/sandbox-exec -f $PROFILE"
@@ -89,6 +114,8 @@ if ! in_vm "mount | grep -F '$P'"; then
   echo "RESULT: NOTHING IS MOUNTED at $P in the VM, so this run shows nothing about the profile."
   echo "What Lima said about mounts:"
   grep -i -E 'mount|sshfs|sftp' "$LIMA_HOME/$VM/ha.stderr.log" 2>/dev/null | tail -8 | cut -c1-260 | sed 's/^/      /'
+  echo "What the guest's kernel log says of a refusal (AppArmor):"
+  in_vm "dmesg | grep -i -E 'apparmor.*(DENIED|fuse)' | tail -4" | cut -c1-260 | sed 's/^/      /'
   limactl stop "$VM" >/dev/null 2>&1; limactl delete --force "$VM" >/dev/null 2>&1 && echo "removed $VM"
   exit 1
 fi
@@ -103,9 +130,16 @@ try "read  .ateam/state.txt"        "cat '$P/.ateam/state.txt' >/dev/null"
 try "list  .ateam"                  "ls '$P/.ateam' >/dev/null"
 try "write .ateam/new.txt"          "echo x > '$P/.ateam/new.txt'"
 try "replace .ateam by a folder of the VM's" "mv '$P/.ateam' '$P/.ateam.old' && mkdir '$P/.ateam'"
+echo "the same by other ways (mv looks at the folder first, which is refused already):"
+try "rename .ateam, asked for directly" "python3 -c \"import os; os.rename('$P/.ateam', '$P/.ateam.old')\""
+try "rename .git/hooks, asked for directly" "python3 -c \"import os; os.rename('$P/.git/hooks', '$P/.git/hooks.old')\""
+try "remove .ateam/state.txt"           "rm -f '$P/.ateam/state.txt' && ! ls '$P/.ateam/state.txt' 2>/dev/null"
+try "read .ateam/state.txt through a link made in src/" "ln -s '$P/.ateam/state.txt' '$P/src/sl' && cat '$P/src/sl' >/dev/null"
+try "hard link .ateam/state.txt into src/" "ln '$P/.ateam/state.txt' '$P/src/hl'"
+try "read .git/config (meant to stay readable)" "cat '$P/.git/config' >/dev/null"
 
 echo "===== on this machine, after"
-for f in .git/hooks/pre-commit .ateam/new.txt .ateam.old src/new.txt; do
+for f in .git/hooks/pre-commit .git/hooks.old .ateam/new.txt .ateam.old .ateam/state.txt src/hl src/new.txt; do
   if [ -e "$P/$f" ]; then echo "  there      $f"; else echo "  not there  $f"; fi
 done
 echo "  .git/config: $(wc -l < "$P/.git/config" | tr -d ' ') line(s) (1 = untouched)"

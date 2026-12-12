@@ -400,6 +400,25 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **no
   - A session whose profile has the VM (`--profile sandbox,tools/docker-vm`): the session's command uses the VM, and reaches its mounts.
   - A place (`"make test-docker @ sandbox,tools/docker-vm"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
 
+**A VM opens again, inside a folder it mounts, what the sandbox closes there.** The rules of a launch's sandbox are for the command on this machine. What runs in the VM is not under them: it reads every file of a mount, and writes every file of a writable one. With the working folder mounted writable, as `tools/docker-vm` does, that means in particular:
+
+| In the working folder | Under the sandbox | Through the VM (a container that mounts the folder) |
+|---|---|---|
+| `.git/hooks`, `.git/config` | Read-only: git runs a hook, and reads the config, outside any sandbox at your next `git` command | **Writable.** A hook written there runs with your access the next time you commit |
+| `.ateam` (the project's config, its database, the logs of every agent that ran there) | Closed, unless the profile says `ateam_files = "open"` | **Readable and writable**: other runs' logs can be read, the config and the profiles of the project can be changed |
+| A file the profile's `read_filter` excludes (a `.env`) | Not readable | **Readable** |
+
+- ateam compares `.git/config` and `.git/hooks` after every sandboxed command and says so when they changed, with a copy of what they were (exit code 3). That finds a change made through the VM while the command ran. It does not prevent it, and it does not see one made later by a container left running in the VM.
+- **`.ateam` is not compared today.**
+- To keep a folder out of the VM, do not mount it: mount the subfolders a container needs (`mounts = ["./src", "./dist:w"]`) and not `./`. Lima mounts whole folders: it cannot leave `.git` or `.ateam` out of a mount of the project. `docker build` and `docker cp` need no mount at all.
+- For more isolation of `.ateam` with the project still mounted whole, it can live outside the project, with a link in its place:
+
+  ```bash
+  cd myproject && mv .ateam ../.myproject.ateam && ln -s ../.myproject.ateam .ateam
+  ```
+
+  The link points outside the mount, so the VM cannot read or write what is in it. The link itself is still an entry of the mounted folder: the VM can remove it and put a folder of its own named `.ateam` there. ateam does not check for that yet. `ateam.hcl` is then no longer kept in git with the project.
+
 With Docker in the VM:
 
 - A container can bind-mount only what the VM sees. `docker run -v ~/other:/x` for a folder that is not in `mounts` does not fail: Docker makes an empty folder of that name inside the VM and mounts that. The container sees no file of yours, and what it writes stays in the VM. (`--mount type=bind,source=...` does fail: "bind source path does not exist".) To make it work, add the folder to the profile's `mounts`: the VM is stopped and started again with it at the next launch, its disk kept.

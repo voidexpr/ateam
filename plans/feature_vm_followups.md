@@ -459,10 +459,114 @@ in it, `.ateam` renamed and replaced by a folder of the VM's.
   script now checks the mount first, prints what Lima said about it,
   and takes `NO_PROFILE=1` to tell a mount that fails by itself from one
   the profile breaks.
+- **Run twice more, with and without the profile: the same.** The
+  mount fails in the guest by itself: `fusermount3: mount failed:
+  Permission denied`. Lima did start its file server on the Mac
+  (`/usr/libexec/sftp-server -e -d PROJECT`); it is the guest that
+  refuses to mount. So reverse-sshfs does not work with ateam's `base`
+  image (Ubuntu 26.04) as it is, whatever the profile. A guess, not
+  checked: the guest's AppArmor profile of `fusermount3` refuses a mount
+  point under `/Users`. The script takes `FUSE_FIX=1` to try with that
+  profile turned off in the guest. 
+- **Run with `FUSE_FIX=1`, 2026-12-11: it works.** The guest does have
+  an AppArmor profile named `fusermount3`; with it turned off the
+  folder mounts (`type fuse.sshfs`). Then, Lima started under
+  `(allow default)` and the three file rules, as root in the VM:
+  - the control passes: a file of `src/` read, one written, and it is
+    on the Mac after;
+  - every protected path is refused: no hook written in `.git/hooks`,
+    `.git/config` not changed (one line, as before), `.ateam/state.txt`
+    not read, `.ateam` not listed, nothing written in it, not replaced.
+  - Nothing of it is on the Mac after.
+- **So on macOS a profile around Lima can mask parts of a mount, when
+  the mount is reverse-sshfs**: the folder is then served by a program
+  Lima starts itself (`/usr/libexec/sftp-server`), a child of the
+  process under the profile. With virtiofs it cannot.
+- **Run again with more ways, 2026-12-11: all refused.** A rename of
+  `.ateam` and of `.git/hooks` asked for directly, a removal of
+  `.ateam/state.txt`, a read of it through a link made in `src/`, a
+  hard link of it into `src/`: each "Permission denied", and nothing of
+  them on the Mac after. `.git/config` stays readable, as meant.
+- What it would take in ateam: mounts as reverse-sshfs on macOS; the
+  guest's AppArmor profile of fusermount3 turned off or widened in the
+  `base` image (no loss: the guest's root can do it anyway, and the
+  rule that counts is on the host); the file rules of Lima's profile
+  written from the launch's own rules for what lies inside each mount.
+  Costs: sshfs is slower than virtiofs (not measured); the image
+  changes.
+- Linux is another case: the folder is served by QEMU (9p). The like of
+  it there is option E, not tried.
 - Not to confuse with the attempt of 2026-12-09: there Lima was started
   under `sandbox/ateam-fence/project`, a profile that denies everything
   first, and it stopped on two sysctl reads that profile refuses. That
   was not pursued and says nothing about files.
+
+**Option G, the owner's (2026-12-11): `.ateam` out of the project, a
+link in its place.**
+
+```
+cd myproject/
+mv .ateam ../.myproject.ateam
+ln -sf ../.myproject.ateam .ateam
+```
+
+- What it gives, on both systems, with virtiofs and no change to the
+  image: the VM does not see what is in `.ateam`. The link points
+  outside the mount, and such a link is not readable in the VM (seen in
+  the experiment of 2026-12-09). No read of the database or of other
+  agents' logs, no write in them.
+- What it does not give by itself: **the link is an entry of the
+  mounted folder.** The VM can remove it and put a folder of its own
+  named `.ateam` there, with its own `ateam.hcl`. ateam would then read
+  a config the VM wrote. So ateam must know where a project's `.ateam`
+  really is, from its own registry, and refuse a `.ateam` that is not
+  the link it expects.
+- To look at: `ateam.hcl` is the project's config, kept with the
+  project in git; outside the folder it is no longer versioned with it,
+  and a link to a path outside the repository means nothing in another
+  checkout. The sandbox's rules for `.ateam` follow the real path, which
+  is then outside the working folder. Where the folder goes (beside the
+  project, or under `~/.ateam`).
+- It protects `.ateam` only: `.git` stays writable through the VM
+  (accepted by the owner: it allows `git commit`), and a file the
+  `read_filter` excludes in the working folder stays readable through
+  it.
+
+**Decided by the owner, 2026-12-11:** moving `.ateam` out is
+**optional**, for when the added isolation is wanted. For now the
+behaviour is **documented** (ISOLATION.md, "What a VM sees of this
+machine": a VM opens again, inside a mount, what the sandbox closes,
+`.git` and `.ateam` first). The file rules around Lima (F with
+reverse-sshfs) are kept as a result, not built.
+
+**A check to add (the owner's idea: notice that `.ateam` changed during
+a run).** ateam has the like of it for git already (`cmd/gitcheck.go`):
+around every sandboxed command it records `.git/config` and
+`.git/hooks`, compares them after, says what changed, keeps a copy and
+ends with exit code 3. The same for `.ateam`:
+
+- what `.ateam` is: a folder or a link, its inode, a link's target. A
+  change is the replacement the link approach is open to;
+- the content of what ateam reads as configuration there (`ateam.hcl`,
+  the profiles, the filters): an inode alone does not change when a
+  file inside a folder is rewritten;
+- not the database and the logs: ateam writes them itself during a run.
+
+Limits: it finds a change, it does not prevent one; and a container left
+running in a VM that outlives the launch can write after the check. A
+record kept outside the project, compared at ateam's next start, would
+cover that. Not built.
+
+**The two ways that work, side by side:**
+
+| | G: `.ateam` outside, a link | F with reverse-sshfs: file rules around Lima |
+|---|---|---|
+| Protects | `.ateam`, when ateam checks the link | Any path of a mount, by the launch's own rules: `.ateam`, `.git/hooks`, excluded files |
+| macOS | yes | yes (run 2026-12-11) |
+| Linux | yes | no: there QEMU serves the folder (option E, not tried) |
+| Speed of the shared folder | unchanged | sshfs, slower (not measured) |
+| The VM image | unchanged | the guest's AppArmor profile of fusermount3 turned off |
+| Work in ateam | where a project's `.ateam` is, and a check of the link | the mount type, the profile's file rules from the launch's rules |
 
 **SOCKS, as decided (row 4).** The owner changed his mind: ateam's proxy
 gets SOCKS. What is known for the cheapest way:
