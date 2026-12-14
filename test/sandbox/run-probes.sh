@@ -16,7 +16,9 @@
 # Everything is created under SANDBOX_PROBE_DIR (default
 # ~/.cache/ateam-sandbox-probe), which must be below the home: the checks
 # rely on the home being readable and not writable. The user's ateam
-# directory is a scratch one too (ATEAM_HOME). Nothing of yours is written.
+# directory is a scratch one too (ATEAM_HOME). Nothing of yours is written,
+# but for the suite "keychain" on macOS: a test item goes into your login
+# keychain and is deleted.
 #
 # Options, as environment variables:
 #   SANDBOX_PROBE_DIR=DIR      where the scratch project goes
@@ -318,6 +320,31 @@ refused_launch() {
     fi
 }
 
+# keychain_write: on macOS, a write to the login keychain under the agent's
+# profile (agent/claude opens ~/Library/Keychains), as an agent makes to
+# save its login. Reading it was not enough to see this work: a backend
+# that refused one system value let every read through and no write
+# (2026-12-14, fence and security.mac.sandbox.sentinel).
+keychain_write() {
+    local item=ateam-sandbox-probe out status
+    echo
+    echo "== $backend: keychain"
+    out=$(cd "$ROOT/proj" && "$ATEAM" run --profile "sandbox/$backend/project,agent/claude" ${dry[@]+"${dry[@]}"} -- \
+        /usr/bin/security add-generic-password -U -a "$item" -s "$item" -w probe 2>&1 </dev/null)
+    status=$?
+    if [ ${#dry[@]} -gt 0 ]; then
+        printf '%s\n' "$out"
+        return "$((status != 0))"
+    fi
+    /usr/bin/security delete-generic-password -s "$item" >/dev/null 2>&1
+    if [ "$status" -eq 0 ]; then
+        echo "PASS a test item was written to the login keychain, and deleted"
+        return 0
+    fi
+    echo "FAIL the write was refused (exit $status): $(printf '%s\n' "$out" | tail -1 | cut -c1-160)"
+    return 1
+}
+
 # not_judged STATUS SUITE: records a suite whose result does not fail the run.
 not_judged() {
     case $1 in
@@ -435,6 +462,18 @@ for backend in "$@"; do
         grep -q 'deny(' "$denials" || echo "   none seen ($(wc -l <"$denials" | tr -d ' ') lines from log stream)"
     fi
     not_judged $status project-agent
+
+    # keychain (macOS): judged under ateam-fence. Under nono it is reported
+    # and does not fail the run, until it has been run there.
+    if [ "$(uname -s)" = Darwin ]; then
+        keychain_write
+        status=$?
+        if [ "$backend" = ateam-fence ]; then
+            judge $status keychain
+        else
+            not_judged $status keychain
+        fi
+    fi
 
     # A closed home: a profile built on the closed starting point that
     # reads and writes the working folder only, with two folders opened
