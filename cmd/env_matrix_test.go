@@ -139,6 +139,11 @@ func TestLookupEnvMatrix(t *testing.T) {
 	for _, c := range cwds {
 		for _, p := range projs {
 			for _, wd := range wds {
+				// Under -short (make test) the deepest folder is left to
+				// make test-race: it resolves as the one above it does.
+				if testing.Short() && (c.label == "n3" || p.label == "n3") {
+					continue
+				}
 				name := fmt.Sprintf("cwd=%s/proj=%s/wd=%s", c.label, p.label, wd.label)
 				t.Run(name, func(t *testing.T) {
 					t.Chdir(c.path)

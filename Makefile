@@ -5,7 +5,7 @@ GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
 GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
 
-.PHONY: test-vm build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-race test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
+.PHONY: test-vm build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-race test-thorough test-live test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
 BUILD_TIME := $(shell python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)
 VERSION := $(shell cat VERSION 2>/dev/null || echo dev)
@@ -85,13 +85,15 @@ check: test-race fmt-check check-tidy check-docs lint
 # Full CI check: everything in 'check' plus vulnerability and dead-code scanning.
 run-ci: check vuln deadcode
 
-# The Go tests of every package, without the race detector: the quick run,
-# for every change. The package cmd runs in several processes side by side
-# (test/go-tests.sh; TEST_SHARDS=N sets how many).
+# The Go tests of every package, without the race detector and under
+# -short: the quick run, for every change. The package cmd runs in several
+# processes side by side (test/go-tests.sh; TEST_SHARDS=N sets how many).
+# A test may do less under -short (testing.Short), never nothing that
+# test-race does not do in full.
 test:
 	GOCACHE=$(GO_CACHE_DIR) GO=$(GO_CMD) ./test/go-tests.sh
 
-# The same tests under the race detector, about three times longer: part of
+# The same tests in full under the race detector, about three times longer: part of
 # `make check` and `make run-ci` (before a commit) and of `make test-all`.
 test-race:
 	GOCACHE=$(GO_CACHE_DIR) GO=$(GO_CMD) ./test/go-tests.sh --race
@@ -166,10 +168,17 @@ test-probe: build-all
 test-vm: build
 	./test/vm/run-vm-tests.sh
 
-# Every test target, the cheap ones first. Run from a plain terminal: the
-# sandbox targets cannot start inside an agent's sandbox. The live targets
-# call the API (a few cents).
-test-all: test-race test-cli test-sandbox-many test-sandbox-docker-many test-probe test-docker test-docker-live test-sandbox-live
+# Every test that costs nothing but time, the cheap ones first: no call to
+# the API. Run from a plain terminal: the sandbox targets cannot start
+# inside an agent's sandbox.
+test-thorough: test-race test-cli test-sandbox-many test-sandbox-docker-many test-probe test-docker
+
+# The tests that run a real agent: they call the API (a few cents) and need
+# a token (`ateam secret`).
+test-live: test-docker-live test-sandbox-live
+
+# Every test target: test-thorough, then test-live.
+test-all: test-thorough test-live
 
 # Run docker integration tests inside Docker-in-Docker (no host impact).
 # Plain `docker build`: it builds with buildx when the plugin is there, on

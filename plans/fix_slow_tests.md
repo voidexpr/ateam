@@ -171,3 +171,22 @@ Measured on the same machine, from an agent's sandbox:
   then `internal/vmproxy/proxy` (14 s) and `internal/runtime` (9 s; 24 s
   with `-race`).
 - Next by gain: C1, then B1 and B3.
+
+## 7. Done: a short mode, and test-all in two parts (2026-12-14)
+
+- `make test` runs under `-short`. Two tests over a matrix keep to the
+  main cases there and run in full under `make test-race`:
+  - `TestShimTargetWhereverAteamIs`: the four places under the default
+    profile (8 plans) and not under every backend and level (48).
+  - `TestLookupEnvMatrix`: 24 of its 40 cases; the deepest folder is left
+    out.
+- Two tests that were skipped under `-short` already are now skipped by
+  `make test` and run by `make test-race`: the process-tree kill in
+  `internal/agent`, the stress test in `internal/flow`.
+- The backend loops (nono, ateam-fence) are left whole in `make test`: a
+  quick run that tried one backend would hide a break in the other.
+- `make test`: 22 s → 20 s. The gain is small: the shares of `cmd` already
+  ran side by side, and building the test binary and the other packages
+  now set the time. More from here needs section 2, B and C.
+- `test-all` is `test-thorough` (no API cost) then `test-live` (the two
+  targets that run a real agent).

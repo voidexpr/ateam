@@ -35,9 +35,20 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * ateam testing requires to create and delete files, use ./test_data/
 * `internal/tmuxctl` tests skip when tmux is unavailable
 
+### Which target when
+| When | Run |
+|---|---|
+| After every change | `make test` (about 20 s) |
+| Before a commit | `make run-ci` (about 1.5 min: `make test-race`, then the checks) |
+| After changes to a sandbox backend, the runner, containers, probes | the target of that area, below, on top of the two above |
+| After extensive changes, before a release | `make test-thorough` (no API cost), then `make test-live` (a few cents); `make test-all` is both |
+
+* a slow test or target goes in `test-race`, `test-thorough` or `test-live`, never in `make test`. Nothing may be covered by `make test` only: `make test-race` runs everything `make test` does, in full
+
 ### Always
-* `make test`: always use, they run quickly (under a minute). No race detector; the package `cmd` runs in several processes side by side (`test/go-tests.sh`)
-* `make test-race`: the same tests under the race detector, about three times longer. `make check`, `make run-ci` and `make test-all` run this one, so a commit is still checked for races
+* `make test`: the quick run, after every change. Every Go test, without the race detector and under `-short`; the package `cmd` runs in several processes side by side (`test/go-tests.sh`)
+    * a test over a whole matrix of cases may keep to the main ones under `testing.Short()`; it must run in full without it
+* `make test-race`: the same tests in full, under the race detector, about three times longer. `make check`, `make run-ci` and `make test-thorough` run this one, so a commit is still checked for races and for every case
 
 ### CLI Related / end-to-end testing
 * `make test-cli`: slightly slower, run on most changes related to ateam's dealing with its environment or CLI interface
@@ -62,7 +73,9 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * `make test-docker-live`: runs test-docker plus uses Anthropic API to do more end to end testing, run to be even more thorough
 
 ### Full regression run
-* `make test-all`: runs all of the above, run when making extensive changes, slower and incurs API costs. It includes the sandbox and probe targets, so it cannot run from inside an agent's sandbox: ask the owner
+* `make test-thorough`: every target above that costs nothing but time (`test-race`, `test-cli`, `test-sandbox-many`, `test-sandbox-docker-many`, `test-probe`, `test-docker`). It includes the sandbox and probe targets, so it cannot run from inside an agent's sandbox: ask the owner
+* `make test-live`: the targets that run a real agent and call the API (`test-docker-live`, `test-sandbox-live`): a few cents, needs a token
+* `make test-all`: `test-thorough`, then `test-live`. Run when making extensive changes
 
 ## How to check code quality
 * `make check`: quick local health check — test-race + fmt-check + check-tidy + check-docs + lint

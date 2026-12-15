@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the Go tests of every package: `make test`, and with --race
-# `make test-race`.
+# Runs the Go tests of every package: `make test` (quick: -short, no race
+# detector), and with --race `make test-race` (every case, race detector).
 #
 # The package cmd holds most of the time (its tests plan launches, one
 # after the other) and no change leaves it cached. Its test binary is built
@@ -19,10 +19,17 @@ GO=${GO:-go}
 SPLIT_PKG=github.com/ateam/cmd
 SPLIT_DIR=cmd
 
+# Without --race the tests run under -short: the few that try a whole
+# matrix of cases keep to the main ones (testing.Short). --race runs
+# everything.
 race=()
-label=""
+short=(-short)
+binshort=(-test.short)
+label=" -short"
 if [ "${1:-}" = --race ]; then
     race=(-race)
+    short=()
+    binshort=()
     label=" -race"
 fi
 
@@ -46,7 +53,7 @@ fi
 
 others=$("$GO" list ./... | grep -v -x "$SPLIT_PKG")
 # shellcheck disable=SC2086  # one argument per package
-"$GO" test ${race[@]+"${race[@]}"} $others >"$work/others.out" 2>&1 &
+"$GO" test ${race[@]+"${race[@]}"} ${short[@]+"${short[@]}"} $others >"$work/others.out" 2>&1 &
 others_pid=$!
 
 # The tests run from the package folder, as under go test.
@@ -67,7 +74,7 @@ while [ "$i" -lt "$shards" ]; do
     (
         cd "$SPLIT_DIR" || exit 1
         began=$SECONDS
-        "$work/cmd.test" -test.run "$pattern" -test.timeout 10m >"$work/shard.$i.out" 2>&1
+        "$work/cmd.test" -test.run "$pattern" -test.timeout 10m ${binshort[@]+"${binshort[@]}"} >"$work/shard.$i.out" 2>&1
         code=$?
         echo "$((SECONDS - began))" >"$work/shard.$i.time"
         exit "$code"
