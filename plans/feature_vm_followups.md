@@ -107,6 +107,84 @@ vm "my-tools" {
   transparent mode; ateam then tells containers the proxy the old way.
   A change of the VM that `clone_image` names is not seen.
 
+**Mounts and hosts are a VM's arguments: two places for them** (owner,
+2026-12-14). The owner's rule for a capability: one that takes no
+argument is a profile (`capability/...`); one that takes arguments
+needs a block, which a `capability/...` profile can then package.
+
+- **The top-level block is the definition and its defaults**: what the
+  VM is made from, and the mounts and hosts every use of it gets.
+- **A block inside a profile is one use of it**: it names the
+  definition and adds its own mounts and hosts. A profile's block adds
+  to the definition's lists; across `use`, blocks of one name add up.
+- **A VM reaches the hosts written for it, and no other**: not the
+  `domains` of the profile, which are the command's. (Today a VM takes
+  the command's list, the agent's API hosts included.)
+- `mounts` and `domains` as plain profile attributes for the VM go
+  away.
+
+```hcl
+vm "docker" {
+  driver               = "lima"
+  export_docker_socket = true
+  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  create_template = <<-EOF
+    ...
+  EOF
+}
+
+profile "capability/docker" {
+  vm "docker" {}
+}
+
+profile "myproject" {
+  use = ["sandbox", "dev/go"]
+  vm "docker" {
+    mounts  = ["./src"]
+    domains = ["deb.debian.org"]
+  }
+}
+```
+
+- **`export_docker_socket = true`** (the name can be shortened if it
+  stays as explicit): this VM has Docker, and ateam wires it. It tells
+  the daemon its proxy, forwards the VM's Docker socket to this machine
+  and gives the launch `DOCKER_HOST` and `DOCKER_CONFIG`. Without it a
+  VM is a plain Linux machine and the launch gets no Docker variable.
+  The template still has to install Docker. It ends "every image
+  forwards the Docker socket" (open issue 16).
+- **The name of a `vm` block has no meaning to ateam.** `vm "docker"` is
+  a block like another; `vm "my-docker"` with another template works
+  the same.
+- **Left aside: `use` between top-level blocks**
+  (`vm "project-docker" { use = "docker" ... }`). A profile's block
+  covers the case, and a second way to inherit is more to explain and
+  to audit. To take up again if a definition must be made from another.
+- What `capability/docker` mounts by default: nothing. A project lists
+  its own mounts (the working folder mounted whole opens `.git` and
+  `.ateam`: ISOLATION.md).
+- The machine's own Docker daemon (`tools/docker` today) gets a name
+  that says its danger, `capability/docker-host-danger` or the like.
+
+**A VM as a capability for an agent (the second goal), made simpler**
+(owner, 2026-12-14). No handling of `limactl` by ateam:
+
+- ateam gives the agent one VM, made and checked by ateam.
+- Inside it the agent installs and runs what it wants, Lima or QEMU
+  included: the VMs it makes there are inside the first one, whose
+  mounts and proxy hold all of them.
+- On this machine, `limactl` typed in the agent's sandbox fails by
+  itself: the sandbox reaches neither Lima's folder nor the hypervisor.
+- What ateam adds: a way into the VM, an outside command
+  (`ateam-vm-exec CMD...`) beside `ateam-vm-up`; and a way to tell the
+  agent, a skill put in the project's `.claude` (the owner's idea) or a
+  paragraph added to the agent's system prompt, which writes no file in
+  the project. Not chosen.
+- Not checked: VMs inside a VM on a Mac (hardware help for it needs a
+  recent Apple chip and system; without it they run by emulation,
+  slowly); that their network goes through the first VM's forwarder.
+- This replaces both approaches of `plans/feature_vm_limactl_spec.md`.
+
 **A VM keeps running by default.** `idle_stop` is "never" unless a
 block sets a duration; the keeper runs only then. A launch that ends
 never stops its VM. A VM stops by `ateam vm stop`, or by its keeper
@@ -171,7 +249,7 @@ must say how its technology does it, as the Lima driver does:
   each start (a connection by number fails, a host on no list is
   refused by the proxy) and stops a VM that fails.
 
-Settled for this design: `mounts` and `domains` stay in the profile.
+Settled for this design: where `mounts` and `domains` go (above).
 
 The owner's priorities, in order:
 
@@ -527,6 +605,33 @@ proxies (Airlock, smolvm, DevVM, OpenShell, OpenSandbox, sing-box).
 | 8 | Order: c `limactl`, d images, e design session, f profiles for every project with Playwright, g ssh | R6: mount check, Lima's files, simplify, SOCKS, secrets, then the `vm` block and `limactl`. R3.9: Playwright waits for the secrets | Open |
 | 9 | "No local change to the copy beyond the sync script" (R3.6) | Built since: the user of a proxy URL renamed to `ateam` by the sync script, in the proxy and its log redaction (about 35 places). Mechanical, but more than import paths | To judge |
 | 10 | The `lima` container type, later (open issue 19) | R3.3: not built, a VM tool's job. R5b: the owner's attended work may move to VM workspaces without ateam | Lowers issue 19; may lower the priority of `chat` with a VM |
+
+**SOCKS: the rules decided (owner, 2026-12-14).** The same proxy and the
+same behaviour for a sandboxed command and for a VM. Built beside the
+VM refactoring (I4) and joined after.
+
+- **An entry of the list may be an address**, with or without a port:
+  `192.168.1.10:5432`, `10.0.0.5`, `localhost:5432`. A request to an
+  address is allowed when the list writes that address, and refused
+  otherwise. (First decided the other way, "an address is refused";
+  changed the same day: a machine of the local network is a real use.)
+- **A name that resolves to a loopback, private or link-local address
+  is refused**, allowed name or not. A local machine is reached by an
+  entry that writes its address.
+  - The refusal must say why, in the error the client gets and in the
+    log: the name, the address it resolved to, that a name is never
+    followed to a local address, and the entry to write instead
+    (`192.168.1.10:PORT`).
+- To write in the user docs:
+  - The caveat of an address entry: an address is not a site. Allowing
+    one allows whatever answers there; behind a CDN many sites share
+    one address, so the entry lets all of them through.
+  - Why a name is not followed to a local address: it is the classic
+    way around a list (DNS rebinding). An allowed, harmless-looking
+    name is made to resolve to `127.0.0.1` or to a machine of the local
+    network, and the request lands on a service that was never listed.
+  - A client that hands the proxy the name (`socks5h`,
+    `CONNECT name:port`) is judged by that name.
 
 **The owner's answers to the table (2026-12-11, later the same day):**
 

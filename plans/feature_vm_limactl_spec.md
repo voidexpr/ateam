@@ -1,5 +1,11 @@
 # Spec (draft): `limactl` for the command of a launch
 
+**Replaced, 2026-12-14**: the owner chose a simpler way
+(`plans/feature_vm_followups.md`, "A VM as a capability for an agent"):
+one VM given by ateam, a command to run things in it, and the agent
+free inside it; no handling of `limactl` by ateam. What follows is kept
+for the record.
+
 Draft, 2026-12-11, to decide with the owner. Nothing here is built.
 It is item c of the order of work in `plans/feature_vm_followups.md`,
 and the second goal of the VM work: a whole VM as a capability for an
