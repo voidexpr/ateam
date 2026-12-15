@@ -53,3 +53,36 @@ func TestServices(t *testing.T) {
 		t.Errorf("an unknown group names the known ones: %v", err)
 	}
 }
+
+// The system values a policy lists are given to fence, which reads its own
+// list only; nono reads them all and gets no rule.
+func TestSysctls(t *testing.T) {
+	in := testInput(t)
+	in.Sysctls = []string{"net.inet.*", "kern.hostid", "kern.hostid"}
+	p, err := in.build()
+	if err != nil || !slices.Equal(p.Sysctls, []string{"kern.hostid", "net.inet.*"}) {
+		t.Fatalf("sysctls = %v, %v", p.Sysctls, err)
+	}
+	fence, err := RenderFence(p, "darwin")
+	if err != nil || fence.MacOS == nil || !slices.Equal(fence.MacOS.Sysctl.Read, p.Sysctls) || len(fence.MacOS.Mach.Lookup) != 0 {
+		t.Errorf("fence reads the two, and looks up no service: %+v, %v", fence.MacOS, err)
+	}
+	if fence, err = RenderFence(p, "linux"); err != nil || fence.MacOS != nil {
+		t.Errorf("fence on Linux: %+v, %v", fence.MacOS, err)
+	}
+	nono, err := RenderNono(p, NonoInfo{}, "darwin")
+	if err != nil || slices.ContainsFunc(nono.UnsafeSeatbelt, func(rule string) bool { return strings.Contains(rule, "sysctl") }) {
+		t.Errorf("nono gets no rule on system values: %v, %v", nono.UnsafeSeatbelt, err)
+	}
+
+	in.Sysctls = []string{"*"}
+	if p, err = in.build(); err != nil || !slices.Equal(p.Sysctls, []string{"*"}) {
+		t.Errorf("every value: %v, %v", p.Sysctls, err)
+	}
+	for _, bad := range []string{"", "net.*.tcp", "kern hostid", `kern."x`, "**"} {
+		in.Sysctls = []string{bad}
+		if _, err = in.build(); err == nil || !strings.Contains(err.Error(), "mac_sysctls") {
+			t.Errorf("%q must be refused: %v", bad, err)
+		}
+	}
+}

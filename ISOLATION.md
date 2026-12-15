@@ -75,6 +75,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
 | System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
+| System values (macOS) | Under ateam-fence a command reads a fixed list of `sysctl` values, plus the profile's `mac_sysctls`. Under nono it reads them all. See [System values](#system-values-macos). |
 | Unix sockets | On macOS, only the profile's `sockets` (and `--socket`) can be connected to: a read rule shows a socket and no more. See [Unix sockets](#unix-sockets). |
 
 Details:
@@ -350,6 +351,29 @@ profile "mine" {
   - ateam-fence refuses every service outside a fixed list of its own (logging, fonts, name lookups); the groups listed are added to it.
   - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these three groups only.
 - The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`.
+
+### System values (macOS)
+
+A program also reads facts about the machine by name, with `sysctl`: the CPU, the memory, the time of the last boot. No file rule covers that either.
+
+- **ateam-fence gives a fixed list**: about what Apple gives every sandboxed app (hardware and kernel facts). A value outside it is refused.
+- **nono gives them all.** `mac_sysctls` changes nothing there.
+- **A refused read is hard to recognise**: the tool says "Operation not permitted", often about something else. A write to a keychain failed this way under ateam-fence until `security.mac.sandbox.sentinel` was on the list (2026-12-14): reading the keychain worked, and no file or service was refused.
+
+A profile adds the values a tool needs:
+
+```hcl
+profile "mine" {
+  use         = ["sandbox/ateam-fence/open", "dev/go"]
+  mac_sysctls = ["kern.hostid", "net.inet.*"]
+}
+```
+
+- An entry is a name, a prefix ending in `*`, or `"*"` for every value.
+- Reading only: no setting lets a command change a system value.
+- `--dry-run` and the launch summary print a `mac_sysctls` line when the launch has entries.
+- To find the name a tool needs: run it with `mac_sysctls = ["*"]`. If it works, the cause is a system value; narrow the list by prefix (`"kern.*"`, `"security.*"`), then by name (`sysctl -a` lists them).
+- No built-in profile uses it. Not run with a real tool yet: the plan of the launch and what fence makes of it are unit tests.
 - Run on macOS, 2026-12-07, with `ateam run`:
   - The clipboard, both backends: `pbpaste` is refused without `desktop/clipboard` (exit 1) and prints the clipboard with it.
   - `diskutil list` with `desktop/system-info`: lists the disks under both backends. Under ateam-fence it first printed nothing, with exit 0, until `com.apple.storagekitd` joined the group. A device access both backends refuse (`iokit-open-user-client CoreStorageUserClient`) does not stop it.

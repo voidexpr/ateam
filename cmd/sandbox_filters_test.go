@@ -855,6 +855,56 @@ func TestChatGetsTheClipboard(t *testing.T) {
 	}
 }
 
+// mac_sysctls of a profile reaches fence, which reads its own list of
+// system values and no other; the summary names the entries.
+func TestProfileSysctls(t *testing.T) {
+	launchFixture(t)
+	file := writeProfileFile(t, `
+profile "sys" {
+  use         = ["sandbox/ateam-fence/open"]
+  mac_sysctls = ["net.inet.*", "kern.hostid"]
+}
+`)
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"kern.hostid", "net.inet.*"}
+	if !slices.Equal(plan.policy.Sysctls, want) {
+		t.Fatalf("sysctls = %v", plan.policy.Sysctls)
+	}
+	if goruntime.GOOS != "darwin" {
+		return
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "mac_sysctls kern.hostid, net.inet.*\n") {
+		t.Errorf("the summary does not name the system values:\n%s", out.String())
+	}
+	rendered, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(t.TempDir(), "fence.json")
+	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadFenceConfig(configFile)
+	if err != nil || !slices.Equal(cfg.MacOS.Sysctl.Read, want) {
+		t.Errorf("fence reads the system values: %v, %v", cfg, err)
+	}
+
+	bad := writeProfileFile(t, `
+profile "sysbad" {
+  use         = ["sandbox/ateam-fence/open"]
+  mac_sysctls = ["net.*.tcp"]
+}
+`)
+	if _, err := planLaunch(&launchFlags{profiles: []string{bad}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "mac_sysctls") {
+		t.Errorf("a wildcard inside a name must be refused: %v", err)
+	}
+}
+
 func TestFilterAccess(t *testing.T) {
 	work := launchFixture(t)
 	t.Chdir(work)

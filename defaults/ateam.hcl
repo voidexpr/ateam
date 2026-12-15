@@ -1344,7 +1344,7 @@ profile "sandbox/ateam-fence/native" {
 // the same lists: dangerous.go is the same file, and macos.go opens
 // reading and the temporary folder with the same lines.
 profile "sandbox/ateam-fence/native/darwin" {
-  backend_defaults = "fence v0.0.0-20261214212344-babe24733c60 darwin"
+  backend_defaults = "fence v0.0.0-20261214221417-970f466f3fbd darwin"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /
@@ -1413,7 +1413,7 @@ profile "sandbox/ateam-fence/native/darwin" {
 // write refusals reach three levels below the folder of the launch there,
 // not any depth.
 profile "sandbox/ateam-fence/native/linux" {
-  backend_defaults = "fence v0.0.0-20261214212344-babe24733c60 linux"
+  backend_defaults = "fence v0.0.0-20261214221417-970f466f3fbd linux"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /
@@ -1530,6 +1530,13 @@ profile "sandbox/ateam-fence/open" {
 profile "desktop/clipboard" {
   mac_services = ["clipboard"]
 }
+
+// macOS system values a command may read, by name: `mac_sysctls`. A
+// program reads such a value with sysctl, not through a file.
+// ateam-fence gives a fixed list (hardware and kernel facts); a tool that
+// reads another fails with "Operation not permitted". An entry is a name
+// ("kern.hostid"), a prefix ("net.inet.*") or "*". nono gives them all.
+// No built-in profile needs one.
 
 // What a tool that reports on the machine asks for: diskutil,
 // system_profiler, networksetup. The authorization service is the one a

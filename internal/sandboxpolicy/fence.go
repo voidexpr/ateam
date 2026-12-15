@@ -18,11 +18,15 @@ type FenceConfig struct {
 }
 
 // fenceMacOS holds the system services (Mach lookups) a command may reach
-// besides fence's own list: fence refuses every other.
+// and the system values (sysctl) it may read besides fence's own lists:
+// fence refuses every other.
 type fenceMacOS struct {
 	Mach struct {
 		Lookup []string `json:"lookup"`
 	} `json:"mach"`
+	Sysctl struct {
+		Read []string `json:"read,omitempty"`
+	} `json:"sysctl"`
 }
 
 type fenceNetwork struct {
@@ -179,9 +183,10 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		Command:  fenceCommand{UseDefaults: false},
 		AllowPty: true,
 	}
-	if names := p.machServices(true); goos == "darwin" && len(names) > 0 {
+	if names := p.machServices(true); goos == "darwin" && len(names)+len(p.Sysctls) > 0 {
 		cfg.MacOS = &fenceMacOS{}
 		cfg.MacOS.Mach.Lookup = names
+		cfg.MacOS.Sysctl.Read = p.Sysctls
 	}
 	cfg.Network.AllowedDomains = sortedStrings(p.Domains)
 	cfg.Network.DeniedDomains = sortedStrings(p.DeniedDomains)

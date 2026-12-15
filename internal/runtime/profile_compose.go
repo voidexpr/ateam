@@ -131,6 +131,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("deny_domains", &dst.DenyDomains, src.DenyDomains)
 	set("listen", &dst.Listen, src.Listen)
 	set("mac_services", &dst.Services, src.Services)
+	set("mac_sysctls", &dst.Sysctls, src.Sysctls)
 	set("sockets", &dst.Sockets, src.Sockets)
 	set("env", &dst.Env, src.Env)
 	set("mounts", &dst.Mounts, src.Mounts)

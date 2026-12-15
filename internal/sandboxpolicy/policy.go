@@ -130,6 +130,10 @@ type Policy struct {
 	// both backends; a service ateam has no group for stays as the backend
 	// leaves it. No effect on Linux.
 	Services []string
+	// Sysctls lists the macOS system values the command may read besides
+	// the backend's own list, sorted: a name, a prefix ending in "*", or
+	// "*". Under nono every value is readable already. No effect on Linux.
+	Sysctls []string
 	// Sockets lists the Unix sockets the command may connect to. Each is
 	// also a read: a backend needs the path visible. No other socket can
 	// be connected to on macOS; on Linux the fence backend has no rule on
@@ -195,6 +199,8 @@ type Input struct {
 	Listen []string
 	// Services entries: the names of serviceGroups ("clipboard").
 	Services []string
+	// Sysctls entries: "kern.hostid", "net.inet.*" or "*".
+	Sysctls []string
 
 	// Sockets are the Unix sockets the launch itself serves for the command
 	// (the command broker's), by path: "why" says what for.
@@ -302,6 +308,9 @@ func Build(in Input) (*Policy, error) {
 		return nil, err
 	}
 	if err := p.addServices(in.Services); err != nil {
+		return nil, err
+	}
+	if err := p.addSysctls(in.Sysctls); err != nil {
 		return nil, err
 	}
 	if err := p.addEnv(in.Env); err != nil {

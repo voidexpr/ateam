@@ -2,6 +2,7 @@ package sandboxpolicy
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -69,4 +70,25 @@ func closedServiceRules(p *Policy) []string {
 		rules = append(rules, fmt.Sprintf("(deny mach-lookup (global-name %s))", seatbeltString(name)))
 	}
 	return rules
+}
+
+// sysctlEntry is a system value's name, a prefix ending in "*", or "*".
+var sysctlEntry = regexp.MustCompile(`^(\*|[A-Za-z0-9_][A-Za-z0-9_.-]*\*?)$`)
+
+// addSysctls records the system values a launch may read besides the
+// backend's own list, each once. A program reads such a value by name
+// (sysctl), not through a file: a refused one fails with "Operation not
+// permitted", often far from its cause. fence gives a fixed list; nono
+// gives them all, so the entries change nothing there.
+func (p *Policy) addSysctls(names []string) error {
+	for _, name := range names {
+		if !sysctlEntry.MatchString(name) {
+			return fmt.Errorf(`mac_sysctls entry %q: want a name ("kern.hostid"), a prefix ("net.inet.*") or "*"`, name)
+		}
+		if !slices.Contains(p.Sysctls, name) {
+			p.Sysctls = append(p.Sysctls, name)
+		}
+	}
+	slices.Sort(p.Sysctls)
+	return nil
 }
