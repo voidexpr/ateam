@@ -1732,6 +1732,10 @@ profile "sandbox/private-files" {
     exclude ~/Library/{Mail,Messages,Calendars}
     exclude ~/Library/Thunderbird
     exclude ~/.thunderbird
+
+    # an editor's session: the text of unsaved files, the files last open
+    exclude ~/Library/Application Support/Sublime Text/Local
+    exclude ~/.config/sublime-text/Local
   EOF
 }
 
