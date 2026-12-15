@@ -1,8 +1,10 @@
-package vm
+package lima
 
 import (
 	"bytes"
 	"text/template"
+
+	"github.com/ateam/internal/vm"
 )
 
 // The macOS sandbox of Lima's host process for a VM (its "hostagent"),
@@ -15,7 +17,7 @@ import (
 // It limits the network only. A host process taken over from the guest
 // still reads and writes the user's files: tightening it is a later step
 // (plans/feature_vm_lima_build_spec.md).
-var hostagentTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb": sbString}).Parse(`(version 1)
+var hostagentTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb": vm.SeatbeltString}).Parse(`(version 1)
 (allow default)
 (deny network-outbound)
 (allow network-outbound (remote unix-socket (subpath {{sb .LimaDir}})))
@@ -35,6 +37,6 @@ func hostagentProfile(limaDir string, sshPort, proxyPort int) string {
 	_ = hostagentTmpl.Execute(&b, struct {
 		LimaDir            string
 		SSHPort, ProxyPort int
-	}{physical(limaDir), sshPort, proxyPort})
+	}{vm.Physical(limaDir), sshPort, proxyPort})
 	return b.String()
 }

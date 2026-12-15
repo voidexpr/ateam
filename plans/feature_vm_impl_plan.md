@@ -70,19 +70,36 @@ A and B touch different files and can be built side by side:
       CreateBase(ctx context.Context, name string, def BaseDefinition) error
       Clone(ctx context.Context, from, to string, mounts []Mount) error
       SetMounts(ctx context.Context, name string, mounts []Mount) error
-      // Start starts a stopped VM with its network held to the proxy on
-      // hold.ProxyPort of this machine, and says how the VM names things.
-      Start(ctx context.Context, name string, hold Hold) (Facts, error)
+      CanHold(inst Instance) error                           // why this VM's network cannot be held here
+      // Start starts a stopped VM with its network held to the proxy of
+      // hold (nil: the technology's own network), and says how the VM
+      // names its proxy.
+      Start(ctx context.Context, inst Instance, hold *Hold) (Facts, error)
+      CheckHeld(ctx context.Context, name string) error      // seen from this machine (Linux: QEMU's command line)
       Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
       Stop(ctx context.Context, name string) error
       Delete(ctx context.Context, name string) error
+      PIDFile(name string) string       // the VM's host process: the proxy's lifeline, the identity of a start
+      DockerSocket(name string) string
+      LookCommand(name string) string   // for an error message
   }
-  type Hold struct { ProxyPort int; StateDir string; ProxyURLStandIn string }
-  type Facts struct { ProxyInVM string; DockerSocket string; StartedID string }
+  type Hold struct { Listen, URL, StateDir string }
+  type Facts struct { ProxyInVM string }
   ```
 
-- `internal/vm/lima/`: today's `lima.go`, `up.go`, `qemu.go`,
-  `confine.go` moved there and made to fit. What is Lima's moves with
+  As built (A1), where it differs from the first sketch: the stand-in of
+  the proxy URL is the Lima driver's own business, so `Hold` carries the
+  real URL and the contract says it goes on no command line; the Docker
+  socket and the identity of a start are asked of the driver by name
+  (`DockerSocket`, `PIDFile`), because a VM that already runs is reused
+  with no start; `CanHold` and `CheckHeld` carry what was Lima-specific
+  in the core (the system, QEMU only on Linux, QEMU's command line).
+  For A1 `BaseDefinition` is a Lima template name with sizes, or a VM to
+  copy (today's image layers); A3 replaces it.
+
+- `internal/vm/lima/`: today's `lima.go`, `qemu.go`, `confine.go`
+  moved there and made to fit, with the held start in `start.go`
+  (`up.go` turned out to be the same for any driver and stays). What is Lima's moves with
   them: the stand-in of the proxy URL replaced in `lima.yaml`, the
   `hostResolver`, `dns` and `portForwards` edits, the ssh port, the
   `sock` folder's `chmod`, `ha.pid` as the identity of a start.

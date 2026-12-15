@@ -35,7 +35,7 @@ func (m *Machines) Lease(name string, pid int) error {
 	if err := os.MkdirAll(m.leaseDir(name), 0o700); err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(m.leaseDir(name), strconv.Itoa(pid)), nil)
+	return WritePrivate(filepath.Join(m.leaseDir(name), strconv.Itoa(pid)), nil)
 }
 
 // leases counts the leases of processes that still run, and removes the
@@ -100,10 +100,10 @@ func (m *Machines) Keep(name string, idle time.Duration, ever bool) error {
 	}
 	// Kept for a start that is not a launch's (ateam vm up by hand, or
 	// asked from inside a session): the VM is kept the same way.
-	if err := writePrivate(m.idleFile(name), []byte(idle.String()+"\n")); err != nil {
+	if err := WritePrivate(m.idleFile(name), []byte(idle.String()+"\n")); err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(m.dir(name), "keeper.pid"), []byte(strconv.Itoa(pid)+"\n"))
+	return WritePrivate(filepath.Join(m.dir(name), "keeper.pid"), []byte(strconv.Itoa(pid)+"\n"))
 }
 
 func (m *Machines) idleFile(name string) string { return filepath.Join(m.dir(name), "idle_stop") }
@@ -123,7 +123,7 @@ func (m *Machines) keepAgain(name string) error {
 
 func (m *Machines) stopKeeper(name string) {
 	path := filepath.Join(m.dir(name), "keeper.pid")
-	if pid, err := readPID(path); err == nil && pid != os.Getpid() && m.alive(pid) {
+	if pid, err := ReadPID(path); err == nil && pid != os.Getpid() && m.alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
 	_ = os.Remove(path)

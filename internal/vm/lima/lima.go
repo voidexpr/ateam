@@ -1,4 +1,9 @@
-package vm
+// Package lima is the Lima driver of ateam's VMs (vm.Driver): the VMs
+// are made, started and stopped by the limactl command line, and their
+// network is held as vm.Driver's documentation says, by a sandbox around
+// Lima's host process on macOS (confine.go) and by QEMU's own user
+// network on Linux (qemu.go).
+package lima
 
 import (
 	"bufio"
@@ -8,25 +13,48 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ateam/internal/vm"
 )
 
-// Lima drives the VMs through the limactl command line, in a Lima home of
-// ateam's own: apart from the user's Lima and Colima VMs, whose config
+// Driver drives the VMs through the limactl command line, in a Lima home
+// of ateam's own: apart from the user's Lima and Colima VMs, whose config
 // would otherwise be merged into ours.
-type Lima struct {
+type Driver struct {
 	// Home is the Lima home (LIMA_HOME).
 	Home string
+	// Self is the ateam executable: on Linux QEMU is started through it.
+	Self string
+	// GOOS is the system; "" for this one.
+	GOOS string
 	// Out gets what limactl prints while it works (a start takes seconds
 	// and says what it waits for); nil discards it.
 	Out io.Writer
+
 	// run runs limactl: tests replace it.
 	run func(ctx context.Context, home string, c limaCall) ([]byte, error)
+	// processArgs is the command line of a process: tests replace it.
+	processArgs func(pid int) ([]string, error)
+}
+
+var _ vm.Driver = (*Driver)(nil)
+
+// Name is "lima".
+func (l *Driver) Name() string { return "lima" }
+
+func (l *Driver) goos() string {
+	if l.GOOS != "" {
+		return l.GOOS
+	}
+	return runtime.GOOS
 }
 
 // limaCall is one run of limactl.
@@ -54,54 +82,11 @@ const longestSocket = "ssh.sock.1234567890123456"
 // MinLimaVersion is the oldest limactl the VMs are driven with.
 const MinLimaVersion = "2.2"
 
-// Instance is a Lima VM as `limactl list` shows it.
-type Instance struct {
-	Name         string `json:"name"`
-	Status       string `json:"status"` // Running, Stopped, Broken...
-	Dir          string `json:"dir"`
-	VMType       string `json:"vmType"`
-	Arch         string `json:"arch"`
-	CPUs         int    `json:"cpus"`
-	Memory       int64  `json:"memory"` // bytes
-	Disk         int64  `json:"disk"`   // bytes, the ceiling
-	SSHLocalPort int    `json:"sshLocalPort"`
-}
-
-// Running reports whether the VM runs.
-func (i Instance) Running() bool { return i.Status == "Running" }
-
-// Mount is a folder of the host a VM sees, at the same path.
-type Mount struct {
-	Path     string // absolute
-	Writable bool
-}
-
-// ParseMount reads "PATH" or "PATH:w". The path must be absolute: the
-// caller resolves "./" and "~".
-func ParseMount(s string) (Mount, error) {
-	path, writable := strings.CutSuffix(s, ":w")
-	if !filepath.IsAbs(path) || strings.ContainsAny(path, ",\n") {
-		return Mount{}, fmt.Errorf("mount %q: want an absolute path, with :w for writable", s)
-	}
-	clean := filepath.Clean(path)
-	if clean == "/" {
-		return Mount{}, fmt.Errorf("mount %q: the whole disk is not mounted in a VM", s)
-	}
-	return Mount{Path: clean, Writable: writable}, nil
-}
-
-func (m Mount) flag() string {
-	if m.Writable {
-		return m.Path + ":w"
-	}
-	return m.Path
-}
-
-func (l *Lima) exec(ctx context.Context, out io.Writer, args ...string) ([]byte, error) {
+func (l *Driver) exec(ctx context.Context, out io.Writer, args ...string) ([]byte, error) {
 	return l.call(ctx, limaCall{args: args, out: out})
 }
 
-func (l *Lima) call(ctx context.Context, c limaCall) ([]byte, error) {
+func (l *Driver) call(ctx context.Context, c limaCall) ([]byte, error) {
 	if l.run != nil {
 		return l.run(ctx, l.Home, c)
 	}
@@ -146,7 +131,7 @@ func runLimactl(ctx context.Context, home string, c limaCall) ([]byte, error) {
 // Check says what keeps the VMs from working on this machine: no limactl,
 // one too old, or a Lima home too deep for the sockets Lima puts in a
 // VM's folder (name is the longest VM name to fit, "" for none yet).
-func (l *Lima) Check(ctx context.Context, name string) error {
+func (l *Driver) Check(ctx context.Context, name string) error {
 	if got := len(filepath.Join(l.Home, name, longestSocket)); got >= socketPathMax {
 		return fmt.Errorf("the Lima home %s is too deep for a VM named %q: its sockets would have paths of %d bytes, and a socket path holds %d", l.Home, name, got, socketPathMax-1)
 	}
@@ -184,12 +169,12 @@ func versionAtLeast(got, want string) bool {
 }
 
 // List returns the VMs of the Lima home, by name.
-func (l *Lima) List(ctx context.Context) ([]Instance, error) {
+func (l *Driver) List(ctx context.Context) ([]vm.Instance, error) {
 	out, err := l.exec(ctx, nil, "list", "--json")
 	if err != nil {
 		return nil, err
 	}
-	var list []Instance
+	var list []vm.Instance
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(nil, 4<<20) // a line holds the VM's whole config
 	for sc.Scan() {
@@ -197,7 +182,7 @@ func (l *Lima) List(ctx context.Context) ([]Instance, error) {
 		if len(line) == 0 {
 			continue
 		}
-		var inst Instance
+		var inst vm.Instance
 		if err := json.Unmarshal(line, &inst); err != nil {
 			return nil, fmt.Errorf("limactl list: %w", err)
 		}
@@ -206,32 +191,42 @@ func (l *Lima) List(ctx context.Context) ([]Instance, error) {
 	return list, sc.Err()
 }
 
-// Find returns the VM of that name, and whether there is one.
-func (l *Lima) Find(ctx context.Context, name string) (Instance, bool, error) {
-	list, err := l.List(ctx)
+// mountArgs are the limactl arguments that give a VM mounts and no other
+// folder: Lima's templates mount the home otherwise.
+func mountArgs(mounts []vm.Mount) []string {
+	if len(mounts) == 0 {
+		return []string{"--mount-none"}
+	}
+	var args []string
+	for _, m := range mounts {
+		args = append(args, "--mount-only", m.String())
+	}
+	return args
+}
+
+// freePort returns a TCP port of the loopback that is free now.
+func freePort() (int, error) {
+	addr, err := vm.FreeLoopbackPort()
 	if err != nil {
-		return Instance{}, false, err
+		return 0, err
 	}
-	for _, inst := range list {
-		if inst.Name == name {
-			return inst, true, nil
-		}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, err
 	}
-	return Instance{}, false, nil
+	return strconv.Atoi(port)
 }
 
 // Clone makes the VM `to` as a copy of the stopped VM `from`, seeing the
-// folders of mounts and no other, with sshPort as its fixed ssh port on
-// this machine: by itself Lima takes another port at each start, and what
-// confines the VM names the port.
-func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPort int) error {
-	args := []string{"clone", "--tty=false", from, to}
-	if len(mounts) == 0 {
-		args = append(args, "--mount-none")
+// folders of mounts and no other, with a fixed ssh port on this machine:
+// by itself Lima takes another port at each start, and what confines the
+// VM names the port.
+func (l *Driver) Clone(ctx context.Context, from, to string, mounts []vm.Mount) error {
+	sshPort, err := freePort()
+	if err != nil {
+		return err
 	}
-	for _, m := range mounts {
-		args = append(args, "--mount-only", m.flag())
-	}
+	args := append([]string{"clone", "--tty=false", from, to}, mountArgs(mounts)...)
 	if _, err := l.exec(ctx, l.Out, args...); err != nil {
 		return err
 	}
@@ -240,7 +235,7 @@ func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPo
 	if err := os.Chmod(filepath.Join(l.Home, to, "sock"), 0o750); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return l.Edit(ctx, to, fmt.Sprintf(".ssh.localPort = %d", sshPort))
+	return l.edit(ctx, to, fmt.Sprintf(".ssh.localPort = %d", sshPort))
 }
 
 // dockerSocketForward is the Lima port-forward rule that puts a VM's
@@ -248,37 +243,42 @@ func (l *Lima) Clone(ctx context.Context, from, to string, mounts []Mount, sshPo
 // socket, and the rule forwards nothing.
 const dockerSocketForward = `{"guestSocket":"/var/run/docker.sock","hostSocket":"{{.Dir}}/sock/docker.sock"}`
 
-// Create makes the stopped VM name from a Lima template, with the sizes
-// of layer, no folder of this machine, no container engine of Lima's own
-// (its archive would be fetched at the first start, by a host process
+// CreateBase makes the stopped VM name. From a Lima template: with the
+// sizes of def, no folder of this machine, no container engine of Lima's
+// own (its archive would be fetched at the first start, by a host process
 // that is confined then), a fixed ssh port and the Docker socket's
-// forward.
-func (l *Lima) Create(ctx context.Context, name string, layer ImageLayer, sshPort int) error {
-	_, err := l.exec(ctx, l.Out, "create", "--name="+name, "--tty=false", "--mount-none", "--containerd=none",
-		fmt.Sprintf("--cpus=%d", layer.CPUs), fmt.Sprintf("--memory=%d", layer.Memory), fmt.Sprintf("--disk=%d", layer.Disk),
-		"template:"+layer.Template)
+// forward. From another VM: its copy, with the CPUs and memory of def.
+func (l *Driver) CreateBase(ctx context.Context, name string, def vm.BaseDefinition) error {
+	if def.From != "" {
+		if err := l.Clone(ctx, def.From, name, nil); err != nil {
+			return err
+		}
+		return l.edit(ctx, name, fmt.Sprintf(".cpus = %d", def.CPUs), fmt.Sprintf(`.memory = "%dGiB"`, def.Memory))
+	}
+	sshPort, err := freePort()
 	if err != nil {
 		return err
 	}
-	return l.Edit(ctx, name, fmt.Sprintf(".ssh.localPort = %d", sshPort), ".portForwards = ["+dockerSocketForward+"]")
-}
-
-// Start starts a stopped VM and returns once it is ready.
-func (l *Lima) Start(ctx context.Context, name string) error {
-	return l.startUnder(ctx, name, nil, nil)
+	_, err = l.exec(ctx, l.Out, "create", "--name="+name, "--tty=false", "--mount-none", "--containerd=none",
+		fmt.Sprintf("--cpus=%d", def.CPUs), fmt.Sprintf("--memory=%d", def.Memory), fmt.Sprintf("--disk=%d", def.Disk),
+		"template:"+def.Template)
+	if err != nil {
+		return err
+	}
+	return l.edit(ctx, name, fmt.Sprintf(".ssh.localPort = %d", sshPort), ".portForwards = ["+dockerSocketForward+"]")
 }
 
 // startUnder starts a stopped VM with limactl run under wrap, a sandbox's
 // command: Lima's host process for the VM, which limactl starts and
 // leaves running, is then inside that sandbox too. env is added to the
 // environment of both.
-func (l *Lima) startUnder(ctx context.Context, name string, wrap, env []string) error {
+func (l *Driver) startUnder(ctx context.Context, name string, wrap, env []string) error {
 	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", "5m", name}, out: l.Out, wrap: wrap, env: env})
 	return err
 }
 
-// Edit changes the config of a stopped VM, by yq expressions.
-func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
+// edit changes the config of a stopped VM, by yq expressions.
+func (l *Driver) edit(ctx context.Context, name string, exprs ...string) error {
 	args := []string{"edit", "--tty=false"}
 	for _, e := range exprs {
 		args = append(args, "--set", e)
@@ -288,14 +288,8 @@ func (l *Lima) Edit(ctx context.Context, name string, exprs ...string) error {
 }
 
 // SetMounts replaces the mounts of a stopped VM.
-func (l *Lima) SetMounts(ctx context.Context, name string, mounts []Mount) error {
-	args := []string{"edit", "--tty=false"}
-	if len(mounts) == 0 {
-		args = append(args, "--mount-none")
-	}
-	for _, m := range mounts {
-		args = append(args, "--mount-only", m.flag())
-	}
+func (l *Driver) SetMounts(ctx context.Context, name string, mounts []vm.Mount) error {
+	args := append([]string{"edit", "--tty=false"}, mountArgs(mounts)...)
 	_, err := l.exec(ctx, l.Out, append(args, name)...)
 	return err
 }
@@ -303,8 +297,8 @@ func (l *Lima) SetMounts(ctx context.Context, name string, mounts []Mount) error
 // replaceInConfig replaces old by new in the config file of a stopped
 // VM, which must hold it: for a value that must not be written on a
 // command line.
-func (l *Lima) replaceInConfig(name, old, new string) error {
-	path := filepath.Join(l.Dir(name), "lima.yaml")
+func (l *Driver) replaceInConfig(name, old, new string) error {
+	path := filepath.Join(l.dir(name), "lima.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -319,31 +313,40 @@ func (l *Lima) replaceInConfig(name, old, new string) error {
 	return os.Rename(tmp, path)
 }
 
-// Shell runs a command in a running VM, as its user, with stdin as its
+// Exec runs a command in a running VM, as its user, with stdin as its
 // input, and returns its output; what it writes to its error output goes
 // to Out. A command that fails is an error.
-func (l *Lima) Shell(ctx context.Context, name string, stdin io.Reader, command ...string) ([]byte, error) {
+func (l *Driver) Exec(ctx context.Context, name string, stdin io.Reader, command ...string) ([]byte, error) {
 	args := append([]string{"shell", "--start=false", name, "--"}, command...)
 	return l.call(ctx, limaCall{args: args, stdin: stdin, out: l.Out})
 }
 
-// Dir is the folder Lima keeps a VM in.
-func (l *Lima) Dir(name string) string { return filepath.Join(l.Home, name) }
+// dir is the folder Lima keeps a VM in.
+func (l *Driver) dir(name string) string { return filepath.Join(l.Home, name) }
+
+// PIDFile names Lima's host process for a VM (its "hostagent"), which
+// lives as long as the VM runs.
+func (l *Driver) PIDFile(name string) string { return filepath.Join(l.dir(name), "ha.pid") }
+
+// LookCommand gets a shell in a running VM.
+func (l *Driver) LookCommand(name string) string {
+	return "LIMA_HOME=" + l.Home + " limactl shell " + name
+}
 
 // Stop stops a running VM.
-func (l *Lima) Stop(ctx context.Context, name string) error {
+func (l *Driver) Stop(ctx context.Context, name string) error {
 	_, err := l.exec(ctx, l.Out, "stop", name)
 	return err
 }
 
 // Delete removes a VM and its disk, running or not.
-func (l *Lima) Delete(ctx context.Context, name string) error {
+func (l *Driver) Delete(ctx context.Context, name string) error {
 	_, err := l.exec(ctx, l.Out, "delete", "--force", name)
 	return err
 }
 
 // DockerSocket is where the Docker daemon of a VM is reached on this
 // machine: Lima forwards the VM's /var/run/docker.sock there.
-func (l *Lima) DockerSocket(name string) string {
+func (l *Driver) DockerSocket(name string) string {
 	return filepath.Join(l.Home, name, "sock", "docker.sock")
 }

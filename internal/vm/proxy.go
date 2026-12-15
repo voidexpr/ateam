@@ -96,11 +96,11 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 		cfg.Log, cfg.ProxyLog = files.Log, filepath.Join(LogDir(spec.Dir), "proxy.log")
 	}
 	if writePolicy {
-		if err := writePrivate(files.Policy, []byte(text)); err != nil {
+		if err := WritePrivate(files.Policy, []byte(text)); err != nil {
 			return ProxyFiles{}, err
 		}
 	}
-	if err := writePrivate(files.Config, cfg.Encode()); err != nil {
+	if err := WritePrivate(files.Config, cfg.Encode()); err != nil {
 		return ProxyFiles{}, err
 	}
 	// The proxy reads its config more strictly than it was written: said
@@ -118,10 +118,10 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 // child's reach: the proxy checks that at each start.
 func LogDir(dir string) string { return filepath.Join(dir, "logs") }
 
-// writePrivate writes a file whole, readable and writable by the user
+// WritePrivate writes a file whole, readable and writable by the user
 // alone, through a rename: the proxy reads its files again while it runs
 // and must never see half of one.
-func writePrivate(path string, data []byte) error {
+func WritePrivate(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err

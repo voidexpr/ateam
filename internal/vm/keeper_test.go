@@ -11,11 +11,11 @@ import (
 
 // keptVM is a confined VM that runs, with a clock the test moves: each
 // sleep of the keeper is one step of the script.
-func keptVM(t *testing.T) (*Machines, *fakeLima, *[]time.Duration) {
+func keptVM(t *testing.T) (*Machines, *fakeDriver, *[]time.Duration) {
 	t.Helper()
-	lima, fake := newFakeLima(t, map[string]string{"ref": "Stopped"})
-	fake.shell = goodGuest
-	m, _ := confined(t, lima)
+	fake := newFakeDriver(t, map[string]string{"ref": "Stopped"})
+	fake.guest = goodGuest
+	m, _ := confined(t, fake)
 	var keepers []time.Duration
 	m.startKeeper = func(_ string, idle time.Duration, _ *os.File) (int, error) {
 		keepers = append(keepers, idle)
@@ -192,13 +192,13 @@ func TestSetMountsAndOtherUsers(t *testing.T) {
 	if fake.vms["build"] != "Stopped" {
 		t.Errorf("the VM is %s", fake.vms["build"])
 	}
-	if edit := fake.called("edit"); len(edit) != 1 || edit[0] != "edit --tty=false --mount-only /w/a:w --mount-only /w/tools build" {
-		t.Errorf("edit: %v", edit)
+	if set := fake.called("mounts"); len(set) != 1 || set[0] != "mounts build /w/a:w /w/tools" {
+		t.Errorf("mounts: %v", set)
 	}
 	if err := m.SetMounts(t.Context(), "build", nil); err != nil {
 		t.Fatal(err)
 	}
-	if edit := fake.called("edit"); edit[len(edit)-1] != "edit --tty=false --mount-none build" {
-		t.Errorf("no mount: %v", edit)
+	if set := fake.called("mounts"); set[len(set)-1] != "mounts build " {
+		t.Errorf("no mount: %v", set)
 	}
 }

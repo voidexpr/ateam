@@ -155,7 +155,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 	return v, nil
 }
 
-func (v *launchVM) dockerSocket() string { return v.machines.Lima.DockerSocket(v.name) }
+func (v *launchVM) dockerSocket() string { return v.machines.Driver.DockerSocket(v.name) }
 func (v *launchVM) dockerConfig() string { return filepath.Join(v.machines.State, v.name, "docker") }
 func (v *launchVM) source() string       { return "vm " + v.block }
 
@@ -243,10 +243,10 @@ func (v *launchVM) create(ctx context.Context) error {
 }
 
 func (v *launchVM) createLocked(ctx context.Context) error {
-	if err := v.machines.Lima.Check(ctx, v.name); err != nil {
+	if err := v.machines.Driver.Check(ctx, v.name); err != nil {
 		return err
 	}
-	_, found, err := v.machines.Lima.Find(ctx, v.name)
+	_, found, err := v.machines.Find(ctx, v.name)
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,7 @@ func (v *launchVM) up(ctx context.Context) error {
 	if err := v.machines.Lease(v.name, os.Getpid()); err != nil {
 		return err
 	}
-	inst, found, err := v.machines.Lima.Find(ctx, v.name)
+	inst, found, err := v.machines.Find(ctx, v.name)
 	if err != nil {
 		return err
 	}

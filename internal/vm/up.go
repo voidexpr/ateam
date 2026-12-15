@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"syscall"
 )
 
-// validName is a VM's name as ateam makes one: it goes into limactl's
+// validName is a VM's name as ateam makes one: it goes into a driver's
 // command line and into a folder name, and counts toward the length of
 // the socket paths in that folder.
 var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
@@ -37,14 +35,14 @@ type UpSpec struct {
 
 // ensure returns the VM of spec as it is now, made as a clone of spec.From
 // when it does not exist. created says a clone was made.
-func (l *Lima) ensure(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
+func (m *Machines) ensure(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
 	if err := CheckName(spec.Name); err != nil {
 		return Instance{}, false, err
 	}
-	if err := l.Check(ctx, spec.Name); err != nil {
+	if err := m.Driver.Check(ctx, spec.Name); err != nil {
 		return Instance{}, false, err
 	}
-	inst, found, err := l.Find(ctx, spec.Name)
+	inst, found, err := m.Find(ctx, spec.Name)
 	if err != nil {
 		return Instance{}, false, err
 	}
@@ -52,7 +50,7 @@ func (l *Lima) ensure(ctx context.Context, spec UpSpec) (inst Instance, created 
 		if spec.From == "" {
 			return Instance{}, false, fmt.Errorf("no VM named %q: name the VM to clone it from (--from)", spec.Name)
 		}
-		ref, ok, err := l.Find(ctx, spec.From)
+		ref, ok, err := m.Find(ctx, spec.From)
 		if err != nil {
 			return Instance{}, false, err
 		}
@@ -62,14 +60,10 @@ func (l *Lima) ensure(ctx context.Context, spec UpSpec) (inst Instance, created 
 		if ref.Status != "Stopped" {
 			return Instance{}, false, fmt.Errorf("the VM %q is %s: a VM is cloned while it is stopped (ateam vm stop %s)", spec.From, ref.Status, spec.From)
 		}
-		port, err := freePort()
-		if err != nil {
+		if err := m.Driver.Clone(ctx, spec.From, spec.Name, spec.Mounts); err != nil {
 			return Instance{}, false, err
 		}
-		if err := l.Clone(ctx, spec.From, spec.Name, spec.Mounts, port); err != nil {
-			return Instance{}, false, err
-		}
-		made, ok, err := l.Find(ctx, spec.Name)
+		made, ok, err := m.Find(ctx, spec.Name)
 		if err != nil {
 			return Instance{}, true, err
 		}
@@ -79,19 +73,6 @@ func (l *Lima) ensure(ctx context.Context, spec UpSpec) (inst Instance, created 
 		return made, true, nil
 	}
 	return inst, false, nil
-}
-
-// freePort returns a TCP port of the loopback that is free now.
-func freePort() (int, error) {
-	addr, err := FreeLoopbackPort()
-	if err != nil {
-		return 0, err
-	}
-	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.Atoi(port)
 }
 
 // DiskUsed is what a VM's folder really takes on disk, in bytes: its

@@ -56,9 +56,9 @@ func TestImageNames(t *testing.T) {
 // hosts of the chain so far, its scripts run as root with the proxy, and
 // stopped; a second build finds it all there.
 func TestBuildImage(t *testing.T) {
-	lima, fake := newFakeLima(t, map[string]string{})
-	fake.shell = goodGuest
-	m, _ := confined(t, lima)
+	fake := newFakeDriver(t, map[string]string{})
+	fake.guest = goodGuest
+	m, _ := confined(t, fake)
 	chain := testChain()
 	names := ImageNames(chain)
 	var said []string
@@ -69,29 +69,22 @@ func TestBuildImage(t *testing.T) {
 	if image != names[1] || fake.vms[names[0]] != "Stopped" || fake.vms[names[1]] != "Stopped" {
 		t.Errorf("image %s, VMs %v", image, fake.vms)
 	}
+	// The template's layer, then the second as a copy of it with its own
+	// sizes.
 	create := fake.called("create")
-	if len(create) != 1 || create[0] != "create --name="+names[0]+" --tty=false --mount-none --containerd=none --cpus=2 --memory=4 --disk=20 template:ubuntu-lts" {
+	if len(create) != 2 || create[0] != "create "+names[0]+" from= template=ubuntu-lts cpus=2 memory=4 disk=20" ||
+		create[1] != "create "+names[1]+" from="+names[0]+" template= cpus=4 memory=8 disk=20" {
 		t.Errorf("create: %v", create)
-	}
-	if clone := fake.called("clone"); len(clone) != 1 || clone[0] != "clone --tty=false "+names[0]+" "+names[1]+" --mount-none" {
-		t.Errorf("clone: %v", clone)
-	}
-	var sized bool
-	for _, e := range fake.called("edit") {
-		sized = sized || (strings.Contains(e, ".cpus = 4") && strings.Contains(e, `.memory = "8GiB"`) && strings.HasSuffix(e, " "+names[1]))
-	}
-	if !sized {
-		t.Errorf("the second layer's sizes: %v", fake.called("edit"))
 	}
 	// The scripts, as root, with the proxy the VM was told, in order.
 	var scripts []string
-	for _, c := range fake.called("shell") {
-		if strings.HasSuffix(c, "-- sudo sh -c set -a; . /etc/environment; set +a; exec sh -s >&2") {
-			scripts = append(scripts, strings.Fields(c)[2])
+	for _, c := range fake.called("exec") {
+		if strings.HasSuffix(c, " sudo sh -c set -a; . /etc/environment; set +a; exec sh -s >&2") {
+			scripts = append(scripts, strings.Fields(c)[1])
 		}
 	}
 	if len(scripts) != 2 || scripts[0] != names[0] || scripts[1] != names[1] {
-		t.Errorf("script runs: %v\n%s", scripts, strings.Join(fake.called("shell"), "\n"))
+		t.Errorf("script runs: %v\n%s", scripts, strings.Join(fake.called("exec"), "\n"))
 	}
 	if all := strings.Join(fake.stdins, "|"); !strings.Contains(all, "echo base\n") || !strings.Contains(all, "echo docker\n") {
 		t.Errorf("scripts given: %q", fake.stdins)
@@ -111,7 +104,7 @@ func TestBuildImage(t *testing.T) {
 	if again, err := m.BuildImage(t.Context(), chain, nil); err != nil || again != image {
 		t.Fatalf("a second build: %s, %v", again, err)
 	}
-	if n := len(fake.called("create")) + len(fake.called("clone")) + len(fake.called("start")); n != 0 {
+	if n := len(fake.called("create")) + len(fake.called("start")); n != 0 {
 		t.Errorf("a built image was touched: %v", fake.calls)
 	}
 
@@ -122,7 +115,7 @@ func TestBuildImage(t *testing.T) {
 	if err != nil || other == image {
 		t.Fatalf("a changed recipe: %s, %v", other, err)
 	}
-	if len(fake.called("create")) != 0 || len(fake.called("clone")) != 1 || fake.vms[image] != "Stopped" {
+	if create := fake.called("create"); len(create) != 1 || !strings.Contains(create[0], " from="+names[0]+" ") || fake.vms[image] != "Stopped" {
 		t.Errorf("the base was built again, or the old image is gone: %v", fake.calls)
 	}
 }
@@ -130,15 +123,15 @@ func TestBuildImage(t *testing.T) {
 // A script that fails: no image, and the next build starts that layer
 // over.
 func TestBuildImageFails(t *testing.T) {
-	lima, fake := newFakeLima(t, map[string]string{})
+	fake := newFakeDriver(t, map[string]string{})
 	fail := true
-	fake.shell = func(args []string) ([]byte, error) {
+	fake.guest = func(args []string) ([]byte, error) {
 		if fail && strings.Contains(strings.Join(args, " "), "exec sh -s") {
 			return nil, errors.New("exit status 100")
 		}
 		return goodGuest(args)
 	}
-	m, _ := confined(t, lima)
+	m, _ := confined(t, fake)
 	chain := testChain()
 	names := ImageNames(chain)
 	if _, err := m.BuildImage(t.Context(), chain, nil); err == nil || !strings.Contains(err.Error(), "vm/base.sh") || !strings.Contains(err.Error(), "build_domains") {
@@ -155,7 +148,7 @@ func TestBuildImageFails(t *testing.T) {
 	if _, err := m.BuildImage(t.Context(), chain, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.called("delete")) != 1 || len(fake.called("create")) != 1 {
+	if len(fake.called("delete")) != 1 || len(fake.called("create")) != 2 {
 		t.Errorf("the unfinished layer was not made again: %v", fake.calls)
 	}
 	if _, err := m.BuildImage(t.Context(), chain[1:], nil); err == nil {

@@ -170,7 +170,7 @@ func TestChildProfile(t *testing.T) {
 			t.Errorf("%+v was taken", bad)
 		}
 	}
-	if got := sbString(`a"b\c`); got != `"a\"b\\c"` {
-		t.Errorf("sbString = %s", got)
+	if got := SeatbeltString(`a"b\c`); got != `"a\"b\\c"` {
+		t.Errorf("SeatbeltString = %s", got)
 	}
 }

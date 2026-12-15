@@ -19,21 +19,16 @@ import (
 	"github.com/ateam/internal/vmproxy/proxy"
 )
 
-// HostInVM is this machine as a Lima VM's default network names it: the
-// address a VM reaches its proxy at on macOS (on Linux: ProxyInVM).
-const HostInVM = "192.168.5.2"
-
 // Machines runs the VMs with their network held to their proxy.
 type Machines struct {
-	Lima *Lima
+	// Driver is the VM technology.
+	Driver Driver
 	// State is where ateam keeps what it writes for each VM, a folder a
 	// VM: its proxy's config, policy and logs, its sandbox profile, the
 	// record of its start, its Docker client config.
 	State string
 	// Self is the ateam executable, which a VM's proxy is a run of.
 	Self string
-	// GOOS is the system; "" for this one.
-	GOOS string
 	// UserDockerPlugins is the folder of the user's Docker plugins
 	// (buildx), linked into a VM's Docker client config; "" for none.
 	UserDockerPlugins string
@@ -43,8 +38,6 @@ type Machines struct {
 	startProxy func(config string, log *os.File) (int, error)
 	// waitListen waits for the proxy to listen: tests replace it.
 	waitListen func(ctx context.Context, addr string) error
-	// processArgs is the command line of a process: tests replace it.
-	processArgs func(pid int) ([]string, error)
 	// processAlive reports whether a process runs, and startKeeper
 	// starts a VM's keeper, detached: tests replace them.
 	processAlive func(pid int) bool
@@ -61,7 +54,7 @@ type RunSpec struct {
 	// says they were given: without it a VM keeps the list it had.
 	Allow, Deny []string
 	SetHosts    bool
-	// Open starts the VM with Lima's own network, not confined.
+	// Open starts the VM with the driver's own network, not confined.
 	Open bool
 }
 
@@ -79,17 +72,10 @@ type Running struct {
 
 func (m *Machines) dir(name string) string { return filepath.Join(m.State, name) }
 
-func (m *Machines) goos() string {
-	if m.GOOS != "" {
-		return m.GOOS
-	}
-	return hostOS
-}
-
 // Create returns the VM of spec as it is, made as a clone when it does
 // not exist, and not started.
 func (m *Machines) Create(ctx context.Context, spec UpSpec) (Instance, bool, error) {
-	return m.Lima.ensure(ctx, spec)
+	return m.ensure(ctx, spec)
 }
 
 // Up returns the VM of spec running, cloned when it does not exist and
@@ -97,11 +83,11 @@ func (m *Machines) Create(ctx context.Context, spec UpSpec) (Instance, bool, err
 // spec.Open. A confined VM that cannot be shown to be confined is stopped
 // and an error returned: it never runs with more network than asked.
 func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
-	inst, created, err := m.Lima.ensure(ctx, spec.UpSpec)
+	inst, created, err := m.ensure(ctx, spec.UpSpec)
 	if err != nil {
 		return Running{}, err
 	}
-	run := Running{Instance: inst, Created: created, DockerHost: "unix://" + m.Lima.DockerSocket(inst.Name)}
+	run := Running{Instance: inst, Created: created, DockerHost: "unix://" + m.Driver.DockerSocket(inst.Name)}
 	if spec.Open {
 		if inst.Running() {
 			if m.startedByUs(inst.Name) {
@@ -109,18 +95,15 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 			}
 			return run, nil
 		}
-		if err := m.Lima.Start(ctx, inst.Name); err != nil {
+		if _, err := m.Driver.Start(ctx, inst, nil); err != nil {
 			return Running{}, err
 		}
 		_ = os.Remove(filepath.Join(m.dir(inst.Name), "started"))
 		run.Instance, err = m.found(ctx, inst.Name)
 		return run, err
 	}
-	switch {
-	case m.goos() != "darwin" && m.goos() != "linux":
-		return Running{}, fmt.Errorf("holding a VM's network to its proxy is built for macOS and Linux: on %s, start it with --open (its network is then Lima's own, not confined)", m.goos())
-	case m.goos() == "linux" && inst.VMType != "qemu":
-		return Running{}, fmt.Errorf("the VM %s runs on %q: on Linux ateam holds the network of a QEMU VM only (--open for Lima's own network, not confined)", inst.Name, inst.VMType)
+	if err := m.Driver.CanHold(inst); err != nil {
+		return Running{}, err
 	}
 	run.Confined, run.DockerConfig = true, filepath.Join(m.dir(inst.Name), "docker")
 	if inst.Running() {
@@ -133,8 +116,22 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 	return run, err
 }
 
+// Find returns the VM of that name, and whether there is one.
+func (m *Machines) Find(ctx context.Context, name string) (Instance, bool, error) {
+	list, err := m.Driver.List(ctx)
+	if err != nil {
+		return Instance{}, false, err
+	}
+	for _, inst := range list {
+		if inst.Name == name {
+			return inst, true, nil
+		}
+	}
+	return Instance{}, false, nil
+}
+
 func (m *Machines) found(ctx context.Context, name string) (Instance, error) {
-	inst, ok, err := m.Lima.Find(ctx, name)
+	inst, ok, err := m.Find(ctx, name)
 	if err == nil && !ok {
 		err = fmt.Errorf("the VM %q is gone after its start", name)
 	}
@@ -143,13 +140,13 @@ func (m *Machines) found(ctx context.Context, name string) (Instance, error) {
 
 // startedByUs reports whether the VM runs on the host process ateam
 // started confined: what its pid file names now is what it named then.
-// A VM started another way (limactl start) runs unconfined.
+// A VM started another way (the driver's own command) runs unconfined.
 func (m *Machines) startedByUs(name string) bool {
 	then, err := os.ReadFile(filepath.Join(m.dir(name), "started"))
 	if err != nil || len(bytes.TrimSpace(then)) == 0 {
 		return false
 	}
-	now, err := os.ReadFile(filepath.Join(m.Lima.Dir(name), "ha.pid"))
+	now, err := os.ReadFile(m.Driver.PIDFile(name))
 	return err == nil && bytes.Equal(bytes.TrimSpace(then), bytes.TrimSpace(now))
 }
 
@@ -165,7 +162,7 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	if err != nil {
 		return fmt.Errorf("the proxy of the VM %s: %w", inst.Name, err)
 	}
-	if pid, _ := readPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
+	if pid, _ := ReadPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
 		return fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
 	}
 	if !spec.SetHosts {
@@ -175,108 +172,50 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	return err
 }
 
-// confinement is what holds the network of a VM on this system.
-type confinement struct {
-	// proxy is the VM's proxy as the VM names it, HOST:PORT.
-	proxy string
-	// wrap and env are what limactl starts the VM under and with.
-	wrap, env []string
-}
-
-// confine writes what holds the network of the VM to the proxy on
-// proxyPort of this machine: on macOS the sandbox of Lima's host process,
-// on Linux the program QEMU is started through.
-func (m *Machines) confine(inst Instance, proxyPort int) (confinement, error) {
-	dir, port := m.dir(inst.Name), strconv.Itoa(proxyPort)
-	if m.goos() == "linux" {
-		env, err := m.writeQEMUWrapper(dir, inst.Arch, net.JoinHostPort("127.0.0.1", port))
-		return confinement{proxy: ProxyInVM, env: []string{env}}, err
-	}
-	profile := filepath.Join(dir, "sandbox.sb")
-	err := writePrivate(profile, []byte(hostagentProfile(m.Lima.Dir(inst.Name), inst.SSHLocalPort, proxyPort)))
-	return confinement{proxy: net.JoinHostPort(HostInVM, port), wrap: []string{sandboxExec, "-f", profile}}, err
-}
-
 // startConfined starts a stopped VM with its network held to a proxy
-// started for it: the proxy first, then limactl with what lets the VM
-// reach that proxy alone, then the VM told where its proxy is, then the
-// check that it holds.
+// started for it: the proxy first, then the driver's start, which lets
+// the VM reach that proxy alone and tells it where its proxy is, then the
+// setup in the guest, then the check that it holds.
 func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
 	name, dir := inst.Name, m.dir(inst.Name)
-	if inst.SSHLocalPort == 0 {
-		return fmt.Errorf("the VM %s has no fixed ssh port: it was not made by ateam (ateam vm rm %s, then up --from)", name, name)
-	}
 	listen, err := FreeLoopbackPort()
 	if err != nil {
 		return err
 	}
-	_, portText, _ := net.SplitHostPort(listen)
-	proxyPort, _ := strconv.Atoi(portText)
 	files, err := WriteProxy(ProxySpec{
 		Name: name, Dir: dir, Listen: listen, Allow: spec.Allow, Deny: spec.Deny, KeepPolicy: !spec.SetHosts,
-		Lifeline: filepath.Join(m.Lima.Dir(name), "ha.pid"),
+		Lifeline: m.Driver.PIDFile(name),
 	})
 	if err != nil {
 		return err
 	}
-	held, err := m.confine(inst, proxyPort)
-	if err != nil {
-		return err
-	}
-	// The proxy as the VM names it, password included.
-	guestURL := strings.Replace(files.URL, "@"+listen, "@"+held.proxy, 1)
-
-	// The VM is told its proxy in its own config, not through limactl's
-	// environment: that one is limactl's too, on this machine. The URL
-	// holds the proxy's password, and a command line is read by other
-	// processes (ps): limactl is given a stand-in, which is then replaced
-	// in the VM's config file.
-	env := map[string]string{
-		"HTTP_PROXY": proxyStandIn, "HTTPS_PROXY": proxyStandIn, "http_proxy": proxyStandIn, "https_proxy": proxyStandIn,
-		"NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
-	}
-	envJSON, _ := json.Marshal(env)
-	if err := m.Lima.Edit(ctx, name,
-		".propagateProxyEnv = false", ".env = "+string(envJSON),
-		// Names resolve in the proxy. Lima's own resolver for the VM would
-		// have its host process listen on this machine and ask its DNS:
-		// the macOS sandbox refuses both, and Lima does not start without
-		// them.
-		".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`,
-		// No port of the VM is published on this machine: Lima forwards
-		// the ports a guest listens on by itself otherwise. Its socket
-		// forwards (Docker's) stay.
-		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
-	); err != nil {
-		return err
-	}
-	if err := m.Lima.replaceInConfig(name, proxyStandIn, guestURL); err != nil {
-		return err
-	}
-
 	_ = os.Remove(filepath.Join(dir, "started"))
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
 		return err
 	}
-	if err := writePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
+	if err := WritePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
 		return err
 	}
 	fail := func(err error) error {
 		// Whatever went wrong, no VM is left running half confined.
-		_ = m.Lima.Stop(context.WithoutCancel(ctx), name)
+		_ = m.Driver.Stop(context.WithoutCancel(ctx), name)
 		_ = daemon.Signal(proxyPID, 15)
 		return err
 	}
-	if err := m.Lima.startUnder(ctx, name, held.wrap, held.env); err != nil {
+	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir}
+	facts, err := m.Driver.Start(ctx, inst, &hold)
+	if err != nil {
 		return fail(err)
 	}
-	pid, err := os.ReadFile(filepath.Join(m.Lima.Dir(name), "ha.pid"))
+	// The proxy as the VM names it, password included.
+	guestURL := hold.URLFor(facts.ProxyInVM)
+	pid, err := os.ReadFile(m.Driver.PIDFile(name))
 	if err != nil {
-		return fail(fmt.Errorf("the VM %s started and Lima's host process cannot be named: %w", name, err))
+		return fail(fmt.Errorf("the VM %s started and its host process cannot be named: %w", name, err))
 	}
-	if err := writePrivate(filepath.Join(dir, "started"), pid); err != nil {
+	if err := WritePrivate(filepath.Join(dir, "started"), pid); err != nil {
 		return fail(err)
 	}
 	transparent, err := m.setupTransparent(ctx, name, guestURL)
@@ -297,13 +236,6 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	}
 	return nil
 }
-
-// ignoreGuestPorts are Lima port-forward rules that forward no TCP or UDP
-// port of the guest, on any of its addresses.
-const ignoreGuestPorts = `[` +
-	`{"guestIP":"127.0.0.1","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
-	`{"guestIP":"0.0.0.0","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
-	`{"guestIP":"::","guestPortRange":[1,65535],"proto":"any","ignore":true}]`
 
 // StartProxy starts a proxy whose files were written (WriteProxy),
 // detached, and returns its pid once it listens with its child confined.
@@ -420,11 +352,11 @@ const transparentScript = "/usr/local/lib/ateam/transparent.sh"
 // socat, nft), made before ateam installed them. Tools in it must be told
 // the proxy.
 func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) (bool, error) {
-	if _, err := m.Lima.Shell(ctx, name, bytes.NewReader(guest.Transparent), "sudo", "sh", "-c",
+	if _, err := m.Driver.Exec(ctx, name, bytes.NewReader(guest.Transparent), "sudo", "sh", "-c",
 		"mkdir -p "+filepath.Dir(transparentScript)+" && cat > "+transparentScript); err != nil {
 		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
 	}
-	out, err := m.Lima.Shell(ctx, name, strings.NewReader(guestURL+"\n"), "sudo", "sh", "-c",
+	out, err := m.Driver.Exec(ctx, name, strings.NewReader(guestURL+"\n"), "sudo", "sh", "-c",
 		"bash "+transparentScript+" setup "+proxy.SentinelAddr+" "+proxy.TransparentHost+
 			`; rc=$?; if [ "$rc" = 3 ]; then echo no-programs; exit 0; fi; exit "$rc"`)
 	if err != nil {
@@ -434,7 +366,7 @@ func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) 
 }
 
 // setupGuest tells Docker's daemon in the VM its proxy: it reads no
-// /etc/environment, where Lima put the VM's own. A VM without Docker is
+// /etc/environment, where its driver put the VM's own. A VM without Docker is
 // left as it is.
 func (m *Machines) setupGuest(ctx context.Context, name, guestURL string) error {
 	dropIn := "[Service]\nEnvironment=HTTP_PROXY=" + guestURL + " HTTPS_PROXY=" + guestURL + " NO_PROXY=localhost,127.0.0.1\n"
@@ -444,7 +376,7 @@ cat > /etc/systemd/system/docker.service.d/ateam-proxy.conf
 systemctl daemon-reload
 systemctl restart docker
 echo has-docker`
-	out, err := m.Lima.Shell(ctx, name, strings.NewReader(dropIn), "sudo", "sh", "-c", script)
+	out, err := m.Driver.Exec(ctx, name, strings.NewReader(dropIn), "sudo", "sh", "-c", script)
 	if err != nil {
 		return fmt.Errorf("telling Docker in the VM %s its proxy: %w", name, err)
 	}
@@ -458,8 +390,8 @@ echo has-docker`
 	if wait == nil {
 		wait = waitDockerAnswers
 	}
-	if err := wait(ctx, m.Lima.DockerSocket(name)); err != nil {
-		return fmt.Errorf("the Docker of the VM %s does not answer on %s: %w", name, m.Lima.DockerSocket(name), err)
+	if err := wait(ctx, m.Driver.DockerSocket(name)); err != nil {
+		return fmt.Errorf("the Docker of the VM %s does not answer on %s: %w", name, m.Driver.DockerSocket(name), err)
 	}
 	return nil
 }
@@ -518,7 +450,7 @@ func (m *Machines) writeDockerConfig(name, guestURL string, transparent bool) er
 		}}
 	}
 	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := writePrivate(filepath.Join(dir, "config.json"), append(data, '\n')); err != nil {
+	if err := WritePrivate(filepath.Join(dir, "config.json"), append(data, '\n')); err != nil {
 		return err
 	}
 	if m.UserDockerPlugins == "" {
@@ -532,12 +464,8 @@ func (m *Machines) writeDockerConfig(name, guestURL string, transparent bool) er
 	return os.Symlink(m.UserDockerPlugins, link)
 }
 
-// proxyStandIn is written where the VM's proxy URL goes while limactl
-// edits a VM's config, and replaced by the URL in the file after.
-const proxyStandIn = "http://ateam:stand-in@proxy.invalid:3128"
-
 // guestProxyEnv starts a shell command run in a VM: it gives the command
-// the proxy variables the VM was told (Lima writes them to
+// the proxy variables the VM was told (its driver writes them to
 // /etc/environment), when the session did not have them already.
 const guestProxyEnv = `[ -n "${HTTP_PROXY:-}" ] || { set -a; . /etc/environment; set +a; }; `
 
@@ -549,15 +477,13 @@ const SelfCheckHost = "ateam-self-check.invalid"
 // connection that skips the proxy fails, and the proxy answers and
 // refuses a host that is on no list.
 func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool) error {
-	if m.goos() == "linux" {
-		if err := m.checkQEMURestricted(name); err != nil {
-			return fmt.Errorf("%w. It was stopped", err)
-		}
+	if err := m.Driver.CheckHeld(ctx, name); err != nil {
+		return fmt.Errorf("%w. It was stopped", err)
 	}
 	// By number: a connection that names no host cannot be the proxy's.
 	// And by a name on no list: with transparent mode a name does reach
 	// the proxy, which must refuse this one (-f: a refusal is a failure).
-	direct, err := m.Lima.Shell(ctx, name, nil, "sh", "-c",
+	direct, err := m.Driver.Exec(ctx, name, nil, "sh", "-c",
 		`if curl -sf -m 5 --noproxy '*' -o /dev/null http://1.1.1.1/ || curl -sf -m 5 --noproxy '*' -o /dev/null http://`+SelfCheckHost+`/; then echo REACHED; else echo held; fi`)
 	if err != nil {
 		return fmt.Errorf("checking the VM %s is confined: %w", name, err)
@@ -567,7 +493,7 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 	}
 	// The proxy as the VM itself was told it: its URL is not written on
 	// a command line of this machine.
-	code, err := m.Lima.Shell(ctx, name, nil, "sh", "-c", guestProxyEnv+
+	code, err := m.Driver.Exec(ctx, name, nil, "sh", "-c", guestProxyEnv+
 		`curl -s -m 8 -o /dev/null -w '%{http_code}' -x "$HTTP_PROXY" http://`+SelfCheckHost+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("the VM %s does not reach its proxy as expected (got %q, want 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), errors.Join(err))
@@ -580,7 +506,7 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 	// VM's resolver answers ".invalid" itself, with no server asked).
 	// And a connection to that address is carried to the proxy, which
 	// refuses the host it names: the same 403, for a tool told no proxy.
-	code, err = m.Lima.Shell(ctx, name, nil, "sh", "-c",
+	code, err = m.Driver.Exec(ctx, name, nil, "sh", "-c",
 		`a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
 			`[ "$a" = `+proxy.SentinelAddr+` ] || { echo "names resolve to '$a'"; exit 0; }; `+
 			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
@@ -598,7 +524,7 @@ const transparentCheckName = "resolve-check.ateam.example.com"
 // Stop stops a VM; its proxy ends with it. A VM that does not run is left
 // as it is.
 func (m *Machines) Stop(ctx context.Context, name string) error {
-	inst, found, err := m.Lima.Find(ctx, name)
+	inst, found, err := m.Find(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -606,9 +532,9 @@ func (m *Machines) Stop(ctx context.Context, name string) error {
 		return fmt.Errorf("no VM named %q (ateam vm ls)", name)
 	}
 	if inst.Status != "Stopped" {
-		err = m.Lima.Stop(ctx, name)
+		err = m.Driver.Stop(ctx, name)
 	}
-	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
+	if pid, perr := ReadPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
 	m.stopKeeper(name)
@@ -622,22 +548,23 @@ func (m *Machines) SetMounts(ctx context.Context, name string, mounts []Mount) e
 	if err := m.Stop(ctx, name); err != nil {
 		return err
 	}
-	return m.Lima.SetMounts(ctx, name, mounts)
+	return m.Driver.SetMounts(ctx, name, mounts)
 }
 
 // Remove removes a VM, its disk and what ateam kept for it.
 func (m *Machines) Remove(ctx context.Context, name string) error {
-	if pid, perr := readPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
+	if pid, perr := ReadPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
 	m.stopKeeper(name)
-	if err := m.Lima.Delete(ctx, name); err != nil {
+	if err := m.Driver.Delete(ctx, name); err != nil {
 		return err
 	}
 	return os.RemoveAll(m.dir(name))
 }
 
-func readPID(path string) (int, error) {
+// ReadPID reads a file that holds a process's number.
+func ReadPID(path string) (int, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err

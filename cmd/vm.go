@@ -18,6 +18,7 @@ import (
 
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/vm"
+	"github.com/ateam/internal/vm/lima"
 	"github.com/ateam/internal/vmproxy/proxy"
 	"github.com/spf13/cobra"
 )
@@ -37,15 +38,16 @@ The VMs run on Lima (limactl), in a Lima home of ateam's own
 (~/.ateam/lima), apart from your own Lima and Colima VMs.`,
 }
 
-// vmLima is the Lima home of ateam's VMs. limactl's own progress, some
-// forty lines a start, is shown only when asked for: a failure carries
-// its last lines either way.
-func vmLima() *vm.Lima {
-	lima := &vm.Lima{Home: filepath.Join(homeDirFlag(), "lima")}
+// vmDriver is the VM technology of ateam's VMs: Lima, in a Lima home of
+// ateam's own, with self as the ateam executable. limactl's own progress,
+// some forty lines a start, is shown only when asked for: a failure
+// carries its last lines either way.
+func vmDriver(self string) vm.Driver {
+	driver := &lima.Driver{Home: filepath.Join(homeDirFlag(), "lima"), Self: self}
 	if vmVerbose {
-		lima.Out = os.Stderr
+		driver.Out = os.Stderr
 	}
-	return lima
+	return driver
 }
 
 var vmVerbose bool
@@ -59,14 +61,14 @@ var (
 	vmUpOpen    bool
 )
 
-// vmMachines runs ateam's VMs: Lima's home, ateam's own state beside it,
+// vmMachines runs ateam's VMs: their driver, ateam's own state beside it,
 // and this executable for their proxies.
 func vmMachines() (*vm.Machines, error) {
 	self, err := ownExecutable()
 	if err != nil {
 		return nil, err
 	}
-	m := &vm.Machines{Lima: vmLima(), State: filepath.Join(homeDirFlag(), "state", "vm"), Self: self}
+	m := &vm.Machines{Driver: vmDriver(self), State: filepath.Join(homeDirFlag(), "state", "vm"), Self: self}
 	if home, err := os.UserHomeDir(); err == nil {
 		if plugins := filepath.Join(home, ".docker", "cli-plugins"); dirExists(plugins) {
 			m.UserDockerPlugins = plugins
@@ -131,7 +133,7 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--image names a vm block and --from a VM: give one")
 		}
 		// The image is looked for, and built, only for a VM to make.
-		if _, found, err := machines.Lima.Find(cmd.Context(), args[0]); err != nil {
+		if _, found, err := machines.Find(cmd.Context(), args[0]); err != nil {
 			return err
 		} else if !found {
 			if vmUpFrom, err = buildVMImage(cmd, machines, vmUpImage); err != nil {
@@ -202,7 +204,7 @@ built again under another name; the old one stays until ` + "`ateam vm rm`" + `.
 		if err != nil {
 			return err
 		}
-		if err := machines.Lima.Check(cmd.Context(), ""); err != nil {
+		if err := machines.Driver.Check(cmd.Context(), ""); err != nil {
 			return err
 		}
 		image, err := buildVMImage(cmd, machines, args[0])
@@ -233,7 +235,7 @@ var vmProxyDaemonCmd = &cobra.Command{
 // to its proxy. It becomes QEMU; a command line it does not know how to
 // restrict is refused.
 var vmQEMUCmd = &cobra.Command{
-	Use:                vm.QEMUCommand + " QEMU PROXY_ADDR [QEMU's arguments]",
+	Use:                lima.QEMUCommand + " QEMU PROXY_ADDR [QEMU's arguments]",
 	Short:              "Run QEMU with a VM's network held to its proxy (started by Lima)",
 	Hidden:             true,
 	DisableFlagParsing: true,
@@ -245,7 +247,7 @@ var vmQEMUCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		restricted, err := vm.QEMUExec(self, args[1], args[2:])
+		restricted, err := lima.QEMUExec(self, args[1], args[2:])
 		if err != nil {
 			return fmt.Errorf("QEMU is not started: %w", err)
 		}
@@ -256,13 +258,13 @@ var vmQEMUCmd = &cobra.Command{
 // vmPipeCmd carries one connection of a VM to its proxy: QEMU runs it
 // for each, with the connection as its input and output.
 var vmPipeCmd = &cobra.Command{
-	Use:    vm.PipeCommand + " PROXY_ADDR",
+	Use:    lima.PipeCommand + " PROXY_ADDR",
 	Short:  "Carry a VM's connection to its proxy (started by QEMU)",
 	Hidden: true,
 	Args:   cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Its error output is the VM's connection too: nothing is said.
-		if err := vm.Pipe(cmd.Context(), args[0], os.Stdin, os.Stdout); err != nil {
+		if err := lima.Pipe(cmd.Context(), args[0], os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
 		return nil
@@ -296,11 +298,12 @@ var vmLsCmd = &cobra.Command{
 	Short: "List the VMs",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		lima := vmLima()
-		if err := lima.Check(cmd.Context(), ""); err != nil {
+		// Listing starts nothing: the driver needs no ateam executable.
+		driver := vmDriver("")
+		if err := driver.Check(cmd.Context(), ""); err != nil {
 			return err
 		}
-		list, err := lima.List(cmd.Context())
+		list, err := driver.List(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -387,7 +390,7 @@ lists what would go.`,
 				current[image] = true
 			}
 		}
-		list, err := machines.Lima.List(cmd.Context())
+		list, err := machines.Driver.List(cmd.Context())
 		if err != nil {
 			return err
 		}

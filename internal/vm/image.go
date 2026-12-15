@@ -97,7 +97,7 @@ func (m *Machines) BuildImage(ctx context.Context, chain []ImageLayer, say func(
 		if err := CheckName(name); err != nil {
 			return "", err
 		}
-		inst, found, err := m.Lima.Find(ctx, name)
+		inst, found, err := m.Find(ctx, name)
 		if err != nil {
 			return "", err
 		}
@@ -118,27 +118,20 @@ func (m *Machines) BuildImage(ctx context.Context, chain []ImageLayer, say func(
 			parent = names[i-1]
 		}
 		if err := m.buildLayer(ctx, name, parent, layer, hosts, say); err != nil {
-			return "", fmt.Errorf("building the image %s (vm %q): %w\nThe VM is kept as it failed, stopped, and is made again at the next build (LIMA_HOME=%s limactl shell %s, after a start, to look)", name, layer.Name, err, m.Lima.Home, name)
+			return "", fmt.Errorf("building the image %s (vm %q): %w\nThe VM is kept as it failed, stopped, and is made again at the next build (%s, after a start, to look)", name, layer.Name, err, m.Driver.LookCommand(name))
 		}
 	}
 	return names[len(names)-1], nil
 }
 
 func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer ImageLayer, hosts []string, say func(string)) error {
-	port, err := freePort()
-	if err != nil {
-		return err
-	}
 	if parent == "" {
-		say(fmt.Sprintf("image %s: creating it from Lima's template %s (its disk image is downloaded once)", name, layer.Template))
-		err = m.Lima.Create(ctx, name, layer, port)
+		say(fmt.Sprintf("image %s: creating it from the template %s (its disk image is downloaded once)", name, layer.Template))
 	} else {
 		say(fmt.Sprintf("image %s: cloning %s", name, parent))
-		if err = m.Lima.Clone(ctx, parent, name, nil, port); err == nil {
-			err = m.Lima.Edit(ctx, name, fmt.Sprintf(".cpus = %d", layer.CPUs), fmt.Sprintf(`.memory = "%dGiB"`, layer.Memory))
-		}
 	}
-	if err != nil {
+	def := BaseDefinition{From: parent, Template: layer.Template, CPUs: layer.CPUs, Memory: layer.Memory, Disk: layer.Disk}
+	if err := m.Driver.CreateBase(ctx, name, def); err != nil {
 		return err
 	}
 	say(fmt.Sprintf("image %s: starting it, its network held to %d build host(s)", name, len(hosts)))
@@ -152,7 +145,7 @@ func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer Im
 		// script reads the VM's proxy where the VM was told it. Its
 		// output goes beside its errors: shown when asked for, and the
 		// end of it in the error when it fails.
-		_, err := m.Lima.Shell(ctx, name, bytes.NewReader(s.Content), "sudo", "sh", "-c",
+		_, err := m.Driver.Exec(ctx, name, bytes.NewReader(s.Content), "sudo", "sh", "-c",
 			"set -a; . /etc/environment; set +a; exec sh -s >&2")
 		if err != nil {
 			_ = stop()
@@ -162,7 +155,7 @@ func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer Im
 	if err := stop(); err != nil {
 		return err
 	}
-	return writePrivate(m.builtFile(name), []byte(name+"\n"))
+	return WritePrivate(m.builtFile(name), []byte(name+"\n"))
 }
 
 // blockedHint says what a build was refused, when it was: the usual

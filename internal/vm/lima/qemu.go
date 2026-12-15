@@ -1,4 +1,4 @@
-package vm
+package lima
 
 import (
 	"context"
@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ateam/internal/vm"
 )
 
 // On Linux a VM runs on QEMU, whose own user network is what holds it:
@@ -118,7 +120,7 @@ func qemuArch(arch string) string {
 // writeQEMUWrapper writes the program Lima starts QEMU through for the
 // VM in dir, whose proxy listens on proxyAddr, and returns the variable
 // that names it to Lima, NAME=VALUE.
-func (m *Machines) writeQEMUWrapper(dir, arch, proxyAddr string) (string, error) {
+func (l *Driver) writeQEMUWrapper(dir, arch, proxyAddr string) (string, error) {
 	arch = qemuArch(arch)
 	variable := "QEMU_SYSTEM_" + strings.ToUpper(arch)
 	// The user's own choice of QEMU stays the one that runs.
@@ -134,13 +136,13 @@ func (m *Machines) writeQEMUWrapper(dir, arch, proxyAddr string) (string, error)
 		return "", err
 	}
 	wrapper := filepath.Join(dir, "qemu")
-	for _, p := range []string{m.Self, real, wrapper} {
+	for _, p := range []string{l.Self, real, wrapper} {
 		if !plainPath.MatchString(p) {
 			return "", fmt.Errorf("the path %q has a character QEMU's command line does not take as it is (a space, a quote...): ateam cannot restrict the VM's network through it", p)
 		}
 	}
 	script := "#!/bin/sh\n# Written by ateam at each start of this VM: QEMU with its network held to the VM's proxy.\n" +
-		"exec " + m.Self + " " + QEMUCommand + " " + real + " " + proxyAddr + ` "$@"` + "\n"
+		"exec " + l.Self + " " + QEMUCommand + " " + real + " " + proxyAddr + ` "$@"` + "\n"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -198,12 +200,12 @@ func Pipe(ctx context.Context, addr string, in io.Reader, out io.Writer) error {
 
 // checkQEMURestricted shows that the QEMU of a running VM was started
 // with its network restricted: its command line, as the system has it.
-func (m *Machines) checkQEMURestricted(name string) error {
-	pid, err := readPID(filepath.Join(m.Lima.Dir(name), "qemu.pid"))
+func (l *Driver) checkQEMURestricted(name string) error {
+	pid, err := vm.ReadPID(filepath.Join(l.dir(name), "qemu.pid"))
 	if err != nil {
 		return fmt.Errorf("the QEMU of the VM %s cannot be named: %w", name, err)
 	}
-	read := m.processArgs
+	read := l.processArgs
 	if read == nil {
 		read = procArgs
 	}

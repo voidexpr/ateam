@@ -19,34 +19,34 @@ import (
 	"github.com/ateam/internal/vmproxy/proxy"
 )
 
-// sandboxExec is macOS's sandbox-exec, by its full path: never one found
+// SandboxExec is macOS's sandbox-exec, by its full path: never one found
 // on PATH.
-const sandboxExec = "/usr/bin/sandbox-exec"
+const SandboxExec = "/usr/bin/sandbox-exec"
 
 // ProxyChildSandbox is the command that starts a proxy's child confined
 // to what it needs, for proxy.IO.Seatbelt: sandbox-exec and the child's
 // profile, given as an argument, so it is never a file on disk. The error
 // is fs.ErrNotExist when sandbox-exec is not there.
 func ProxyChildSandbox(n proxy.ChildNeeds) ([]string, error) {
-	if _, err := os.Stat(sandboxExec); err != nil {
+	if _, err := os.Stat(SandboxExec); err != nil {
 		return nil, err
 	}
 	p, err := childProfile(n)
 	if err != nil {
 		return nil, err
 	}
-	return []string{sandboxExec, "-p", p}, nil
+	return []string{SandboxExec, "-p", p}, nil
 }
 
-// sbString quotes s as a Seatbelt string: backslashes and double quotes
+// SeatbeltString quotes s as a Seatbelt string: backslashes and double quotes
 // escaped, so s cannot end the string.
-func sbString(s string) string {
+func SeatbeltString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// physical returns path with its symlinks resolved, as far as it exists:
+// Physical returns path with its symlinks resolved, as far as it exists:
 // Seatbelt sees real paths.
-func physical(path string) string {
+func Physical(path string) string {
 	rest := ""
 	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
@@ -110,7 +110,7 @@ func linksOf(p string) []string {
 // fork, no exec but its own start, no signal but to itself, no look at
 // another process. dyld-support.sb is the system's own rules for starting
 // a program. Its folders take regular files alone.
-var childTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb": sbString}).Parse(`(version 1)
+var childTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb": SeatbeltString}).Parse(`(version 1)
 (deny default)
 (import "dyld-support.sb")
 (allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System/Library"))
@@ -152,7 +152,7 @@ func childProfile(n proxy.ChildNeeds) (string, error) {
 		return "", err
 	}
 	for _, d := range n.Folders {
-		r := physical(d)
+		r := Physical(d)
 		if err := checkChildPath(d, r); err != nil {
 			return "", err
 		}
@@ -165,7 +165,7 @@ func childProfile(n proxy.ChildNeeds) (string, error) {
 			return "", err
 		}
 		data.Files = append(data.Files, pp)
-		if r := physical(f); r != pp {
+		if r := Physical(f); r != pp {
 			data.Files = append(data.Files, r) // a link's target, which a stat that follows it reads
 		}
 		data.Links = append(data.Links, linksOf(f)...)
