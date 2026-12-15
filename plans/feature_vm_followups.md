@@ -24,11 +24,154 @@ ateam's proxy.
 |---|---|---|
 | I1 | **A check of `.ateam` around a sandboxed command**, on the model of the git check: what `.ateam` is (folder or link, inode, target) and the content of the configuration in it, compared after the command; a change is said, with a copy. Not the database nor the logs | Section 4, "A check to add" |
 | I2 | **One proxy that does HTTP and SOCKS**, for the sandbox and for a VM; fence's own proxy gone, not kept as a pass-through. A SOCKS listener in ateam's proxy with fence's feature set if it ports cheaply; a way for fence to use a proxy it does not start | Section 4, row 4 and R3.7 |
+| I4 | **The simpler VM design**: drivers in Go, `create_template` and `clone_image`, a base image rebuilt when its definition changes, `ateam vm rebuild`, names optional in a folder, `ateam proxy run`, a VM kept running by default | "The simpler VM design", below |
 | I3 | **Document ssh through the proxy**: `GIT_SSH_COMMAND` with a `ProxyCommand` for git, a `ProxyCommand` for plain ssh. The ssh agent that shows only allowed keys comes later | Section 4, answer 4; `VM_DOCKER_PROXY_DESIGN.md`, section 10 |
 
 Decided and done as documentation only: what a VM opens again inside a
 mount (ISOLATION.md). Optional, not planned: `.ateam` outside the
 project behind a link; file rules around Lima with reverse-sshfs.
+
+### The simpler VM design (decided with the owner, 2026-12-14; not built)
+
+The answer to "can the VM design be made simpler, as `container {}`
+was". It replaces ateam's own recipe language (`from`, `provision`, the
+chain of images and their keys, the script runner).
+
+**A driver per VM technology, in Go, linked into ateam.** No shell hook
+and no JSON contract: more robust.
+
+- The driver: make the VM exist with its mounts (create or clone), start
+  it with its network held (through ateam's proxy, or by the
+  technology's own means), run a command in it, stop it, remove it, and
+  say where its Docker socket is and how it sees the host.
+- ateam's core, the same for every driver: the proxy; the root setup
+  when a VM comes up (the forwarder, Docker's proxy), a Go function that
+  runs commands in the VM through the driver; the start check; idle
+  stop and leases; the launch's wiring (`DOCKER_HOST`, start on use).
+- The Lima driver is today's code moved behind that interface.
+- Docker is not a driver: the Lima driver with a template ateam ships.
+
+**A `vm` block, for the Lima driver:**
+
+```hcl
+vm "docker" {
+  driver        = "lima"
+  idle_stop     = "30m"
+  build_domains = ["archive.ubuntu.com", "download.docker.com"]
+
+  # Lima's own format. ateam adds the mounts and the network settings
+  # itself, in each VM cloned from this.
+  create_template = <<-EOF
+    base: template:_images/ubuntu-lts
+    cpus: 2
+    memory: 4GiB
+    provision:
+    - mode: system
+      script: |
+        ...
+  EOF
+}
+
+vm "my-tools" {
+  driver      = "lima"
+  clone_image = "tools-reference"   # a stopped VM made outside ateam
+}
+```
+
+- **`create_template`** (optional): a fragment of a Lima template, as
+  text in `ateam.hcl`, where it is read in an audit. ateam makes a base
+  image from it when there is none: created, started once with its
+  network held to `build_domains`, Lima running the template's own
+  scripts, stopped. Sizes are the template's.
+- **`build_domains`**: the hosts reachable while that base image is
+  built, and only then.
+- **`clone_image`** (instead): the name of a stopped VM in ateam's Lima
+  home, made by the owner by any means. It gives a VM built outside
+  ateam to a sandbox. Nothing is built, so no `build_domains`.
+- **Every VM a launch uses is a clone**, of the base image or of
+  `clone_image`. Mounts and network settings go in the clone alone.
+- **A changed definition is seen** (a hash of the template and of the
+  build hosts): a new base image is built at the next use, and the
+  block's former base image is removed (a clone has its own disk).
+- **A VM that exists is kept** when the definition changes: speed, and
+  no loss of data (Docker's images, cache and volumes are in it). ateam
+  says it is from an older definition, and `ateam vm rm NAME` gets the
+  new one.
+- **`ateam vm rebuild VM`** builds the base image again with no change
+  of definition (system updates).
+- Not offered: a free `limactl` command line for the creation. The
+  template says as much and is read in one place.
+- Lima's own scripts run at each boot: they must leave when their work
+  is done. After the first boot the network is the profile's.
+- A VM given by `clone_image` may lack the three programs of
+  transparent mode; ateam then tells containers the proxy the old way.
+  A change of the VM that `clone_image` names is not seen.
+
+**A VM keeps running by default.** `idle_stop` is "never" unless a
+block sets a duration; the keeper runs only then. A launch that ends
+never stops its VM. A VM stops by `ateam vm stop`, or by its keeper
+after `idle_stop` with no launch using it and nothing let through its
+proxy. A place's command, or `ateam-vm-up`, starts it again.
+
+**No name needed in a folder.** In every `ateam vm` command the name is
+optional:
+
+| Typed in `foobar/` | Means |
+|---|---|
+| `ateam vm stop` | the VMs of this folder |
+| `ateam vm stop docker` | this folder's VM of the block `docker` |
+| `ateam vm stop foobar-1a2b3c-docker` | that VM, from anywhere |
+| `ateam vm stop --all` | the VMs of every folder |
+
+The same for `up`, `rm`, `log`, `rebuild`. `ateam vm ls` lists this
+folder's VMs first and marks them.
+
+**Commands.**
+
+| Command | State |
+|---|---|
+| `ateam vm up`, `stop`, `rm`, `ls`, `log` | kept |
+| `ateam vm rebuild VM` | new: builds a base image again, also ahead of its first use |
+| `ateam vm build` | dropped: a base image is built at its first use, and `rebuild` builds ahead |
+| `ateam vm prune` | dropped: a block's former base image is removed when the new one is built; `ateam vm rm NAME` for the rest |
+| `ateam vm proxy` | moved to **`ateam proxy run`**, beside `ateam proxy logs`: one proxy alone, in the foreground, to try a list of hosts. It is not a VM's |
+
+**What a driver must do to hold a VM's network, written in the
+interface.** A VM reaches one thing, the port of its proxy, by a rule on
+the host that root in the VM cannot change. The driver's documentation
+must say how its technology does it, as the Lima driver does:
+
+- macOS: Lima's own start command, run under a profile file ateam
+  writes for the VM. Everything allowed, the network closed but the
+  VM's ssh port, the sockets of its Lima folder and its proxy's port:
+
+  ```
+  /usr/bin/sandbox-exec -f ~/.ateam/state/vm/NAME/sandbox.sb \
+    limactl start --tty=false --timeout 5m NAME
+  ```
+
+- Linux: Lima's own start command, with one variable that names a
+  program of ateam's to start QEMU through:
+
+  ```
+  QEMU_SYSTEM_X86_64=~/.ateam/state/vm/NAME/qemu \
+    limactl start --tty=false --timeout 5m NAME
+  ```
+
+  That program is two lines, written at each start
+  (`exec ATEAM _vm-qemu /usr/bin/qemu-system-x86_64 127.0.0.1:PORT "$@"`).
+  It adds to the one network argument Lima writes for QEMU
+  `restrict=on` (the VM cut off from everything) and
+  `guestfwd=tcp:192.168.5.4:3128-cmd:ATEAM _vm-pipe 127.0.0.1:PORT`
+  (one address in the VM that leads to its proxy), then becomes QEMU.
+  A network shape it does not know is refused: QEMU is not started.
+  Network only: neither does anything about files.
+
+- Whatever the driver, ateam's core checks it from inside the VM at
+  each start (a connection by number fails, a host on no list is
+  refused by the proxy) and stops a VM that fails.
+
+Settled for this design: `mounts` and `domains` stay in the profile.
 
 The owner's priorities, in order:
 
