@@ -1,0 +1,234 @@
+# Implementation plan: the simpler VM design and one proxy
+
+Written 2026-12-14 at commit 991074c. **What to build, in what order,
+and how to know each step is done.** The decisions and their reasons
+are in `plans/feature_vm_followups.md` (section 0: "Decided, to
+implement", "The simpler VM design", "SOCKS: the rules decided") and in
+`VM_DOCKER_PROXY_DESIGN.md`. This file does not repeat the reasons.
+
+Where the code is today: DEV.md, "VMs: where the pieces are".
+
+## Rules for whoever builds this
+
+- Never commit without the owner saying so. `make run-ci` before each
+  commit. No `git -C`, no worktree, no `$()` in a commit message.
+- The agent's own sandbox cannot start a VM or a nested sandbox. Real
+  runs are the owner's: give ONE command. `make test-vm` is the real
+  test (macOS, and Linux on `meerdog` after a push).
+- `internal/vmproxy/` is DevVM's code, copied by
+  `scripts/sync-devvm-proxy.sh`: never edited by hand.
+- No secret on a command line, ever. No secret in a file another
+  project's sandbox can read.
+- Each step below leaves the tree building, `make run-ci` passing, and
+  the behaviour of the steps before it intact.
+- The owner works in this repository too. Before a step, look at
+  `git status` and `git log`: a change that is not this work's is the
+  owner's, and is left alone. `make test` now runs with `-short`
+  (820c9f0): see CLAUDE.md for which target runs what.
+
+## The three work packages
+
+| | What | Depends on | Size |
+|---|---|---|---|
+| A | The VM refactoring (I4) | nothing | large, six steps |
+| B | One proxy with HTTP and SOCKS, fence's own gone (I2) | nothing; joined with A at the end | medium |
+| D | After A and B: `ateam vm exec`, the skill that tells the agent; ssh documented (I3) | A, B | small |
+
+**Not in this work (owner, 2026-12-14): any protection of `.ateam`.**
+The check of `.ateam` around a command (I1) is put off: handling it
+properly needs deeper changes, the important state moved out of that
+folder so that it cannot be tampered with. For now it is accepted and
+documented: a VM that mounts the project mounts its `.ateam` too, which
+goes around the sandbox's rules because a VM's mounts are cruder, so an
+agent can tamper with its own project's state. What limits it: the
+profile an agent is started with is usually kept outside the project,
+so that part is safe; and between the agent's sandbox and the VM's
+listed mounts, it reaches nothing else. ISOLATION.md says so already;
+step A6 makes that text say it in these words.
+
+A and B touch different files and can be built side by side:
+
+- A: `internal/vm/`, `internal/runtime/vm.go`, `cmd/vm.go`,
+  `cmd/vm_launch.go`, `defaults/`.
+- B: a new package for the SOCKS side, `cmd/sandbox_proxy.go`,
+  `cmd/sandbox_fence.go`, the fence fork.
+
+## A. The VM refactoring
+
+### A1. A driver interface, and Lima behind it (no change of behaviour)
+
+- `internal/vm/driver.go`: the interface, with its contract in comments,
+  **including what a driver must do to hold a VM's network and the two
+  command lines the Lima driver runs for it** (follow-ups, "What a
+  driver must do to hold a VM's network").
+
+  ```go
+  type Driver interface {
+      Name() string
+      Check(ctx context.Context, name string) error          // the tool is there, new enough
+      List(ctx context.Context) ([]Instance, error)
+      CreateBase(ctx context.Context, name string, def BaseDefinition) error
+      Clone(ctx context.Context, from, to string, mounts []Mount) error
+      SetMounts(ctx context.Context, name string, mounts []Mount) error
+      // Start starts a stopped VM with its network held to the proxy on
+      // hold.ProxyPort of this machine, and says how the VM names things.
+      Start(ctx context.Context, name string, hold Hold) (Facts, error)
+      Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
+      Stop(ctx context.Context, name string) error
+      Delete(ctx context.Context, name string) error
+  }
+  type Hold struct { ProxyPort int; StateDir string; ProxyURLStandIn string }
+  type Facts struct { ProxyInVM string; DockerSocket string; StartedID string }
+  ```
+
+- `internal/vm/lima/`: today's `lima.go`, `up.go`, `qemu.go`,
+  `confine.go` moved there and made to fit. What is Lima's moves with
+  them: the stand-in of the proxy URL replaced in `lima.yaml`, the
+  `hostResolver`, `dns` and `portForwards` edits, the ssh port, the
+  `sock` folder's `chmod`, `ha.pid` as the identity of a start.
+- `internal/vm/machines.go` keeps what is common: the proxy, the root
+  setup through `Exec` (transparent mode, Docker's proxy), the start
+  check, stop, remove, the keeper. It holds a `Driver`, not a `*Lima`.
+- Tests: `fakeLima` becomes a fake `Driver`. The tests of Lima's own
+  command lines stay with the Lima driver.
+- Done when: `make run-ci` passes and `make test-vm` passes unchanged on
+  macOS and Linux.
+
+### A2. The new `vm` block and the profile's `vm` block
+
+- `internal/runtime/vm.go`, top-level block: `driver` (default
+  `"lima"`), `create_template` or `clone_image` (one of the two),
+  `build_domains`, `idle_stop` (default `"never"`),
+  `export_docker_socket`, `mounts`, `domains`, `deny_domains`. Gone:
+  `template`, `from`, `provision`, `cpus`, `memory`, `disk` (sizes are
+  the template's).
+- Profile: a block `vm "NAME" { mounts, domains, deny_domains }`. Lists
+  add up across `use` and on top of the definition's. Gone: the profile
+  attributes `vm` and `mounts`. A config that still has them gets an
+  error that says what to write instead.
+- A VM's hosts are its blocks' `domains`, not the profile's.
+- `defaults/ateam.hcl`: `vm "docker"` with a `create_template` (Lima's
+  format, as text) that does what `vm/base.sh` and `vm/docker.sh` do
+  today, each part leaving at once when its work is done (Lima runs it
+  at every boot); `export_docker_socket = true`; Docker Hub's three
+  hosts. Without `sshfs`. Profiles: `capability/docker` (`vm "docker"
+  {}`, no mount), `capability/docker-host-danger` (today's
+  `tools/docker`). `tools/docker` and `tools/docker-vm` go. `sandbox`
+  and `dev/...` keep their names.
+- Done when: the config tests cover the block, its errors, the adding up
+  of lists, and the built-in definitions load.
+
+### A3. One base image a block, rebuilt when its definition changes
+
+- `internal/vm/image.go`: the key is a hash of the driver's name, the
+  template text and the build hosts. The base image is `img-BLOCK-KEY8`.
+- Build: `Driver.CreateBase` from the template (Lima: the text written
+  to a file, `limactl create --mount-none --containerd=none FILE`, then
+  ateam's own edits), one confined start with `build_domains` (Lima runs
+  the template's scripts and returns when they are done), stop, the
+  `built` mark. The block's former base image is removed.
+- `clone_image`: no build; the source is the named stopped VM.
+- A VM records the image it was cloned from. When the block's image is
+  another now, the launch says so once and keeps the VM
+  (`ateam vm rm NAME` to get the new one).
+- `ateam vm rebuild [VM]`: the base image built again.
+- Gone: the chain, the keys by layer, ateam's script runner,
+  `defaults/vm/*.sh`.
+- Done when: unit tests (the key follows the template and the hosts; a
+  second use builds nothing; a changed template builds anew and removes
+  the old; a failed build leaves no mark), and a real build of
+  `vm "docker"` on macOS.
+
+### A4. The launch
+
+- `cmd/vm_launch.go`: a launch's VMs come from the profile's `vm`
+  blocks. `DOCKER_HOST`, `DOCKER_CONFIG` and the socket only for a VM
+  with `export_docker_socket`; at most one such VM a launch.
+- The keeper only for a block that sets `idle_stop`.
+- Done when: `make test-vm` passes with the script moved to the new
+  profile syntax (its idle check sets `idle_stop` in its profile file).
+
+### A5. The commands
+
+- Names optional: none is this folder's VMs, a block's name is this
+  folder's VM of that block, a full name is that VM, `--all` is every
+  folder's. For `up`, `stop`, `rm`, `log`, `rebuild`. `ls` puts this
+  folder's first and marks them.
+- `ateam vm build` and `ateam vm prune` go. `ateam vm proxy` becomes
+  `ateam proxy run`.
+
+### A6. Docs
+
+- COMMANDS.md, CONFIG.md, ISOLATION.md, DEV.md ("VMs: where the pieces
+  are"), CLAUDE.md. A short note for a config written before: what
+  `vm = "docker"`, `mounts`, `tools/docker-vm` become.
+
+## B. One proxy: HTTP and SOCKS, for a sandbox and for a VM
+
+To find out first, and write down before building (half a day):
+
+1. What the copied proxy does with an address in a rule and in a
+   request, and with a name that resolves to a local address
+   (`internal/vmproxy/proxy/policy.go`, `dial.go`: not read yet). The
+   rules decided are in the follow-ups, "SOCKS: the rules decided".
+2. Where a SOCKS listener can live without editing the copy. The likely
+   way: a small listener of ateam's own, beside each proxy, that takes
+   SOCKS5 requests and opens each as `CONNECT name:port` to that proxy
+   with its password. The proxy then judges and logs as for any request.
+3. How fence stops running its own two proxies: a mode in the fork where
+   it is given the ports to hold the command to, and starts none.
+
+Then:
+
+- B1. The SOCKS listener (new package, tests against a real proxy
+  process in a test: allowed name, refused name, an address that is
+  listed, one that is not, a name that resolves to a local address and
+  its error text).
+- B2. The fence fork's mode, pinned in `go.mod`; `ateam fence-exec`
+  starts ateam's proxy and its SOCKS listener and gives fence their
+  ports. `ateam proxy run` starts both.
+- B3. For a VM: the same listener started with the VM's proxy, and the
+  VM told of it.
+- B4. Docs: the address caveat, why a name is not followed to a local
+  address, ssh through the proxy (`GIT_SSH_COMMAND` with a
+  `ProxyCommand`, a `ProxyCommand` for plain ssh) (I3).
+- Done when: `make test-sandbox-ateam-fence`, `make test-sandbox-docker`
+  and `make test-vm` pass, and a check added to one of them shows a
+  SOCKS client reach a listed host and be refused another.
+
+## D. After A and B
+
+- `ateam vm exec [VM] -- CMD...`, and the outside command
+  `ateam-vm-exec` ateam adds beside `ateam-vm-up`: a command run in the
+  launch's VM, as its user.
+- **A skill file tells the agent** (owner): ateam puts a skill in the
+  project's `.claude/skills/` when a launch has something to say. Built
+  as a general means, not for VMs alone: a small registry in ateam of
+  skills it can install (a name, a text, when it applies), so that
+  others follow, for one a skill that helps an agent work out what its
+  sandbox refused it (nono, ateam-fence). The first skill: "you have a
+  Linux VM", with `ateam-vm-exec` and `ateam-vm-up`.
+  - To settle when building: where the file goes for an agent that is
+    not Claude; that the file is ateam's and is replaced, not edited;
+    that it is left out of git (`.gitignore`); what happens to it when
+    the launch ends.
+
+## Settled with the owner, 2026-12-14
+
+1. The agent is told by a skill file, built as a general means (D).
+2. More than one VM in a profile is allowed if it costs nothing with
+   what exists; else one VM a profile is an acceptable limit. At most
+   one exports a Docker socket.
+3. A config written before gets an error that says what to write. The
+   old form is not read.
+4. The fence fork may be changed again for B (its own proxies not
+   started), committed and pushed by the owner, then pinned.
+
+## Order
+
+1. A1 (a move with no change of behaviour).
+2. A2, A3, A4, in that order; B's three questions beside them.
+3. A5, A6; B1 to B4.
+4. D.
+
+The owner's real runs: after A1, after A4, after B2, after B3.
