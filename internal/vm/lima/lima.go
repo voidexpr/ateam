@@ -243,39 +243,56 @@ func (l *Driver) Clone(ctx context.Context, from, to string, mounts []vm.Mount) 
 // socket, and the rule forwards nothing.
 const dockerSocketForward = `{"guestSocket":"/var/run/docker.sock","hostSocket":"{{.Dir}}/sock/docker.sock"}`
 
-// CreateBase makes the stopped VM name. From a Lima template: with the
-// sizes of def, no folder of this machine, no container engine of Lima's
-// own (its archive would be fetched at the first start, by a host process
-// that is confined then), a fixed ssh port and the Docker socket's
-// forward. From another VM: its copy, with the CPUs and memory of def.
+// CreateBase makes the stopped VM name from a Lima template, given as
+// text: with no folder of this machine whatever the template mounts, no
+// container engine of Lima's own (its archive would be fetched at the
+// first start, by a host process that is confined then), a fixed ssh port
+// and the Docker socket's forward where DockerSocket says.
 func (l *Driver) CreateBase(ctx context.Context, name string, def vm.BaseDefinition) error {
-	if def.From != "" {
-		if err := l.Clone(ctx, def.From, name, nil); err != nil {
-			return err
-		}
-		return l.edit(ctx, name, fmt.Sprintf(".cpus = %d", def.CPUs), fmt.Sprintf(`.memory = "%dGiB"`, def.Memory))
-	}
 	sshPort, err := freePort()
 	if err != nil {
 		return err
 	}
-	_, err = l.exec(ctx, l.Out, "create", "--name="+name, "--tty=false", "--mount-none", "--containerd=none",
-		fmt.Sprintf("--cpus=%d", def.CPUs), fmt.Sprintf("--memory=%d", def.Memory), fmt.Sprintf("--disk=%d", def.Disk),
-		"template:"+def.Template)
+	// limactl reads a template from a file: one of ateam's own, for the
+	// time of the call.
+	if err := os.MkdirAll(l.Home, 0o700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(l.Home, ".template-*.yaml")
 	if err != nil {
 		return err
 	}
-	return l.edit(ctx, name, fmt.Sprintf(".ssh.localPort = %d", sshPort), ".portForwards = ["+dockerSocketForward+"]")
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(def.Template)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := l.exec(ctx, l.Out, "create", "--name="+name, "--tty=false", "--mount-none", "--containerd=none", file.Name()); err != nil {
+		return err
+	}
+	return l.edit(ctx, name, fmt.Sprintf(".ssh.localPort = %d", sshPort),
+		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != "/var/run/docker.sock")] + [`+dockerSocketForward+`])`)
 }
 
 // startUnder starts a stopped VM with limactl run under wrap, a sandbox's
 // command: Lima's host process for the VM, which limactl starts and
 // leaves running, is then inside that sandbox too. env is added to the
 // environment of both.
-func (l *Driver) startUnder(ctx context.Context, name string, wrap, env []string) error {
-	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", "5m", name}, out: l.Out, wrap: wrap, env: env})
+func (l *Driver) startUnder(ctx context.Context, name string, wrap, env []string, timeout string) error {
+	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", timeout, name}, out: l.Out, wrap: wrap, env: env})
 	return err
 }
+
+// How long limactl waits for a VM to be ready: a start, and the start an
+// image is built by, during which the template's scripts install what
+// they install.
+const (
+	startTimeout = "5m"
+	buildTimeout = "30m"
+)
 
 // edit changes the config of a stopped VM, by yq expressions.
 func (l *Driver) edit(ctx context.Context, name string, exprs ...string) error {

@@ -72,7 +72,7 @@ func (f *fakeDriver) List(context.Context) ([]Instance, error) {
 }
 
 func (f *fakeDriver) CreateBase(_ context.Context, name string, def BaseDefinition) error {
-	f.say("create", name, fmt.Sprintf("from=%s template=%s cpus=%d memory=%d disk=%d", def.From, def.Template, def.CPUs, def.Memory, def.Disk))
+	f.say("create", name, def.Template)
 	f.vms[name] = "Stopped"
 	return nil
 }

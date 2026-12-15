@@ -146,7 +146,6 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	scalar("effort", p.Effort)
 	scalar("max_budget_usd", p.MaxBudgetUSD)
 	scalar("ateam_files", p.AteamFiles)
-	scalar("vm", p.VM)
 	if len(p.Command) > 0 {
 		fmt.Fprintf(w, "  %-10s %s  (%s)\n", "command", shellJoin(p.Command), p.Origin("command"))
 	}
@@ -162,7 +161,14 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("mac_sysctls", p.Sysctls)
 	list("sockets", p.Sockets)
 	list("env", p.Env)
-	list("mounts", p.Mounts)
+	for _, v := range p.VMs {
+		fmt.Fprintf(w, "  %-10s %s  (%s)\n", "vm", v.Name, p.Origin("vm."+v.Name))
+		for attr, entries := range map[string][]string{"mounts": v.Mounts, "domains": v.Domains, "deny_domains": v.DenyDomains} {
+			for _, entry := range entries {
+				fmt.Fprintf(w, "  %-10s   %s %s\n", "", attr, entry)
+			}
+		}
+	}
 	list("outside_commands", p.OutsideCommands)
 }
 

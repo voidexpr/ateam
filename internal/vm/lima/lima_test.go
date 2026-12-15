@@ -26,7 +26,9 @@ type fakeLima struct {
 	version string
 	// vmType is what the VMs run on; "" for vz.
 	vmType string
-	t      *testing.T
+	// onCreate is given the template file of a create.
+	onCreate func(file string)
+	t        *testing.T
 }
 
 func newFakeLima(t *testing.T, vms map[string]string) (*Driver, *fakeLima) {
@@ -79,6 +81,9 @@ func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, erro
 		return []byte(out.String()), nil
 	case "create":
 		f.vms[strings.TrimPrefix(args[1], "--name=")] = "Stopped"
+		if f.onCreate != nil {
+			f.onCreate(args[len(args)-1])
+		}
 	case "edit":
 		// The VM's config, as far as a test reads it: what was set.
 		name := args[len(args)-1]
@@ -174,35 +179,30 @@ func TestClone(t *testing.T) {
 	}
 }
 
-// A base VM: from a template, with its sizes, no folder, no container
-// engine of Lima's, a fixed ssh port and the Docker socket's forward; or
-// as a copy of another, with its own CPUs and memory.
+// A base VM: from a template given as text, with no folder, no container
+// engine of Lima's, a fixed ssh port and the Docker socket's forward.
 func TestCreateBase(t *testing.T) {
 	lima, fake := newFakeLima(t, map[string]string{})
-	if err := lima.CreateBase(t.Context(), "img-base", vm.BaseDefinition{Template: "ubuntu-lts", CPUs: 2, Memory: 4, Disk: 20}); err != nil {
+	const template = "base: [template:_images/ubuntu-lts]\ncpus: 2\n"
+	fake.onCreate = func(file string) {
+		if got, err := os.ReadFile(file); err != nil || string(got) != template || !strings.HasSuffix(file, ".yaml") {
+			t.Errorf("the template limactl was given: %q, %v (%s)", got, err, file)
+		}
+	}
+	if err := lima.CreateBase(t.Context(), "img-base", vm.BaseDefinition{Template: template}); err != nil {
 		t.Fatal(err)
 	}
 	create := fake.called("create")
-	if len(create) != 1 || create[0] != "create --name=img-base --tty=false --mount-none --containerd=none --cpus=2 --memory=4 --disk=20 template:ubuntu-lts" {
+	if len(create) != 1 || !strings.HasPrefix(create[0], "create --name=img-base --tty=false --mount-none --containerd=none "+lima.Home+"/") {
 		t.Errorf("create: %v", create)
 	}
-	if edit := fake.called("edit"); len(edit) != 1 || !strings.Contains(edit[0], ".ssh.localPort = ") || !strings.Contains(edit[0], `.portForwards = [{"guestSocket":"/var/run/docker.sock"`) {
+	if edit := fake.called("edit"); len(edit) != 1 || !strings.Contains(edit[0], ".ssh.localPort = ") ||
+		!strings.Contains(edit[0], `select(.guestSocket != "/var/run/docker.sock")] + [{"guestSocket":"/var/run/docker.sock"`) {
 		t.Errorf("edit: %v", edit)
 	}
-
-	fake.calls = nil
-	if err := lima.CreateBase(t.Context(), "img-docker", vm.BaseDefinition{From: "img-base", CPUs: 4, Memory: 8, Disk: 20}); err != nil {
-		t.Fatal(err)
-	}
-	if clone := fake.called("clone"); len(clone) != 1 || clone[0] != "clone --tty=false img-base img-docker --mount-none" {
-		t.Errorf("clone: %v", clone)
-	}
-	edit := fake.called("edit")
-	if len(edit) != 2 || edit[1] != `edit --tty=false --set .cpus = 4 --set .memory = "8GiB" img-docker` {
-		t.Errorf("the copy's sizes: %v", edit)
-	}
-	if len(fake.called("create")) != 0 {
-		t.Errorf("a copy was created from a template: %v", fake.calls)
+	// The template's file does not outlive the call.
+	if left, _ := filepath.Glob(filepath.Join(lima.Home, ".template-*")); len(left) != 0 {
+		t.Errorf("template files left: %v", left)
 	}
 }
 
@@ -318,6 +318,18 @@ func TestStartHeld(t *testing.T) {
 	profile := filepath.Join(hold.StateDir, "sandbox.sb")
 	if start := fake.called("start"); len(start) != 1 || start[0] != "[/usr/bin/sandbox-exec -f "+profile+"] start --tty=false --timeout 5m build" {
 		t.Errorf("start: %v", start)
+	}
+	// The start an image is built by waits for what the template installs.
+	build := hold
+	build.Build = true
+	if err := lima.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lima.Start(t.Context(), instance(t, lima, "build"), &build); err != nil {
+		t.Fatal(err)
+	}
+	if start := fake.called("start"); len(start) != 2 || !strings.HasSuffix(start[1], "start --tty=false --timeout 30m build") {
+		t.Errorf("the start of a build: %v", start)
 	}
 	text, err := os.ReadFile(profile)
 	if err != nil {

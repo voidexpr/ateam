@@ -1,168 +1,149 @@
 package vm
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// An image is a VM built once from a recipe, stopped, and never started
-// again: the VMs that run are clones of it. It is made of layers, each a
-// Lima VM of its own: a template, then each recipe built on the one
-// before, so two recipes built on the same base share that base.
+// An image is a VM built once from the template of a vm block, stopped,
+// and never started again: the VMs that run are clones of it. There is
+// one image a block, built again when what it is made of changes.
 
-// Script is a provision script: run as root in the VM while an image is
-// built.
-type Script struct {
-	Name    string
-	Content []byte
-}
-
-// ImageLayer is one recipe of an image's chain.
-type ImageLayer struct {
-	// Name is the recipe's.
-	Name string
-	// Template is the Lima template of the first layer; "" for a layer
-	// built on the one before.
+// Image is what the image of a vm block is made of.
+type Image struct {
+	// Block is the vm block's name.
+	Block string
+	// Template is the VM's template, in the driver's own format.
 	Template string
-	// CPUs, Memory (GiB), Disk (GiB): Disk is used by the template's
-	// layer alone, a disk does not shrink.
-	CPUs, Memory, Disk int
-	// BuildDomains are the hosts this layer adds to what the VM reaches
-	// while it is built.
+	// BuildDomains are the hosts the VM reaches while it is built.
 	BuildDomains []string
-	Scripts      []Script
 }
 
-// imageKey names what an image layer is made of: the key of the layer it
-// is built on, its template, its scripts and the hosts they reach. An
-// image is rebuilt when its key changes, and with it the ones built on
-// it.
-func imageKey(parent string, l ImageLayer) string {
+// key names what an image is made of: its driver, its template and the
+// hosts its build reaches. An image is built again when its key changes.
+func (i Image) key(driver string) string {
 	h := sha256.New()
 	field := func(parts ...string) {
 		for _, p := range parts {
 			fmt.Fprintf(h, "%d:%s\n", len(p), p)
 		}
 	}
-	field("ateam-vm-image-1", parent, l.Template)
-	field(l.BuildDomains...)
-	for _, s := range l.Scripts {
-		field("script", s.Name, string(s.Content))
-	}
+	field("ateam-vm-image-2", driver, i.Template)
+	field(i.BuildDomains...)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ImagePrefix starts the Lima name of every image.
+// ImagePrefix starts the name of every image.
 const ImagePrefix = "img-"
 
-// ImageNames returns the Lima name of each layer of chain, the template's
-// first: "img-NAME-KEY", the last being the image itself.
-func ImageNames(chain []ImageLayer) []string {
-	names := make([]string, len(chain))
-	key := ""
-	for i, l := range chain {
-		key = imageKey(key, l)
-		names[i] = ImagePrefix + l.Name + "-" + key[:8]
-	}
-	return names
+// keyLen is how much of an image's key its name holds.
+const keyLen = 8
+
+// ImageName is the name of the VM that is the image: "img-BLOCK-KEY".
+func (m *Machines) ImageName(i Image) string {
+	return ImagePrefix + i.Block + "-" + i.key(m.Driver.Name())[:keyLen]
+}
+
+// imageOf matches the names of the images of a block, whatever their
+// key.
+func imageOf(block string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(ImagePrefix+block) + fmt.Sprintf(`-[0-9a-f]{%d}$`, keyLen))
 }
 
 // builtFile marks an image whose build ended well: a VM without it is a
 // build that failed, and is made again.
 func (m *Machines) builtFile(name string) string { return filepath.Join(m.dir(name), "built") }
 
-// BuildImage returns the Lima name of the image of chain, a stopped VM,
-// building each layer that is missing: created from its template or
-// cloned from the layer before, started with its network held to the
-// build hosts of the chain so far, its scripts run as root, stopped.
-// say gets a line for each step that takes time; nil for none.
-func (m *Machines) BuildImage(ctx context.Context, chain []ImageLayer, say func(string)) (string, error) {
-	if len(chain) == 0 || chain[0].Template == "" {
-		return "", fmt.Errorf("an image starts from a template")
-	}
+// BuildImage returns the name of the image of i, a stopped VM, building
+// it when it is missing: created from its template, started once with
+// its network held to the build hosts (the driver runs what the template
+// provisions, and the start returns when that is done), stopped. The
+// block's images of before are then removed. With again, an image that
+// is there is built anew. say gets a line for each step that takes time;
+// nil for none.
+func (m *Machines) BuildImage(ctx context.Context, i Image, again bool, say func(string)) (string, error) {
 	if say == nil {
 		say = func(string) {}
 	}
-	names := ImageNames(chain)
-	var hosts []string
-	for i, layer := range chain {
-		name := names[i]
-		hosts = append(hosts, layer.BuildDomains...)
-		if err := CheckName(name); err != nil {
-			return "", err
-		}
-		inst, found, err := m.Find(ctx, name)
-		if err != nil {
-			return "", err
-		}
-		if _, err := os.Stat(m.builtFile(name)); found && err == nil {
-			if inst.Status != "Stopped" {
-				return "", fmt.Errorf("the image %s is %s: an image stays stopped (ateam vm stop %s)", name, inst.Status, name)
-			}
-			continue
-		}
-		if found {
+	name := m.ImageName(i)
+	if err := CheckName(name); err != nil {
+		return "", err
+	}
+	inst, found, err := m.Find(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	_, statErr := os.Stat(m.builtFile(name))
+	built := found && statErr == nil
+	switch {
+	case built && inst.Status != "Stopped":
+		return "", fmt.Errorf("the image %s is %s: an image stays stopped (ateam vm stop %s)", name, inst.Status, name)
+	case built && !again:
+		return name, nil
+	case found:
+		if !built {
 			say(fmt.Sprintf("the image %s was left unfinished: removing it", name))
-			if err := m.Remove(ctx, name); err != nil {
-				return "", err
-			}
 		}
-		parent := ""
-		if i > 0 {
-			parent = names[i-1]
-		}
-		if err := m.buildLayer(ctx, name, parent, layer, hosts, say); err != nil {
-			return "", fmt.Errorf("building the image %s (vm %q): %w\nThe VM is kept as it failed, stopped, and is made again at the next build (%s, after a start, to look)", name, layer.Name, err, m.Driver.LookCommand(name))
+		if err := m.Remove(ctx, name); err != nil {
+			return "", err
 		}
 	}
-	return names[len(names)-1], nil
+	if err := m.build(ctx, name, i, say); err != nil {
+		return "", fmt.Errorf("building the image %s (vm %q): %w\nThe VM is kept as it failed, stopped, and is made again at the next build (%s, after a start, to look). %s", name, i.Block, err, m.Driver.LookCommand(name), m.blockedHint(name))
+	}
+	return name, m.removeFormerImages(ctx, i.Block, name, say)
 }
 
-func (m *Machines) buildLayer(ctx context.Context, name, parent string, layer ImageLayer, hosts []string, say func(string)) error {
-	if parent == "" {
-		say(fmt.Sprintf("image %s: creating it from the template %s (its disk image is downloaded once)", name, layer.Template))
-	} else {
-		say(fmt.Sprintf("image %s: cloning %s", name, parent))
-	}
-	def := BaseDefinition{From: parent, Template: layer.Template, CPUs: layer.CPUs, Memory: layer.Memory, Disk: layer.Disk}
-	if err := m.Driver.CreateBase(ctx, name, def); err != nil {
+func (m *Machines) build(ctx context.Context, name string, i Image, say func(string)) error {
+	say(fmt.Sprintf("image %s: creating it from the template of vm %q (its disk image is downloaded once)", name, i.Block))
+	if err := m.Driver.CreateBase(ctx, name, BaseDefinition{Template: i.Template}); err != nil {
 		return err
 	}
-	say(fmt.Sprintf("image %s: starting it, its network held to %d build host(s)", name, len(hosts)))
-	if _, err := m.Up(ctx, RunSpec{UpSpec: UpSpec{Name: name}, Allow: hosts, SetHosts: true}); err != nil {
+	say(fmt.Sprintf("image %s: starting it, its network held to %d build host(s); what its template installs is installed now (minutes)", name, len(i.BuildDomains)))
+	_, err := m.Up(ctx, RunSpec{UpSpec: UpSpec{Name: name}, Allow: i.BuildDomains, SetHosts: true, Build: true})
+	// Stopped whatever the start said: a start that failed half way may
+	// have left it running.
+	stopErr := m.Stop(context.WithoutCancel(ctx), name)
+	if err != nil {
 		return err
 	}
-	stop := func() error { return m.Stop(context.WithoutCancel(ctx), name) }
-	for _, s := range layer.Scripts {
-		say(fmt.Sprintf("image %s: running %s", name, s.Name))
-		// sudo gives a command none of the caller's environment: the
-		// script reads the VM's proxy where the VM was told it. Its
-		// output goes beside its errors: shown when asked for, and the
-		// end of it in the error when it fails.
-		_, err := m.Driver.Exec(ctx, name, bytes.NewReader(s.Content), "sudo", "sh", "-c",
-			"set -a; . /etc/environment; set +a; exec sh -s >&2")
-		if err != nil {
-			_ = stop()
-			return fmt.Errorf("%s: %w\n%s", s.Name, err, m.blockedHint(name))
-		}
-	}
-	if err := stop(); err != nil {
-		return err
+	if stopErr != nil {
+		return stopErr
 	}
 	return WritePrivate(m.builtFile(name), []byte(name+"\n"))
 }
 
-// blockedHint says what a build was refused, when it was: the usual
-// reason a script fails.
+// removeFormerImages removes the images a block had before keep: the
+// VMs cloned from them are copies, and stay.
+func (m *Machines) removeFormerImages(ctx context.Context, block, keep string, say func(string)) error {
+	list, err := m.Driver.List(ctx)
+	if err != nil {
+		return err
+	}
+	former := imageOf(block)
+	for _, inst := range list {
+		if inst.Name == keep || !former.MatchString(inst.Name) {
+			continue
+		}
+		say(fmt.Sprintf("image %s: no longer the image of vm %q, removing it", inst.Name, block))
+		if err := m.Remove(ctx, inst.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// blockedHint says where a build's refused hosts are: the usual reason a
+// build fails.
 func (m *Machines) blockedHint(name string) string {
 	return fmt.Sprintf("If a host was refused, `ateam vm log %s --blocked` names it: add it to the vm block's build_domains", name)
 }
 
-// IsImage reports whether a Lima VM's name is an image's.
+// IsImage reports whether a VM's name is an image's.
 func IsImage(name string) bool { return strings.HasPrefix(name, ImagePrefix) }

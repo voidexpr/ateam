@@ -10,5 +10,4 @@ import "embed"
 //go:embed prompts/*.md prompts/report/*.md
 //go:embed ateam.hcl Dockerfile
 //go:embed probes/*.sh
-//go:embed vm/*.sh
 var FS embed.FS

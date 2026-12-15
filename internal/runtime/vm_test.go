@@ -1,125 +1,165 @@
 package runtime
 
 import (
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// The built-in images: docker on base, sizes and idle stop inherited,
-// the embedded scripts read.
-func TestVMChainBuiltin(t *testing.T) {
+// loadText loads the built-in config with text as a layer on top. The
+// layer's file is named "user" in what is said of it.
+func loadText(t *testing.T, text string) (*Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	writeLayer(t, dir, text)
+	return Load([]string{dir})
+}
+
+// The built-in definitions: Docker in a VM, by a Lima template, and the
+// two profiles that give Docker.
+func TestVMBuiltin(t *testing.T) {
 	cfg, err := Load(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain, err := cfg.VMChain("docker")
+	docker, ok := cfg.VMs["docker"]
+	if !ok || len(cfg.VMs) != 1 {
+		t.Fatalf("the built-in vm blocks: %v", cfg.vmNames())
+	}
+	if !docker.ExportDockerSocket || docker.CloneImage != "" || len(docker.BuildDomains) == 0 || len(docker.Mounts) != 0 ||
+		!slices.Contains(docker.Domains, "registry-1.docker.io") {
+		t.Errorf("vm docker: %+v", docker)
+	}
+	for _, want := range []string{"template:_images/ubuntu-lts", "provision:", "docker-ce", "dnsmasq-base", "/var/run/docker.sock"} {
+		if !strings.Contains(docker.CreateTemplate, want) {
+			t.Errorf("the template of vm docker lacks %q", want)
+		}
+	}
+	if strings.Contains(docker.CreateTemplate, "sshfs") || strings.Contains(docker.CreateTemplate, "_default/mounts") {
+		t.Error("the template of vm docker installs sshfs or mounts the home")
+	}
+	prof := cfg.Profiles["capability/docker"]
+	vms, err := cfg.LaunchVMs(&prof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chain) != 2 || chain[0].Name != "base" || chain[1].Name != "docker" {
-		t.Fatalf("chain: %+v", chain)
+	if len(vms) != 1 || vms[0].Name != "docker" || vms[0].Driver != "lima" || len(vms[0].Mounts) != 0 || !vms[0].ExportDockerSocket {
+		t.Errorf("the VM of capability/docker: %+v", vms)
 	}
-	base, docker := chain[0], chain[1]
-	if base.Template != "ubuntu-lts" || base.CPUs != 2 || base.Memory != 4 || base.Disk != 20 || base.IdleStop != "30m" {
-		t.Errorf("base: %+v", base.VMConfig)
+	if d, ever, err := ParseIdleStop(vms[0].IdleStop); err != nil || ever || d != 0 {
+		t.Errorf("a VM is stopped for being unused by default: %v, %v, %v", d, ever, err)
 	}
-	if docker.Template != "" || docker.CPUs != 2 || docker.Memory != 4 || docker.IdleStop != "30m" {
-		t.Errorf("docker does not inherit: %+v", docker.VMConfig)
+	if _, ok := cfg.Profiles["capability/docker-host-danger"]; !ok {
+		t.Error("no profile capability/docker-host-danger")
 	}
-	if len(base.Scripts) != 1 || !strings.Contains(string(base.Scripts[0].Content), "apt-get") ||
-		len(docker.Scripts) != 1 || !strings.Contains(string(docker.Scripts[0].Content), "download.docker.com") {
-		t.Errorf("scripts: %d, %d", len(base.Scripts), len(docker.Scripts))
-	}
-	if _, err := cfg.VMChain("nope"); err == nil || !strings.Contains(err.Error(), "base, docker") {
-		t.Errorf("an unknown vm: %v", err)
+	for _, gone := range []string{"tools/docker", "tools/docker-vm"} {
+		if _, ok := cfg.Profiles[gone]; ok {
+			t.Errorf("the profile %s is still there", gone)
+		}
 	}
 }
 
 // A layer changes one attribute of a built-in block and adds a block of
-// its own, whose script is beside the file that names it.
-func TestVMLayers(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "vm"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "vm", "tools.sh"), []byte("echo tools\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writeLayer(t, dir, `
-vm "base" {
-  memory = 8
+// its own; a profile's vm blocks add up across use, on top of the
+// definition's.
+func TestVMLayersAndProfiles(t *testing.T) {
+	cfg, err := loadText(t, `
+vm "docker" {
+  idle_stop = "10m"
 }
 vm "tools" {
-  from          = "base"
-  cpus          = 6
-  idle_stop     = "never"
-  build_domains = ["example.com"]
-  provision     = ["vm/tools.sh"]
+  clone_image = "my-tools"
+  mounts      = ["~/tools"]
+  domains     = ["example.com"]
+}
+profile "a" {
+  vm "tools" {
+    mounts  = ["./:w"]
+    domains = ["a.example.com"]
+  }
+}
+profile "b" {
+  use = ["a"]
+  vm "tools" {
+    domains      = ["b.example.com", "a.example.com"]
+    deny_domains = ["bad.example.com"]
+  }
 }
 `)
-	cfg, err := Load([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain, err := cfg.VMChain("tools")
+	if d := cfg.VMs["docker"]; d.IdleStop != "10m" || d.CreateTemplate == "" || !d.ExportDockerSocket {
+		t.Errorf("docker, one attribute changed: idle_stop %q, export %v", d.IdleStop, d.ExportDockerSocket)
+	}
+	if src, ok := cfg.Source("vm.docker.idle_stop"); !ok || src.Value != "10m" || !strings.HasSuffix(src.File, "ateam.hcl") || src.Line != 3 {
+		t.Errorf("source of vm.docker.idle_stop: %+v", src)
+	}
+	prof := cfg.Profiles["b"]
+	vms, err := cfg.LaunchVMs(&prof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, tools := chain[0], chain[1]
-	if base.Memory != 8 || base.Template != "ubuntu-lts" || len(base.Scripts) != 1 {
-		t.Errorf("base after a layer: %+v", base.VMConfig)
+	if len(vms) != 1 {
+		t.Fatalf("VMs of b: %+v", vms)
 	}
-	if tools.CPUs != 6 || tools.Memory != 8 || tools.IdleStop != "never" || string(tools.Scripts[0].Content) != "echo tools\n" {
-		t.Errorf("tools: %+v", tools)
+	v := vms[0]
+	if v.Name != "tools" || v.CloneImage != "my-tools" ||
+		!slices.Equal(v.Mounts, []string{"~/tools", "./:w"}) ||
+		!slices.Equal(v.Domains, []string{"example.com", "a.example.com", "b.example.com"}) ||
+		!slices.Equal(v.DenyDomains, []string{"bad.example.com"}) {
+		t.Errorf("the VM of b: %+v", v)
 	}
-	if src, ok := cfg.Source("vm.base.memory"); !ok || src.Value != "8" {
-		t.Errorf("source of vm.base.memory: %+v", src)
+	if !prof.HasPolicy() {
+		t.Error("a profile with a VM is not held to a sandbox backend")
 	}
-	// A script that is not there is said when the image is asked for.
-	if err := os.Remove(filepath.Join(dir, "vm", "tools.sh")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.VMChain("tools"); err == nil || !strings.Contains(err.Error(), "tools.sh") {
-		t.Errorf("a missing script: %v", err)
+	// The definition itself is not changed by a profile.
+	if def := cfg.VMs["tools"]; !slices.Equal(def.Mounts, []string{"~/tools"}) {
+		t.Errorf("the definition's mounts: %v", def.Mounts)
 	}
 }
 
-func TestVMRefused(t *testing.T) {
-	for name, tc := range map[string]struct{ hcl, want string }{
-		"neither":      {`vm "x" {}`, "one of template"},
-		"both":         {"vm \"x\" {\n template = \"ubuntu\"\n from = \"base\"\n}", "one of template"},
-		"no parent":    {`vm "x" { from = "nope" }`, "no vm of that name"},
-		"a cycle":      {"vm \"x\" { from = \"y\" }\nvm \"y\" { from = \"x\" }", "comes back"},
-		"a name":       {`vm "My_VM" { template = "ubuntu" }`, "want a name"},
-		"a long name":  {`vm "a-very-long-name-of-a-vm" { template = "ubuntu" }`, "want a name"},
-		"an idle stop": {"vm \"x\" {\n template = \"ubuntu\"\n idle_stop = \"soon\"\n}", "idle_stop"},
-		"a template":   {`vm "x" { template = "ubuntu --plain" }`, "Lima template"},
-		"a script out": {"vm \"x\" {\n template = \"ubuntu\"\n provision = [\"../x.sh\"]\n}", "provision"},
-		"a script abs": {"vm \"x\" {\n template = \"ubuntu\"\n provision = [\"/etc/x.sh\"]\n}", "provision"},
-		"a size":       {"vm \"x\" {\n template = \"ubuntu\"\n cpus = -1\n}", "positive"},
+func TestVMErrors(t *testing.T) {
+	const lima = "create_template = \"base: [template:_images/ubuntu-lts]\"\n"
+	for name, c := range map[string]struct{ text, want string }{
+		"neither":         {`vm "x" {}`, "one of create_template"},
+		"both":            {"vm \"x\" {\n" + lima + "clone_image = \"y\"\n}", "one of create_template"},
+		"a name":          {"vm \"My_VM\" {\n" + lima + "}", "want a name"},
+		"a long name":     {"vm \"a-very-long-name-of-a-vm\" {\n" + lima + "}", "want a name"},
+		"an idle stop":    {"vm \"x\" {\n" + lima + "idle_stop = \"soon\"\n}", "idle_stop"},
+		"a driver":        {"vm \"x\" {\n" + lima + "driver = \"qemu\"\n}", `is "lima"`},
+		"an image's name": {`vm "x" { clone_image = "My VM" }`, "name of a VM"},
+		"build hosts":     {"vm \"x\" {\nclone_image = \"y\"\nbuild_domains = [\"a.com\"]\n}", "build_domains"},
+		"template before": {`vm "x" { template = "ubuntu-lts" }`, "ateam.hcl:1) is no longer read: write the VM's own template in create_template"},
+		"from before":     {"vm \"x\" {\n" + lima + "from = \"base\"\n}", "ateam.hcl:3) is no longer read"},
+		"provision":       {"vm \"x\" {\n" + lima + "provision = [\"a.sh\"]\n}", "`provision:` list of create_template"},
+		"a size":          {"vm \"x\" {\n" + lima + "cpus = 4\n}", "`cpus:` in create_template"},
+		"profile vm =":    {`profile "p" { vm = "docker" }`, "ateam.hcl:1) is no longer read: write a block, `vm \"docker\" {}`"},
+		"profile mounts":  {"profile \"p\" {\n mounts = [\"./\"]\n}", "ateam.hcl:2) is no longer read"},
+		"used profile":    {"profile \"p\" { vm = \"docker\" }\nprofile \"q\" { use = [\"p\"] }", "no longer read"},
+		"unknown vm":      {"profile \"p\" {\n vm \"nope\" {}\n}", `no vm block of that name (known: docker)`},
+		"two sockets": {"vm \"other\" {\n" + lima + "export_docker_socket = true\n}\n" +
+			"profile \"p\" {\n vm \"docker\" {}\n vm \"other\" {}\n}", "both export a Docker socket"},
 	} {
-		_, err := Load([]string{writeLayer(t, t.TempDir(), tc.hcl)})
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		if _, err := loadText(t, c.text); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v\nwant: %s", name, err, c.want)
 		}
 	}
 }
 
 func TestParseIdleStop(t *testing.T) {
-	if d, ever, err := ParseIdleStop("30m"); err != nil || !ever || d.Minutes() != 30 {
-		t.Errorf("30m: %v %v %v", d, ever, err)
+	for in, want := range map[string]struct {
+		d    string
+		ever bool
+	}{"": {"0s", false}, "never": {"0s", false}, "0": {"0s", true}, "30m": {"30m0s", true}} {
+		d, ever, err := ParseIdleStop(in)
+		if err != nil || d.String() != want.d || ever != want.ever {
+			t.Errorf("ParseIdleStop(%q) = %v, %v, %v", in, d, ever, err)
+		}
 	}
-	if d, ever, err := ParseIdleStop("0"); err != nil || !ever || d != 0 {
-		t.Errorf("0: %v %v %v", d, ever, err)
-	}
-	if _, ever, err := ParseIdleStop("never"); err != nil || ever {
-		t.Errorf("never: %v %v", ever, err)
-	}
-	for _, bad := range []string{"", "soon", "-5m"} {
+	for _, bad := range []string{"soon", "-5m"} {
 		if _, _, err := ParseIdleStop(bad); err == nil {
-			t.Errorf("%q: not refused", bad)
+			t.Errorf("ParseIdleStop(%q) was taken", bad)
 		}
 	}
 }

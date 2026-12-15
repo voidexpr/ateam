@@ -19,15 +19,21 @@ import (
 	"github.com/ateam/internal/vm"
 )
 
-// launchVM is the VM a profile gives a launch or a place (`vm = "NAME"`):
-// a clone of that block's image, one per folder the launch works in and
-// block. It is planned with the launch, which has no side effect, made
-// when the launch starts, and started when its command does.
+// launchVM is the VM a profile gives a launch or a place (its block
+// `vm "NAME" {}`): a clone of the image of that vm block, one per folder
+// the launch works in and block. It is planned with the launch, which
+// has no side effect, made when the launch starts, and started when its
+// command does.
 type launchVM struct {
 	machines *vm.Machines
-	name     string // the Lima VM
+	name     string // the VM
 	block    string // the vm block
-	chain    []vm.ImageLayer
+	// image is what the block's image is built from; cloneImage names
+	// instead a VM of the user's to clone, which ateam does not build.
+	image      vm.Image
+	cloneImage string
+	// docker says the launch gets the VM's Docker daemon.
+	docker   bool
 	mounts   []vm.Mount
 	allow    []string
 	deny     []string
@@ -68,52 +74,44 @@ func launchVMName(workDir, block string) string {
 	return base + "-" + hex.EncodeToString(sum[:3]) + "-" + block
 }
 
-// vmChain is the image of a vm block as the VMs build it.
-func vmChain(cfg *runtime.Config, block string) ([]vm.ImageLayer, []runtime.VMLayer, error) {
-	blocks, err := cfg.VMChain(block)
-	if err != nil {
-		return nil, nil, err
-	}
-	chain := make([]vm.ImageLayer, len(blocks))
-	for i, b := range blocks {
-		chain[i] = vm.ImageLayer{Name: b.Name, Template: b.Template, CPUs: b.CPUs, Memory: b.Memory, Disk: b.Disk, BuildDomains: b.BuildDomains}
-		for _, s := range b.Scripts {
-			chain[i].Scripts = append(chain[i].Scripts, vm.Script{Name: s.Name, Content: s.Content})
-		}
-	}
-	return chain, blocks, nil
+// vmImage is what the image of a vm block is built from.
+func vmImage(def runtime.VMConfig) vm.Image {
+	return vm.Image{Block: def.Name, Template: def.CreateTemplate, BuildDomains: def.BuildDomains}
 }
 
-// planLaunchVM reads the VM of a composed profile, nil when it names
-// none. workDir is the folder the launch works in: "./" in a mount, and
+// planLaunchVM reads the VM of a composed profile, nil when it has no vm
+// block. workDir is the folder the launch works in: "./" in a mount, and
 // what the VM is named after.
 func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir string) (*launchVM, error) {
-	if prof.VM == "" {
-		if len(prof.Mounts) > 0 {
-			return nil, fmt.Errorf("profile %q: mounts are a VM's, and the profile names no vm", prof.Name)
-		}
-		return nil, nil
-	}
-	fail := func(err error) (*launchVM, error) {
-		return nil, fmt.Errorf("profile %q, vm %q: %w", prof.Name, prof.VM, err)
-	}
-	chain, blocks, err := vmChain(cfg, prof.VM)
+	vms, err := cfg.LaunchVMs(prof)
 	if err != nil {
-		return fail(err)
+		return nil, err
+	}
+	switch len(vms) {
+	case 0:
+		return nil, nil
+	case 1:
+	default:
+		return nil, fmt.Errorf("profile %q: %d vm blocks (%q, %q...): a launch gets one VM for now", prof.Name, len(vms), vms[0].Name, vms[1].Name)
+	}
+	def := vms[0]
+	fail := func(err error) (*launchVM, error) {
+		return nil, fmt.Errorf("profile %q, vm %q: %w", prof.Name, def.Name, err)
 	}
 	machines, err := vmMachines()
 	if err != nil {
 		return fail(err)
 	}
-	v := &launchVM{machines: machines, block: prof.VM, chain: chain, name: launchVMName(workDir, prof.VM)}
+	v := &launchVM{machines: machines, block: def.Name, name: launchVMName(workDir, def.Name),
+		image: vmImage(def.VMConfig), cloneImage: def.CloneImage, docker: def.ExportDockerSocket}
 	if err := vm.CheckName(v.name); err != nil {
 		return fail(err)
 	}
-	if v.idle, v.idleEver, err = runtime.ParseIdleStop(blocks[len(blocks)-1].IdleStop); err != nil {
+	if v.idle, v.idleEver, err = runtime.ParseIdleStop(def.IdleStop); err != nil {
 		return fail(err)
 	}
 	home, _ := os.UserHomeDir()
-	for _, entry := range prof.Mounts {
+	for _, entry := range def.Mounts {
 		path, writable := strings.CutSuffix(entry, ":w")
 		switch {
 		case path == "." || path == "./":
@@ -134,21 +132,9 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		}
 		v.mounts = append(v.mounts, mount)
 	}
-	// The VM reaches what the profile's command reaches, and no port of
-	// this machine: a localhost entry is the command's alone.
-	notLocal := func(host string) bool {
-		return host != "localhost" && !strings.HasPrefix(host, "localhost:") && !strings.HasPrefix(host, "127.0.0.1")
-	}
-	for _, host := range prof.Domains {
-		if notLocal(host) {
-			v.allow = append(v.allow, host)
-		}
-	}
-	for _, host := range prof.DenyDomains {
-		if notLocal(host) {
-			v.deny = append(v.deny, host)
-		}
-	}
+	// The VM reaches the hosts written for it, in its definition and in
+	// the profile's block: not what the profile's command reaches.
+	v.allow, v.deny = def.Domains, def.DenyDomains
 	if _, err := vm.PolicyText(v.allow, v.deny); err != nil {
 		return fail(err)
 	}
@@ -166,12 +152,12 @@ func (v *launchVM) goos() string {
 	return goruntime.GOOS
 }
 
-// grant adds to a launch what reaches its VM's Docker: the socket, the
-// two variables the docker command reads, and the Docker client config
-// ateam writes for the VM, which hands its proxy to the containers and
-// builds docker starts.
+// grant adds to a launch what reaches its VM's Docker, for a VM whose
+// block exports it: the socket, the two variables the docker command
+// reads, and the Docker client config ateam writes for the VM, which
+// hands its proxy to the containers and builds docker starts.
 func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolicy.EnvEntry, extra []sandboxpolicy.LaunchRule) ([]sandboxpolicy.SocketEntry, []sandboxpolicy.EnvEntry, []sandboxpolicy.LaunchRule) {
-	if v == nil {
+	if v == nil || !v.docker {
 		return connect, env, extra
 	}
 	extra = slices.Clone(extra)
@@ -255,9 +241,12 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		return err
 	}
 	say := func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) }
-	image, err := v.machines.BuildImage(ctx, v.chain, say)
-	if err != nil {
-		return err
+	image := v.cloneImage
+	if image == "" {
+		var err error
+		if image, err = v.machines.BuildImage(ctx, v.image, false, say); err != nil {
+			return err
+		}
 	}
 	say(fmt.Sprintf("VM %s: cloning the image %s", v.name, image))
 	if _, _, err := v.machines.Create(ctx, vm.UpSpec{Name: v.name, From: image, Mounts: v.mounts}); err != nil {
@@ -266,7 +255,35 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Join(v.dockerConfig(), "buildx"), 0o700); err != nil {
 		return err
 	}
+	if err := os.WriteFile(v.imageFile(), []byte(image+"\n"), 0o600); err != nil {
+		return err
+	}
 	return os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
+}
+
+// imageFile records the image a VM was cloned from, and staleFile the
+// image the user was last told the VM is not a clone of.
+func (v *launchVM) imageFile() string { return filepath.Join(v.machines.State, v.name, "image") }
+func (v *launchVM) staleFile() string { return filepath.Join(v.machines.State, v.name, "image-told") }
+
+// sayStale says, once for each new image, that the VM is a clone of
+// another image than its block's now: the VM is kept, with what was
+// installed and built in it.
+func (v *launchVM) sayStale() {
+	now := v.cloneImage
+	if now == "" {
+		now = v.machines.ImageName(v.image)
+	}
+	had, err := os.ReadFile(v.imageFile())
+	if err != nil || strings.TrimSpace(string(had)) == now {
+		return
+	}
+	if told, _ := os.ReadFile(v.staleFile()); strings.TrimSpace(string(told)) == now {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "ateam: VM %s was made from the image %s, and vm %q is defined otherwise now: the VM is kept as it is. `ateam vm rm %s` to have it made again from the new definition\n",
+		v.name, strings.TrimSpace(string(had)), v.block, v.name)
+	_ = os.WriteFile(v.staleFile(), []byte(now+"\n"), 0o600)
 }
 
 // syncMounts gives a VM that exists the profile's mounts when it was made
@@ -313,8 +330,11 @@ func (v *launchVM) up(ctx context.Context) error {
 		}
 	} else if stopped, err := v.syncMounts(ctx); err != nil {
 		return err
-	} else if stopped {
-		inst.Status = "Stopped"
+	} else {
+		v.sayStale()
+		if stopped {
+			inst.Status = "Stopped"
+		}
 	}
 	if !inst.Running() {
 		fmt.Fprintf(os.Stderr, "ateam: VM %s: starting it (a few seconds)\n", v.name)
@@ -343,7 +363,11 @@ func (v *launchVM) describe() string {
 	if v.idleEver {
 		idle = "stopped after " + v.idle.String() + " unused"
 	}
-	return fmt.Sprintf("%s (vm %q); %s; %s; %s", v.name, v.block, mounts, network, idle)
+	docker := "its Docker given to the command"
+	if !v.docker {
+		docker = "no Docker socket given"
+	}
+	return fmt.Sprintf("%s (vm %q); %s; %s; %s; %s", v.name, v.block, docker, mounts, network, idle)
 }
 
 // withVMUp adds to the outside commands of a launch the one that starts

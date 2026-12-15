@@ -3,15 +3,15 @@
 #
 # Starts real Lima VMs, so it runs from a plain terminal, not from inside
 # an agent's sandbox. Needs limactl 2.2+, the docker command, and on Linux
-# qemu-system-<arch>. The first run builds the images of vm "base" and
-# "docker" (several minutes, about 6 GiB under ~/.ateam/lima); they are
-# kept. The test's own VM is removed at the end.
+# qemu-system-<arch>. The first run builds the image of vm "docker"
+# (several minutes, a few GiB under ~/.ateam/lima); it is kept. The
+# test's own VM is removed at the end.
 #
 # What it shows, with a launch under sandbox/ateam-fence/project and the
-# built-in profile tools/docker-vm:
+# built-in profile capability/docker:
 #   1. the launch reaches the Docker of a VM of its own
 #   2. the VM reaches nothing without its proxy
-#   3. a container, told no proxy, reaches a host of the profile's domains,
+#   3. a container, told no proxy, reaches a host of the VM's domains,
 #      and no other (transparent mode)
 #   4. a container sees the launch's folder, mounted
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
@@ -31,17 +31,21 @@ command -v docker >/dev/null || { echo "the docker command is not installed"; ex
 WORK="$HOME/.cache/ateam-vm-test/vmtest"
 mkdir -p "$WORK" && cd "$WORK" || exit 2
 echo "seen from the VM" > marker.txt
-# A profile file: it changes how long the VM idles, and adds nothing else.
+# A profile file. It changes the built-in vm "docker" for this folder's
+# launches: how long the VM idles (never, by default) and what it sees
+# (nothing, by default). Its profile adds nothing: a file that is named
+# is loaded for the session and for its places alike.
 cat > vmtest.hcl <<'HCL'
 vm "docker" {
   idle_stop = "10s"
+  mounts    = ["./:w"]
 }
 profile "vmtest-idle" {
 }
 HCL
 export LIMA_HOME="$HOME/.ateam/lima"
-SESSION="--profile sandbox/ateam-fence/project --profile tools/docker-vm --profile ./vmtest.hcl"
-PLACE="sandbox/ateam-fence/project,tools/docker-vm"
+SESSION="--profile sandbox/ateam-fence/project --profile capability/docker --profile ./vmtest.hcl"
+PLACE="sandbox/ateam-fence/project,capability/docker"
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; [ $# -gt 1 ] && echo "$2" | sed 's/^/      /' | tail -12; fails=$((fails + 1)); }
@@ -56,7 +60,7 @@ wait_status() { # NAME STATUS SECONDS
   return 1
 }
 
-echo "===== 1. a launch reaches the Docker of its own VM (the first run builds the images: minutes)"
+echo "===== 1. a launch reaches the Docker of its own VM (the first run builds the image: minutes)"
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- docker info --format '{{.Name}}' 2>&1)
 VM=$(vm_name)
@@ -72,7 +76,7 @@ else
   pass "no answer without the proxy"
 fi
 
-echo "===== 3. a container: a host of the profile's domains, then another"
+echo "===== 3. a container: a host of the VM's domains, then another"
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- sh -c '
   docker run --rm curlimages/curl -s -m 15 -o /dev/null -w "listed %{http_code}\n" https://registry-1.docker.io/v2/
@@ -107,7 +111,7 @@ case "$(cat session.out)" in *lima-vmtest-*) pass "docker answers again after at
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
-echo "===== cleanup: the test's VM (the images are kept)"
+echo "===== cleanup: the test's VM (the image is kept)"
 "$ATEAM" vm rm "$VM" >/dev/null 2>&1 && echo "removed $VM"
 if [ "$fails" -eq 0 ]; then echo "test-vm: all passed"; else echo "test-vm: $fails failed"; fi
 exit "$fails"

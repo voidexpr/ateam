@@ -732,7 +732,7 @@ func TestSocketFlag(t *testing.T) {
 	}
 }
 
-// tools/docker opens the Docker sockets of the usual installs, the one
+// capability/docker-host-danger opens the Docker sockets of the usual installs, the one
 // sandbox/secrets closes included, and gives docker a config folder of the
 // sandbox's own: the user's config.json stays closed, and of its content
 // only the current context is carried over.
@@ -752,26 +752,26 @@ func TestDockerProfile(t *testing.T) {
 	}
 	dir := filepath.Join(home, dockerConfigDir)
 	for _, backend := range []string{"nono", "ateam-fence"} {
-		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project", "tools/docker"}}, modeRun, []string{"true"})
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/project", "capability/docker-host-danger"}}, modeRun, []string{"true"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, sock := range []string{filepath.Join(home, ".colima/default/docker.sock"), "/var/run/docker.sock"} {
 			real := sandboxpolicy.RealPath(sock)
-			if _, excluded := plan.policy.Excluded(real); excluded || !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == real && r.Source == "tools/docker" }) {
+			if _, excluded := plan.policy.Excluded(real); excluded || !slices.ContainsFunc(plan.policy.Sockets, func(r sandboxpolicy.Rule) bool { return r.Path == real && r.Source == "capability/docker-host-danger" }) {
 				t.Errorf("%s: %s: excluded %v, sockets %+v", backend, real, excluded, plan.policy.Sockets)
 			}
 		}
 		if plan.policy.Granted(filepath.Join(own, "config.json")) || !plan.policy.Granted(filepath.Join(own, "contexts")) || !plan.policy.Granted(filepath.Join(dir, "config.json")) {
 			t.Errorf("%s: the user's config.json must stay closed, its contexts and the sandbox's own config folder readable", backend)
 		}
-		want := sandboxpolicy.EnvVar{Name: "DOCKER_CONFIG", Value: dir, Source: "tools/docker"}
+		want := sandboxpolicy.EnvVar{Name: "DOCKER_CONFIG", Value: dir, Source: "capability/docker-host-danger"}
 		if !slices.Equal(plan.policy.SetEnv, []sandboxpolicy.EnvVar{want}) {
 			t.Errorf("%s: SetEnv = %+v", backend, plan.policy.SetEnv)
 		}
 		var out bytes.Buffer
 		plan.describe(&out)
-		if !strings.Contains(out.String(), "env        DOCKER_CONFIG="+dir+" (tools/docker)\n") {
+		if !strings.Contains(out.String(), "env        DOCKER_CONFIG="+dir+" (capability/docker-host-danger)\n") {
 			t.Errorf("%s: the summary does not name the variable:\n%s", backend, out.String())
 		}
 		if err := prepareDockerConfig(plan.policy); err != nil {
@@ -799,7 +799,7 @@ func TestDockerProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(other, dockerConfigDir)); err == nil {
-		t.Error("a launch without tools/docker made the docker config folder")
+		t.Error("a launch without capability/docker-host-danger made the docker config folder")
 	}
 }
 

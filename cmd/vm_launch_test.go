@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -36,7 +37,8 @@ func TestLaunchWithAVM(t *testing.T) {
 	needFence(t)
 	work := launchFixture(t)
 	home := shortHome(t)
-	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project", "tools/docker-vm"}, ruleFlags: ruleFlags{
+	vmTestProfile(t, home)
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project", "vmtest"}, ruleFlags: ruleFlags{
 		read:    readOwnBinary(t),
 		domains: []string{"localhost:8080", "example.com"},
 	}}
@@ -45,14 +47,15 @@ func TestLaunchWithAVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := plan.vm
-	if v == nil || v.block != "docker" || len(v.chain) != 2 || !strings.HasSuffix(v.name, "-docker") {
+	if v == nil || v.block != "docker" || !v.docker || v.cloneImage != "" || !strings.Contains(v.image.Template, "docker-ce") || !strings.HasSuffix(v.name, "-docker") {
 		t.Fatalf("vm: %+v", v)
 	}
 	if len(v.mounts) != 1 || v.mounts[0].Path != work || !v.mounts[0].Writable {
 		t.Errorf("mounts: %+v", v.mounts)
 	}
-	// The profile's hosts, and no port of this machine.
-	if !slices.Contains(v.allow, "example.com") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.ContainsFunc(v.allow, func(h string) bool { return strings.HasPrefix(h, "localhost") }) {
+	// The hosts written for the VM, in its definition and in the
+	// profile's block: not the hosts of the launch's command.
+	if !slices.Contains(v.allow, "ghcr.io") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.Contains(v.allow, "example.com") || len(v.allow) != 4 {
 		t.Errorf("hosts: %v", v.allow)
 	}
 	if !v.idleEver || v.idle.Minutes() != 30 {
@@ -92,7 +95,7 @@ func TestLaunchWithAVM(t *testing.T) {
 	}
 	var out bytes.Buffer
 	plan.describe(&out)
-	if !strings.Contains(out.String(), "vm         "+v.name+` (vm "docker"); mounted: `+work+":w; network held to ") || !strings.Contains(out.String(), "stopped after 30m0s unused") {
+	if !strings.Contains(out.String(), "vm         "+v.name+` (vm "docker"); its Docker given to the command; mounted: `+work+":w; network held to ") || !strings.Contains(out.String(), "stopped after 30m0s unused") {
 		t.Errorf("the launch does not show its VM:\n%s", out.String())
 	}
 	if dirExists(filepath.Join(home, "lima")) || dirExists(filepath.Join(home, "state", "vm")) {
@@ -100,12 +103,53 @@ func TestLaunchWithAVM(t *testing.T) {
 	}
 }
 
+// vmTestProfile writes, as the user's config, a profile that gives the
+// built-in Docker VM the working folder, a host and an idle stop.
+func vmTestProfile(t *testing.T, home string) {
+	t.Helper()
+	text := `vm "docker" {
+  idle_stop = "30m"
+}
+profile "vmtest" {
+  use = ["capability/docker"]
+  vm "docker" {
+    mounts  = ["./:w"]
+    domains = ["ghcr.io"]
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(home, "ateam.hcl"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The built-in capability/docker: the VM's Docker, no folder of this
+// machine, never stopped for being unused.
+func TestLaunchWithCapabilityDocker(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	shortHome(t)
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "capability/docker"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := plan.vm
+	if v == nil || !v.docker || len(v.mounts) != 0 || v.idleEver || len(v.allow) != 3 {
+		t.Fatalf("vm: %+v", v)
+	}
+	// A VM whose block exports no Docker socket gives the launch none.
+	v.docker = false
+	if connect, env, extra := v.grant(nil, nil, nil); len(connect)+len(env)+len(extra) != 0 {
+		t.Errorf("a VM with no Docker socket to give: %v %v %v", connect, env, extra)
+	}
+}
+
 // A place with a VM: the place's own, not the session's.
 func TestPlaceWithAVM(t *testing.T) {
 	needFence(t)
 	launchFixture(t)
-	shortHome(t)
-	where := "sandbox/ateam-fence/project,tools/docker-vm"
+	vmTestProfile(t, shortHome(t))
+	where := "sandbox/ateam-fence/project,vmtest"
 	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{
 		read:    readOwnBinary(t),
 		outside: []string{"make test-docker @ " + where},

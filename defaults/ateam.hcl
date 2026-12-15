@@ -1579,10 +1579,10 @@ profile "tools/ps" {
 // What it grants is the daemon's access, not one file: a container can
 // mount any folder the daemon reaches. Give it to a place of its own, not
 // to a whole session (OUTSIDE_COMMANDS.md):
-//   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker"]
+//   outside_commands = ["make test-docker @ sandbox,capability/docker-host-danger"]
 // Linux under ateam-fence: any visible socket can be connected to, so this
 // profile only makes the sockets visible there.
-profile "tools/docker" {
+profile "capability/docker-host-danger" {
   sockets = [
     "~/.colima/default/docker.sock",
     "~/.docker/run/docker.sock",
@@ -1600,17 +1600,29 @@ profile "tools/docker" {
 
 // Docker in a VM of the project's own (ateam vm): a clone of the image
 // of vm "docker", made at the first use and kept, whose Docker daemon the
-// command reaches (DOCKER_HOST). Unlike tools/docker, the daemon is not
-// the machine's: a container mounts what the VM sees, the working folder
-// here, and the VM, its containers and its builds reach the hosts of
-// domains and no other, by a rule root in the VM cannot change. Add the
-// hosts a build needs in a profile of your own that uses this one
-// (`ateam vm log NAME --blocked` names them). For a place:
-//   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"]
-profile "tools/docker-vm" {
-  vm      = "docker"
-  mounts  = ["./:w"]
-  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+// command reaches (DOCKER_HOST). Unlike capability/docker-host-danger,
+// the daemon is not the machine's: a container mounts what the VM sees,
+// and the VM, its containers and its builds reach the hosts of the VM's
+// domains and no other, by a rule root in the VM cannot change.
+//
+// The VM sees no folder of this machine here: enough for `docker build`
+// and `docker run` of an image, not for `docker run -v "$PWD":...`. Give
+// it folders and hosts in a profile of your own, whose block adds to
+// this one's and to the definition's (`ateam vm log --blocked` names
+// the hosts a build was refused):
+//   profile "my-docker" {
+//     use = ["capability/docker"]
+//     vm "docker" {
+//       mounts  = ["./:w"]
+//       domains = ["ghcr.io"]
+//     }
+//   }
+// What is mounted is open to the VM whole, with what the sandbox closes
+// in it (.git/hooks, .ateam): ISOLATION.md, "What a VM sees".
+// For a place:
+//   outside_commands = ["make test-docker @ sandbox,my-docker"]
+profile "capability/docker" {
+  vm "docker" {}
 }
 
 // The working folder readable, nothing writable, no host: to look at a
@@ -1931,26 +1943,95 @@ profile "dev/ios" {
   ]
 }
 
-// VM images (ateam vm). A vm block is the recipe of an image: a Lima
-// template, or another vm's image (from), then the provision scripts,
-// run as root in the VM with build_domains as its only network. A
-// block's build_domains add to those of the blocks it is built on.
-// Redeclare a block in ~/.ateam/ateam.hcl to change it: another
-// mirror, more memory, another script (a path beside that file).
-vm "base" {
-  template      = "ubuntu-lts"
-  cpus          = 2
-  memory        = 4  // GiB
-  disk          = 20 // GiB, a ceiling: the disk grows as it is used
-  idle_stop     = "30m"
-  build_domains = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
-  provision     = ["vm/base.sh"]
-}
-
+// VMs (ateam vm). A vm block defines a VM: what its image is made of
+// (create_template, in the driver's own format: for Lima, a Lima
+// template), the hosts reachable while the image is built
+// (build_domains), and what every VM made from it sees and reaches
+// (mounts, domains, deny_domains). A profile gives a launch the VM by a
+// block of its own, `vm "NAME" {}`, whose lists add to these.
+//
+// The image is built once, with build_domains as its only network, and
+// built again when create_template or build_domains change. A VM of a
+// project is a clone of it.
+//
+// Lima runs the `provision` scripts at every start of a VM, and a VM of
+// a project starts with the project's hosts, not the build's: a script
+// leaves at once when its work was done (the marker file below).
+//
+// Redeclare a block in ~/.ateam/ateam.hcl to change it (an attribute
+// written there replaces this one), or write a block of your own.
+// clone_image names instead a stopped VM of yours to use as the image.
+//   idle_stop = "30m"   stop a VM nothing used for that long
+//                       (default: "never")
 vm "docker" {
-  from          = "base"
-  build_domains = ["download.docker.com"]
-  provision     = ["vm/docker.sh"]
+  export_docker_socket = true
+  build_domains = [
+    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+    "download.docker.com",
+  ]
+  // What a pull from Docker Hub reaches: the registry, the token of an
+  // anonymous pull, and where the layers are.
+  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  create_template = <<-EOF
+    minimumLimaVersion: 2.0.0
+    base:
+    - template:_images/ubuntu-lts
+    cpus: 2
+    memory: 4GiB
+    # A ceiling: the disk grows as it is used.
+    disk: 20GiB
+    # Docker's own containerd, not Lima's.
+    containerd:
+      system: false
+      user: false
+    provision:
+    - mode: system
+      script: |
+        #!/bin/sh
+        set -eu
+        [ -e /var/lib/ateam/built ] && exit 0
+        # The VM's proxy, which Lima wrote there: the only way out.
+        set -a; . /etc/environment; set +a
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -q
+        # dnsmasq-base, socat, nftables: transparent mode, which ateam
+        # starts in every VM. Tools that are told no proxy (a container,
+        # a build step) are then carried to the VM's proxy all the same.
+        # dnsmasq-base is the program alone: the dnsmasq package would
+        # start a service of its own.
+        apt-get install -y -q --no-install-recommends ca-certificates curl git make dnsmasq-base socat nftables
+        # snapd asks its store for updates for as long as the VM runs,
+        # which the VM's proxy refuses and logs each time.
+        apt-get purge -y -q snapd >/dev/null 2>&1 || true
+        apt-mark hold snapd >/dev/null 2>&1 || true
+        # Docker's engine and buildx, from Docker's own repository.
+        . /etc/os-release
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+        apt-get update -q
+        apt-get install -y -q --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+        # Images and build steps of another CPU than the VM's (docker
+        # build --platform linux/amd64 on an arm64 machine, and the
+        # reverse): the kernel runs their programs through QEMU's user
+        # emulation. The package changed its name between releases.
+        if apt-cache show qemu-user-binfmt >/dev/null 2>&1; then
+          apt-get install -y -q --no-install-recommends qemu-user qemu-user-binfmt
+        else
+          apt-get install -y -q --no-install-recommends qemu-user-static binfmt-support
+        fi
+        apt-get clean
+        # The VM's user reaches the daemon's socket, which Lima forwards
+        # to this machine.
+        usermod -aG docker "{{.User}}"
+        systemctl enable --now docker
+        mkdir -p /var/lib/ateam
+        touch /var/lib/ateam/built
+    portForwards:
+    - guestSocket: /var/run/docker.sock
+      hostSocket: "{{.Dir}}/sock/docker.sock"
+  EOF
 }
 
 // Supervisor profiles (review, code, the code supervisor itself). Empty

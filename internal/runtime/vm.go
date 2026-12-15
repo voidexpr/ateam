@@ -2,76 +2,118 @@ package runtime
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ateam/defaults"
 	"github.com/ateam/internal/display"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/gohcl"
 )
 
-// VMConfig is a `vm` block: the recipe of a VM image. A VM is not a
-// container: it is a resource beside a launch, built once, cloned for a
-// project, started and stopped on its own.
+// VMConfig is a top-level `vm` block: the definition of a VM. A VM is not
+// a container: it is a resource beside a launch, its image built once,
+// cloned for a project, started and stopped on its own. A profile gives a
+// launch a VM by a `vm "NAME" {}` block of its own (ProfileVM).
 type VMConfig struct {
 	Name string
-	// Template is the Lima template the image starts from; From the `vm`
-	// whose image it is built on. One or the other.
-	Template string
-	From     string
-	// CPUs, Memory (GiB) and Disk (GiB, a ceiling); 0: the parent's, or
-	// the defaults for a template.
-	CPUs, Memory, Disk int
-	// IdleStop is how long a VM stays up with no launch and no request:
-	// a duration, "0" (stops with its last launch) or "never". "": the
-	// parent's.
-	IdleStop string
-	// BuildDomains are the hosts reachable while the image is built, on
-	// top of the parents'.
+	// Driver is the VM technology; "" for VMDefaultDriver.
+	Driver string
+	// CreateTemplate is what the VM's image is made of, in the driver's
+	// own format (for Lima: a Lima template, as text). CloneImage names
+	// instead a stopped VM of the driver to use as the image, which ateam
+	// does not build. One or the other.
+	CreateTemplate string
+	CloneImage     string
+	// BuildDomains are the hosts reachable while the image is built.
 	BuildDomains []string
-	// Provision are the scripts run in the VM, as root, while the image
-	// is built: paths relative to the file that wrote the list.
-	Provision []string
-	// provisionDir is the folder of that file; "" for the built-in
-	// defaults, whose scripts are embedded.
-	provisionDir      string
-	provisionEmbedded bool
+	// IdleStop is how long a VM stays up with no launch and no request:
+	// a duration, "0" (stops with its last launch) or "never". "" is
+	// VMDefaultIdleStop.
+	IdleStop string
+	// ExportDockerSocket gives a launch the Docker daemon of the VM: its
+	// socket, DOCKER_HOST and DOCKER_CONFIG.
+	ExportDockerSocket bool
+	// Mounts are the folders of this machine the VM sees, at the same
+	// path: "PATH" or "PATH:w"; "./" is the launch's working folder.
+	// Domains and DenyDomains are the hosts the VM reaches and is
+	// refused. A profile's vm block adds to the three.
+	Mounts, Domains, DenyDomains []string
+
+	// gone are the attributes of the block that are no longer read, with
+	// where they were written.
+	gone map[string]string
 }
 
-// The sizes of a VM made from a template that names none, and how long a
-// VM idles before it is stopped.
+// The driver of a block that names none, and how long a VM idles before
+// it is stopped: it is not.
 const (
-	VMDefaultCPUs     = 2
-	VMDefaultMemory   = 4
-	VMDefaultDisk     = 20
-	VMDefaultIdleStop = "30m"
+	VMDefaultDriver   = "lima"
+	VMDefaultIdleStop = "never"
 )
 
-type hclVM struct {
-	DefRange     hcl.Range `hcl:",def_range"`
-	Name         string    `hcl:"name,label"`
-	Body         hcl.Body  `hcl:",body"`
-	Template     string    `hcl:"template,optional"`
-	From         string    `hcl:"from,optional"`
-	CPUs         int       `hcl:"cpus,optional"`
-	Memory       int       `hcl:"memory,optional"`
-	Disk         int       `hcl:"disk,optional"`
-	IdleStop     string    `hcl:"idle_stop,optional"`
-	BuildDomains []string  `hcl:"build_domains,optional"`
-	Provision    []string  `hcl:"provision,optional"`
+// ProfileVM is a `vm "NAME" {}` block of a profile: the launch gets the
+// VM of that definition for its folder, with these mounts and hosts on
+// top of the definition's.
+type ProfileVM struct {
+	Name                         string
+	Mounts, Domains, DenyDomains []string
 }
 
-var vmSchema, _ = gohcl.ImpliedBodySchema(hclVM{})
+type hclVM struct {
+	DefRange           hcl.Range `hcl:",def_range"`
+	Name               string    `hcl:"name,label"`
+	Body               hcl.Body  `hcl:",body"`
+	Driver             string    `hcl:"driver,optional"`
+	CreateTemplate     string    `hcl:"create_template,optional"`
+	CloneImage         string    `hcl:"clone_image,optional"`
+	BuildDomains       []string  `hcl:"build_domains,optional"`
+	IdleStop           string    `hcl:"idle_stop,optional"`
+	ExportDockerSocket bool      `hcl:"export_docker_socket,optional"`
+	Mounts             []string  `hcl:"mounts,optional"`
+	Domains            []string  `hcl:"domains,optional"`
+	DenyDomains        []string  `hcl:"deny_domains,optional"`
 
-// mergeVM merges a `vm` block of the file filename: a later layer sets
-// only the attributes it writes, lists replace.
-func (c *Config) mergeVM(h hclVM, filename, label string) {
+	// No longer read: declared so that a config written before gets an
+	// error that says what to write (vmGone).
+	Template  string   `hcl:"template,optional"`
+	From      string   `hcl:"from,optional"`
+	Provision []string `hcl:"provision,optional"`
+	CPUs      int      `hcl:"cpus,optional"`
+	Memory    int      `hcl:"memory,optional"`
+	Disk      int      `hcl:"disk,optional"`
+}
+
+type hclProfileVM struct {
+	DefRange    hcl.Range `hcl:",def_range"`
+	Name        string    `hcl:"name,label"`
+	Body        hcl.Body  `hcl:",body"`
+	Mounts      []string  `hcl:"mounts,optional"`
+	Domains     []string  `hcl:"domains,optional"`
+	DenyDomains []string  `hcl:"deny_domains,optional"`
+}
+
+var (
+	vmSchema, _        = gohcl.ImpliedBodySchema(hclVM{})
+	profileVMSchema, _ = gohcl.ImpliedBodySchema(hclProfileVM{})
+)
+
+// vmGone says, for each attribute a vm block had before, what to write
+// now.
+var vmGone = map[string]string{
+	"template":  "write the VM's own template in create_template (for Lima: `base: [template:_images/ubuntu-lts]`, then what the VM needs)",
+	"from":      "a vm block is no longer built on another: write the whole template in create_template",
+	"provision": "write the scripts in the `provision:` list of create_template",
+	"cpus":      "write `cpus:` in create_template",
+	"memory":    "write `memory:` in create_template",
+	"disk":      "write `disk:` in create_template",
+}
+
+// mergeVM merges a `vm` block: a later layer sets only the attributes it
+// writes, lists replace.
+func (c *Config) mergeVM(h hclVM, label string) {
 	vc := c.VMs[h.Name]
 	vc.Name = h.Name
 	key := "vm." + h.Name + "."
@@ -82,39 +124,114 @@ func (c *Config) mergeVM(h hclVM, filename, label string) {
 	for attr, line := range present {
 		var value string
 		switch attr {
-		case "template":
-			vc.Template, value = h.Template, h.Template
-		case "from":
-			vc.From, value = h.From, h.From
-		case "cpus":
-			vc.CPUs, value = h.CPUs, strconv.Itoa(h.CPUs)
-		case "memory":
-			vc.Memory, value = h.Memory, strconv.Itoa(h.Memory)
-		case "disk":
-			vc.Disk, value = h.Disk, strconv.Itoa(h.Disk)
-		case "idle_stop":
-			vc.IdleStop, value = h.IdleStop, h.IdleStop
+		case "driver":
+			vc.Driver, value = h.Driver, h.Driver
+		case "create_template":
+			vc.CreateTemplate, value = h.CreateTemplate, firstLine(h.CreateTemplate)
+		case "clone_image":
+			vc.CloneImage, value = h.CloneImage, h.CloneImage
 		case "build_domains":
 			vc.BuildDomains, value = h.BuildDomains, renderList(h.BuildDomains)
-		case "provision":
-			vc.Provision, value = h.Provision, renderList(h.Provision)
-			vc.provisionEmbedded = label == BuiltinLayer
-			vc.provisionDir = filepath.Dir(filename)
+		case "idle_stop":
+			vc.IdleStop, value = h.IdleStop, h.IdleStop
+		case "export_docker_socket":
+			vc.ExportDockerSocket, value = h.ExportDockerSocket, strconv.FormatBool(h.ExportDockerSocket)
+		case "mounts":
+			vc.Mounts, value = h.Mounts, renderList(h.Mounts)
+		case "domains":
+			vc.Domains, value = h.Domains, renderList(h.Domains)
+		case "deny_domains":
+			vc.DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
+		default:
+			if vc.gone == nil {
+				vc.gone = map[string]string{}
+			}
+			vc.gone[attr] = fmt.Sprintf("%s:%d", label, line)
+			continue
 		}
 		c.record(key+attr, label, value, line)
 	}
 	c.VMs[h.Name] = vc
 }
 
-// vmNameRE is a `vm` block's name: it is part of a Lima VM's name, which
-// is short (the sockets Lima keeps in a VM's folder).
+// firstLine is the start of a text, for a listing.
+func firstLine(s string) string {
+	line, rest, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	if rest != "" {
+		line += " ..."
+	}
+	return line
+}
+
+// mergeProfileVMs merges the vm blocks of a profile block into p: a later
+// layer sets only the attributes it writes, lists replace.
+func (c *Config) mergeProfileVMs(p *ProfileConfig, blocks []hclProfileVM, label string) {
+	for _, h := range blocks {
+		i := slices.IndexFunc(p.VMs, func(v ProfileVM) bool { return v.Name == h.Name })
+		if i < 0 {
+			p.VMs = append(slices.Clone(p.VMs), ProfileVM{Name: h.Name})
+			i = len(p.VMs) - 1
+		} else {
+			p.VMs = slices.Clone(p.VMs)
+		}
+		key := "profile." + p.Name + ".vm." + h.Name
+		c.record(key, label, h.Name, h.DefRange.Start.Line)
+		present, _ := presentAttrs(h.Body, profileVMSchema)
+		for attr, line := range present {
+			var value string
+			switch attr {
+			case "mounts":
+				p.VMs[i].Mounts, value = h.Mounts, renderList(h.Mounts)
+			case "domains":
+				p.VMs[i].Domains, value = h.Domains, renderList(h.Domains)
+			case "deny_domains":
+				p.VMs[i].DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
+			}
+			c.record(key+"."+attr, label, value, line)
+		}
+	}
+}
+
+// addProfileVMs adds the vm blocks of src to those of dst: a block of the
+// same name adds its lists to the one there.
+func addProfileVMs(dst, src []ProfileVM) []ProfileVM {
+	add := func(d *[]string, s []string) {
+		for _, entry := range s {
+			if !slices.Contains(*d, entry) {
+				*d = append(*d, entry)
+			}
+		}
+	}
+	for _, v := range src {
+		i := slices.IndexFunc(dst, func(d ProfileVM) bool { return d.Name == v.Name })
+		if i < 0 {
+			dst = append(dst, ProfileVM{Name: v.Name})
+			i = len(dst) - 1
+		}
+		merged := ProfileVM{Name: v.Name}
+		add(&merged.Mounts, dst[i].Mounts)
+		add(&merged.Mounts, v.Mounts)
+		add(&merged.Domains, dst[i].Domains)
+		add(&merged.Domains, v.Domains)
+		add(&merged.DenyDomains, dst[i].DenyDomains)
+		add(&merged.DenyDomains, v.DenyDomains)
+		dst[i] = merged
+	}
+	return dst
+}
+
+// vmNameRE is a `vm` block's name: it is part of a VM's name, which is
+// short (the sockets Lima keeps in a VM's folder).
 var vmNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?$`)
 
+// vmImageRE is a clone_image: the name of a VM of the driver.
+var vmImageRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+
 // ParseIdleStop reads an idle_stop: how long, whether ever (false for
-// "never"). "0" is no wait at all.
+// "never" and for ""). "0" is no wait at all.
 func ParseIdleStop(s string) (time.Duration, bool, error) {
 	switch s {
-	case "never":
+	case "", "never":
 		return 0, false, nil
 	case "0":
 		return 0, true, nil
@@ -127,117 +244,94 @@ func ParseIdleStop(s string) (time.Duration, bool, error) {
 }
 
 func (c *Config) validateVMs() error {
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for n := range c.VMs {
-			if !yield(n) {
-				return
-			}
-		}
-	}) {
+	for _, name := range c.vmNames() {
 		vc := c.VMs[name]
 		where := func(attr string) string {
 			src, _ := c.Source("vm." + name + "." + attr)
 			return c.Where(src, display.TildeHome)
 		}
+		for _, attr := range slices.Sorted(func(yield func(string) bool) {
+			for a := range vc.gone {
+				if !yield(a) {
+					return
+				}
+			}
+		}) {
+			return fmt.Errorf("vm %q: %s (%s) is no longer read: %s (CONFIG.md, \"VMs\")", name, attr, vc.gone[attr], vmGone[attr])
+		}
 		switch {
 		case !vmNameRE.MatchString(name):
 			return fmt.Errorf("vm %q (%s): want a name of lowercase letters, digits and dashes, at most 16", name, where("name"))
-		case (vc.Template == "") == (vc.From == ""):
-			return fmt.Errorf("vm %q (%s): want one of template (a Lima template) and from (another vm)", name, where("name"))
-		case vc.CPUs < 0 || vc.Memory < 0 || vc.Disk < 0:
-			return fmt.Errorf("vm %q (%s): cpus, memory and disk are positive numbers", name, where("name"))
+		case vc.Driver != "" && vc.Driver != VMDefaultDriver:
+			return fmt.Errorf("vm %q: driver = %q (%s): the one driver there is is %q", name, vc.Driver, where("driver"), VMDefaultDriver)
+		case (strings.TrimSpace(vc.CreateTemplate) == "") == (vc.CloneImage == ""):
+			return fmt.Errorf("vm %q (%s): want one of create_template (the VM's template, in its driver's format) and clone_image (a stopped VM to use as the image)", name, where("name"))
+		case vc.CloneImage != "" && !vmImageRE.MatchString(vc.CloneImage):
+			return fmt.Errorf("vm %q: clone_image = %q (%s): want the name of a VM (ateam vm ls)", name, vc.CloneImage, where("clone_image"))
+		case vc.CloneImage != "" && len(vc.BuildDomains) > 0:
+			return fmt.Errorf("vm %q (%s): build_domains are for an image ateam builds, and clone_image names one it does not", name, where("build_domains"))
 		}
-		if vc.Template != "" && !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`).MatchString(vc.Template) {
-			return fmt.Errorf("vm %q: template %q (%s): want the name of a Lima template, as in `limactl create template:NAME`", name, vc.Template, where("template"))
-		}
-		if vc.IdleStop != "" {
-			if _, _, err := ParseIdleStop(vc.IdleStop); err != nil {
-				return fmt.Errorf("vm %q (%s): %w", name, where("idle_stop"), err)
-			}
-		}
-		for _, p := range vc.Provision {
-			if p == "" || filepath.IsAbs(p) || !filepath.IsLocal(p) {
-				return fmt.Errorf("vm %q: provision %q (%s): want a path under the folder of the file that names it", name, p, where("provision"))
-			}
-		}
-		// The chain of from ends at a template.
-		seen := map[string]bool{name: true}
-		for at := vc; at.From != ""; {
-			parent, ok := c.VMs[at.From]
-			if !ok {
-				return fmt.Errorf("vm %q: from = %q (%s): no vm of that name", at.Name, at.From, where("from"))
-			}
-			if seen[parent.Name] {
-				return fmt.Errorf("vm %q: its from chain comes back to %q", name, parent.Name)
-			}
-			seen[parent.Name] = true
-			at = parent
+		if _, _, err := ParseIdleStop(vc.IdleStop); err != nil {
+			return fmt.Errorf("vm %q (%s): %w", name, where("idle_stop"), err)
 		}
 	}
 	return nil
 }
 
-// VMScript is a provision script, by the name its block gave it.
-type VMScript struct {
-	Name    string
-	Content []byte
+func (c *Config) vmNames() []string {
+	names := make([]string, 0, len(c.VMs))
+	for n := range c.VMs {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
 }
 
-// VMLayer is a `vm` block as it is built: its sizes and idle stop with
-// what it inherits through from, and its scripts read.
-type VMLayer struct {
+// validateProfileVMs checks the vm blocks of a composed profile: each
+// names a definition, and one at most gives the launch a Docker socket
+// (there is one DOCKER_HOST).
+func (c *Config) validateProfileVMs(p *ProfileConfig) error {
+	if p.gone != "" {
+		return fmt.Errorf("profile %q: %s (CONFIG.md, \"VMs\")", p.Name, p.gone)
+	}
+	exporter := ""
+	for _, v := range p.VMs {
+		def, ok := c.VMs[v.Name]
+		if !ok {
+			return fmt.Errorf("profile %q: vm %q: no vm block of that name (known: %s)", p.Name, v.Name, strings.Join(c.vmNames(), ", "))
+		}
+		if !def.ExportDockerSocket {
+			continue
+		}
+		if exporter != "" {
+			return fmt.Errorf("profile %q: vm %q and vm %q both export a Docker socket: a launch has one DOCKER_HOST", p.Name, exporter, v.Name)
+		}
+		exporter = v.Name
+	}
+	return nil
+}
+
+// LaunchVM is the VM a profile gives a launch: its definition, with the
+// profile's mounts and hosts on top of the definition's.
+type LaunchVM struct {
 	VMConfig
-	Scripts []VMScript
 }
 
-// VMChain returns the `vm` name and the ones it is built on, the template
-// one first: what builds its image, in order.
-func (c *Config) VMChain(name string) ([]VMLayer, error) {
-	if _, ok := c.VMs[name]; !ok {
-		var known []string
-		for n := range c.VMs {
-			known = append(known, n)
-		}
-		slices.Sort(known)
-		return nil, fmt.Errorf("no vm named %q (known: %s)", name, strings.Join(known, ", "))
+// LaunchVMs returns the VMs of a composed profile, in the order its vm
+// blocks were written.
+func (c *Config) LaunchVMs(p *ProfileConfig) ([]LaunchVM, error) {
+	if err := c.validateProfileVMs(p); err != nil {
+		return nil, err
 	}
-	var chain []VMLayer
-	for at := name; at != ""; at = c.VMs[at].From {
-		vc := c.VMs[at]
-		layer := VMLayer{VMConfig: vc}
-		for _, p := range vc.Provision {
-			var data []byte
-			var err error
-			if vc.provisionEmbedded {
-				data, err = defaults.FS.ReadFile(filepath.ToSlash(p))
-			} else {
-				data, err = os.ReadFile(filepath.Join(vc.provisionDir, p))
-			}
-			if err != nil {
-				return nil, fmt.Errorf("vm %q: provision script %q: %w", at, p, err)
-			}
-			layer.Scripts = append(layer.Scripts, VMScript{Name: p, Content: data})
+	out := make([]LaunchVM, 0, len(p.VMs))
+	for _, v := range p.VMs {
+		def := c.VMs[v.Name]
+		both := addProfileVMs([]ProfileVM{{Name: v.Name, Mounts: def.Mounts, Domains: def.Domains, DenyDomains: def.DenyDomains}}, []ProfileVM{v})[0]
+		def.Mounts, def.Domains, def.DenyDomains = both.Mounts, both.Domains, both.DenyDomains
+		if def.Driver == "" {
+			def.Driver = VMDefaultDriver
 		}
-		chain = append(chain, layer)
+		out = append(out, LaunchVM{VMConfig: def})
 	}
-	slices.Reverse(chain)
-	// Sizes and idle stop come down the chain.
-	cpus, memory, disk, idle := VMDefaultCPUs, VMDefaultMemory, VMDefaultDisk, VMDefaultIdleStop
-	for i := range chain {
-		l := &chain[i]
-		if l.CPUs == 0 {
-			l.CPUs = cpus
-		}
-		if l.Memory == 0 {
-			l.Memory = memory
-		}
-		if l.Disk == 0 {
-			l.Disk = disk
-		}
-		if l.IdleStop == "" {
-			l.IdleStop = idle
-		}
-		cpus, memory, disk, idle = l.CPUs, l.Memory, l.Disk, l.IdleStop
-	}
-	return chain, nil
+	return out, nil
 }

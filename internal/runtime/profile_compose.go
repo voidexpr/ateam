@@ -97,7 +97,6 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	scalar("effort", &dst.Effort, src.Effort)
 	scalar("max_budget_usd", &dst.MaxBudgetUSD, src.MaxBudgetUSD)
 	scalar("ateam_files", &dst.AteamFiles, src.AteamFiles)
-	scalar("vm", &dst.VM, src.VM)
 	number := func(attr string, d *int, s int) {
 		if s != 0 {
 			*d = s
@@ -134,7 +133,15 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("mac_sysctls", &dst.Sysctls, src.Sysctls)
 	set("sockets", &dst.Sockets, src.Sockets)
 	set("env", &dst.Env, src.Env)
-	set("mounts", &dst.Mounts, src.Mounts)
+	for _, v := range src.VMs {
+		if !slices.ContainsFunc(dst.VMs, func(d ProfileVM) bool { return d.Name == v.Name }) {
+			dst.From["vm."+v.Name] = origin("vm." + v.Name)
+		}
+	}
+	dst.VMs = addProfileVMs(slices.Clone(dst.VMs), src.VMs)
+	if src.gone != "" {
+		dst.gone = src.gone
+	}
 	set("outside_commands", &dst.OutsideCommands, src.OutsideCommands)
 	// Arguments may repeat on purpose, so they are not deduplicated.
 	dst.AgentExtraArgs = append(dst.AgentExtraArgs, src.AgentExtraArgs...)

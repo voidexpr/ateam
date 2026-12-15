@@ -61,7 +61,8 @@ type Driver interface {
 	// List returns the VMs there are.
 	List(ctx context.Context) ([]Instance, error)
 	// CreateBase makes the stopped VM name from def, seeing no folder of
-	// this machine.
+	// this machine. What the template installs is installed by the VM's
+	// first start.
 	CreateBase(ctx context.Context, name string, def BaseDefinition) error
 	// Clone makes the VM `to` as a copy of the stopped VM `from`, seeing
 	// the folders of mounts and no other.
@@ -110,6 +111,9 @@ type Hold struct {
 	// StateDir is ateam's folder for the VM: a driver writes there the
 	// files that hold the VM (a sandbox profile, a wrapper program).
 	StateDir string
+	// Build says the start is the one an image is built by: what the
+	// template installs is installed during it, which takes minutes.
+	Build bool
 }
 
 // URLFor is the proxy's URL as named from where the proxy is at addr
@@ -127,12 +131,9 @@ type Facts struct {
 
 // BaseDefinition is what a VM is first made of.
 type BaseDefinition struct {
-	// From names a stopped VM to copy; "" to make the VM from Template.
-	From string
-	// Template is the technology's own name for a kind of VM.
+	// Template is the VM's template, in the technology's own format: the
+	// text of a vm block's create_template.
 	Template string
-	// CPUs, Memory (GiB), Disk (GiB). A copy keeps the disk of From.
-	CPUs, Memory, Disk int
 }
 
 // Instance is a VM as its driver lists it.

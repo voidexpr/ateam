@@ -10,7 +10,7 @@ import (
 )
 
 // dockerConfigDir is the Docker config folder ateam keeps for sandboxed
-// commands, under the home: the built-in profile tools/docker points
+// commands, under the home: the built-in profile capability/docker-host-danger points
 // DOCKER_CONFIG at it.
 const dockerConfigDir = ".cache/ateam/docker-config"
 

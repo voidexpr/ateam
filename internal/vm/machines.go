@@ -56,6 +56,8 @@ type RunSpec struct {
 	SetHosts    bool
 	// Open starts the VM with the driver's own network, not confined.
 	Open bool
+	// Build says the start is the one an image is built by.
+	Build bool
 }
 
 // Running is a VM that runs.
@@ -204,7 +206,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		_ = daemon.Signal(proxyPID, 15)
 		return err
 	}
-	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir}
+	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir, Build: spec.Build}
 	facts, err := m.Driver.Start(ctx, inst, &hold)
 	if err != nil {
 		return fail(err)
@@ -222,7 +224,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err != nil {
 		return fail(err)
 	}
-	if err := m.setupGuest(ctx, name, guestURL); err != nil {
+	if err := m.setupGuest(ctx, name, guestURL, !spec.Build); err != nil {
 		return fail(err)
 	}
 	if err := m.writeDockerConfig(name, guestURL, transparent); err != nil {
@@ -367,8 +369,11 @@ func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) 
 
 // setupGuest tells Docker's daemon in the VM its proxy: it reads no
 // /etc/environment, where its driver put the VM's own. A VM without Docker is
-// left as it is.
-func (m *Machines) setupGuest(ctx context.Context, name, guestURL string) error {
+// left as it is. With wait, it returns once Docker answers on this
+// machine. Not for the start an image is built by: Docker was installed
+// during that start, the VM's user was given its socket after the
+// driver's session began, and the image is stopped at once.
+func (m *Machines) setupGuest(ctx context.Context, name, guestURL string, wait bool) error {
 	dropIn := "[Service]\nEnvironment=HTTP_PROXY=" + guestURL + " HTTPS_PROXY=" + guestURL + " NO_PROXY=localhost,127.0.0.1\n"
 	script := `command -v dockerd >/dev/null 2>&1 || exit 0
 mkdir -p /etc/systemd/system/docker.service.d
@@ -380,17 +385,17 @@ echo has-docker`
 	if err != nil {
 		return fmt.Errorf("telling Docker in the VM %s its proxy: %w", name, err)
 	}
-	if !strings.Contains(string(out), "has-docker") {
+	if !wait || !strings.Contains(string(out), "has-docker") {
 		return nil
 	}
 	// A start returns when Docker answers on this machine: Lima forwards
 	// the socket a moment after the VM is ready, and the daemon was just
 	// started again.
-	wait := m.waitDocker
-	if wait == nil {
-		wait = waitDockerAnswers
+	answers := m.waitDocker
+	if answers == nil {
+		answers = waitDockerAnswers
 	}
-	if err := wait(ctx, m.Driver.DockerSocket(name)); err != nil {
+	if err := answers(ctx, m.Driver.DockerSocket(name)); err != nil {
 		return fmt.Errorf("the Docker of the VM %s does not answer on %s: %w", name, m.Driver.DockerSocket(name), err)
 	}
 	return nil

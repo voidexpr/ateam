@@ -28,7 +28,7 @@ import (
 type Config struct {
 	Agents     map[string]AgentConfig
 	Containers map[string]ContainerConfig
-	// VMs are the `vm` blocks, by name: recipes of VM images.
+	// VMs are the `vm` blocks, by name: the definitions of VMs.
 	VMs      map[string]VMConfig
 	Profiles map[string]ProfileConfig
 	// Filters holds the named filters (filter blocks, filters/ files), name
@@ -329,13 +329,13 @@ type ProfileConfig struct {
 	// user directory and the project's .ateam), which a sandbox closes by
 	// default: for a command that runs ateam itself. "" or "closed" otherwise.
 	AteamFiles string
-	// VM names a `vm` block: the launch gets a VM of its project, a clone
-	// of that block's image, whose Docker it reaches. Its network is the
-	// profile's Domains. Mounts lists the folders of this machine the VM
-	// sees, at the same path: "PATH" or "PATH:w"; "./" is the launch's
-	// working folder.
-	VM      string
-	Mounts  []string
+	// VMs are the profile's `vm "NAME" {}` blocks: the launch gets, for
+	// its folder, the VM of each definition named, with the block's
+	// mounts and hosts on top of the definition's.
+	VMs []ProfileVM
+	// gone says what the profile wrote that is no longer read, and what
+	// to write instead.
+	gone    string
 	Command []string // saved command for `ateam run`
 
 	// From records which profile each composed value came from: the
@@ -346,7 +346,7 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sysctls)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != "" || p.VM != ""
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sysctls)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != "" || len(p.VMs) > 0
 }
 
 // FilterRules counts the rule lines of the profile's own filters.
@@ -524,9 +524,12 @@ type hclProfile struct {
 	Env                []string  `hcl:"env,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
-	VM                 string    `hcl:"vm,optional"`
-	Mounts             []string  `hcl:"mounts,optional"`
-	Command            []string  `hcl:"command,optional"`
+	// VM and Mounts are no longer read: a config written before gets an
+	// error that says what to write (profileGone).
+	VM      string         `hcl:"vm,optional"`
+	Mounts  []string       `hcl:"mounts,optional"`
+	VMBlock []hclProfileVM `hcl:"vm,block"`
+	Command []string       `hcl:"command,optional"`
 
 	AgentExtraArgsPrepend     []string `hcl:"agent_extra_args_prepend,optional"`
 	AgentExtraArgsAppend      []string `hcl:"agent_extra_args_append,optional"`
@@ -694,9 +697,10 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.composeProfiles(); err != nil {
 		return nil, err
 	}
-	for name, p := range cfg.Profiles {
-		if _, ok := cfg.VMs[p.VM]; p.VM != "" && !ok {
-			return nil, fmt.Errorf("profile %q: vm = %q: no vm block of that name", name, p.VM)
+	for _, name := range sortedKeys(cfg.Profiles) {
+		p := cfg.Profiles[name]
+		if err := cfg.validateProfileVMs(&p); err != nil {
+			return nil, err
 		}
 	}
 	if err := cfg.FilterSource().Check(); err != nil {
@@ -1094,7 +1098,7 @@ func mergeHCL(cfg *Config, data []byte, filename, label string) error {
 		cfg.mergeContainer(c, label)
 	}
 	for _, v := range hf.VMs {
-		cfg.mergeVM(v, filename, label)
+		cfg.mergeVM(v, label)
 	}
 	for _, f := range hf.Filters {
 		if err := cfg.mergeFilter(f, filename, label); err != nil {
@@ -1392,11 +1396,14 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 			p.AteamFiles = h.AteamFiles
 			value = h.AteamFiles
 		case "vm":
-			p.VM = h.VM
-			value = h.VM
+			if len(h.VMBlock) == 0 {
+				p.gone = fmt.Sprintf("vm = %q (%s:%d) is no longer read: write a block, `vm %q {}`", h.VM, label, line, h.VM)
+			}
+			c.mergeProfileVMs(&p, h.VMBlock, label)
+			continue
 		case "mounts":
-			p.Mounts = h.Mounts
-			value = renderList(h.Mounts)
+			p.gone = fmt.Sprintf("mounts (%s:%d) is no longer read: a VM's mounts go in the profile's block for it, `vm \"NAME\" { mounts = [...] }`", label, line)
+			continue
 		case "command":
 			p.Command = h.Command
 			value = renderList(h.Command)

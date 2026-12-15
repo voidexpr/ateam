@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -29,10 +30,15 @@ var vmCmd = &cobra.Command{
 	Long: `The Linux VM ateam gives a project beside a launch, and the proxy that
 holds its network to an allow list.
 
-This is being built (plans/feature_vm_lima_build_spec.md). What works
-today: ` + "`ateam vm up`" + ` clones and starts a VM whose Docker is reached from this
-machine, its network held to the hosts you list; ` + "`ateam vm proxy`" + ` runs the filtering proxy
-alone, to try an allow list.
+A profile gives a launch a VM by a block ` + "`vm \"NAME\" {}`" + ` (the built-in
+profile capability/docker gives Docker in one): the VM is made at the
+first launch in a folder, a clone of the image of that vm block, and
+kept. These commands look after the VMs there are.
+
+up, stop, rm, log and rebuild take no name in a folder that has VMs:
+they mean that folder's. A name is a vm block's (this folder's VM of
+that block) or a VM's own, as ` + "`ateam vm ls`" + ` shows it. --all is every
+folder's.
 
 The VMs run on Lima (limactl), in a Lima home of ateam's own
 (~/.ateam/lima), apart from your own Lima and Colima VMs.`,
@@ -50,7 +56,73 @@ func vmDriver(self string) vm.Driver {
 	return driver
 }
 
-var vmVerbose bool
+var (
+	vmVerbose bool
+	vmAll     bool
+)
+
+// vmFolderPrefix starts the name of every VM of the folder this command
+// runs for: a VM's name is that, then its vm block.
+func vmFolderPrefix() (string, error) {
+	grantDir, _, _, err := launchPlaces()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(launchVMName(grantDir, "x"), "x"), nil
+}
+
+// vmTargets is what a vm command means among the VMs there are, list:
+// with no name the VMs of this folder (their names start with prefix),
+// with all every folder's, and else the VM a name is, a VM's own name or
+// the vm block of one of this folder's. An image is named only by its
+// own name.
+func vmTargets(list []vm.Instance, prefix string, args []string, all bool) ([]string, error) {
+	var names []string
+	has := func(name string) bool {
+		return slices.ContainsFunc(list, func(i vm.Instance) bool { return i.Name == name })
+	}
+	switch {
+	case all && len(args) > 0:
+		return nil, fmt.Errorf("--all is every VM: no name with it")
+	case len(args) > 0:
+		switch name := args[0]; {
+		case has(name):
+			return []string{name}, nil
+		case has(prefix + name):
+			return []string{prefix + name}, nil
+		default:
+			return nil, fmt.Errorf("no VM named %q, and this folder has no VM of a vm block %q (ateam vm ls)", name, name)
+		}
+	}
+	for _, inst := range list {
+		if !vm.IsImage(inst.Name) && (all || strings.HasPrefix(inst.Name, prefix)) {
+			names = append(names, inst.Name)
+		}
+	}
+	if len(names) == 0 {
+		if all {
+			return nil, fmt.Errorf("no VM (ateam vm ls)")
+		}
+		return nil, fmt.Errorf("this folder has no VM: name one, or --all (ateam vm ls)")
+	}
+	return names, nil
+}
+
+// vmCommandTargets resolves the names of a vm command run now.
+func vmCommandTargets(cmd *cobra.Command, machines *vm.Machines, args []string) ([]string, error) {
+	if err := machines.Driver.Check(cmd.Context(), ""); err != nil {
+		return nil, err
+	}
+	list, err := machines.Driver.List(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	prefix, err := vmFolderPrefix()
+	if err != nil {
+		return nil, err
+	}
+	return vmTargets(list, prefix, args, vmAll)
+}
 
 var (
 	vmUpImage   string
@@ -83,17 +155,22 @@ func dirExists(path string) bool {
 }
 
 var vmUpCmd = &cobra.Command{
-	Use:   "up NAME [--from VM] [--mount PATH[:w]]... [--domain HOST]...",
-	Short: "Have a VM running: cloned when it does not exist, started when stopped",
-	Long: `Returns once the VM NAME runs and prints, on stdout, what reaches its
-Docker daemon from this machine:
+	Use:   "up [NAME] [--all] [--image BLOCK | --from VM] [--mount PATH[:w]]... [--domain HOST]...",
+	Short: "Have VMs running: this folder's, or the one named, started when stopped",
+	Long: `With no name, starts the VMs of this folder that are stopped, each as
+its last launch left it: the same folders, the same hosts. With a name,
+that VM.
 
-  eval "$(ateam vm up build --from docker-ref --domain registry-1.docker.io)" && docker ps
+For one VM it prints, on stdout, what reaches its Docker daemon from
+this machine:
 
-A VM that does not exist is made as a clone of the stopped VM --from
-names, seeing the --mount folders (at the same path as on this machine)
-and nothing else. A VM that exists keeps the mounts it was made with:
-remove it to change them.
+  eval "$(ateam vm up docker)" && docker ps
+
+A VM by hand, outside any profile: NAME with --image (a vm block, whose
+image is built when missing) or --from (a stopped VM) is made as a clone
+when it does not exist, seeing the --mount folders (at the same path as
+on this machine) and nothing else. A VM that exists keeps the mounts it
+was made with.
 
 Its network is held to a proxy that allows the --domain hosts and no
 other, by a rule on this machine that root in the VM cannot change: no
@@ -102,11 +179,37 @@ it runs; given none, it keeps the list it had. ` + "`ateam vm log NAME --blocked
 says what to add. With --open the VM gets Lima's own network instead:
 the internet and this machine's localhost.
 `,
-	Args: cobra.ExactArgs(1),
+	Args: cobra.MaximumNArgs(1),
 	RunE: runVMUp,
 }
 
 func runVMUp(cmd *cobra.Command, args []string) error {
+	machines, err := vmMachines()
+	if err != nil {
+		return err
+	}
+	// A VM made by hand is named in full.
+	if byHand := vmUpImage != "" || vmUpFrom != "" || len(vmUpMounts) > 0; byHand {
+		if len(args) != 1 || vmAll {
+			return fmt.Errorf("--image, --from and --mount make one VM: name it")
+		}
+		return upVM(cmd, machines, args[0], true)
+	}
+	names, err := vmCommandTargets(cmd, machines, args)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := upVM(cmd, machines, name, len(names) == 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upVM has one VM running, and prints what reaches its Docker when
+// asked.
+func upVM(cmd *cobra.Command, machines *vm.Machines, name string, export bool) error {
 	var mounts []vm.Mount
 	for _, entry := range vmUpMounts {
 		path, writable := strings.CutSuffix(entry, ":w")
@@ -120,10 +223,6 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 		}
 		mounts = append(mounts, m)
 	}
-	machines, err := vmMachines()
-	if err != nil {
-		return err
-	}
 	setHosts := cmd.Flags().Changed("domain") || cmd.Flags().Changed("deny-domain")
 	if vmUpOpen && setHosts {
 		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
@@ -133,17 +232,17 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--image names a vm block and --from a VM: give one")
 		}
 		// The image is looked for, and built, only for a VM to make.
-		if _, found, err := machines.Find(cmd.Context(), args[0]); err != nil {
+		if _, found, err := machines.Find(cmd.Context(), name); err != nil {
 			return err
 		} else if !found {
-			if vmUpFrom, err = buildVMImage(cmd, machines, vmUpImage); err != nil {
+			if vmUpFrom, err = buildVMImage(cmd, machines, vmUpImage, false); err != nil {
 				return err
 			}
 		}
 	}
-	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", args[0])
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", name)
 	run, err := machines.Up(cmd.Context(), vm.RunSpec{
-		UpSpec: vm.UpSpec{Name: args[0], From: vmUpFrom, Mounts: mounts},
+		UpSpec: vm.UpSpec{Name: name, From: vmUpFrom, Mounts: mounts},
 		Allow:  vmUpDomains, Deny: vmUpDenied, SetHosts: setHosts, Open: vmUpOpen,
 	})
 	if err != nil {
@@ -157,6 +256,9 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "ateam: WARNING the network of the VM %s is not confined: it reaches the internet and this machine's localhost\n", run.Name)
 	}
+	if !export {
+		return nil
+	}
 	fmt.Printf("export DOCKER_HOST=%s\n", run.DockerHost)
 	if run.DockerConfig != "" {
 		// The docker command hands the proxy named in this config to the
@@ -166,9 +268,9 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// buildVMImage builds the image of the vm block name where it is missing
-// and returns its Lima name.
-func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string) (string, error) {
+// buildVMImage returns the name of the image of the vm block name,
+// built where it is missing, and anew with again.
+func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string, again bool) (string, error) {
 	_, _, layers, err := launchPlaces()
 	if err != nil {
 		return "", err
@@ -177,41 +279,66 @@ func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string) (strin
 	if err != nil {
 		return "", err
 	}
-	chain, _, err := vmChain(cfg, name)
-	if err != nil {
-		return "", err
+	def, ok := cfg.VMs[name]
+	if !ok {
+		return "", fmt.Errorf("no vm block named %q (ateam.hcl)", name)
 	}
-	return machines.BuildImage(cmd.Context(), chain, func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) })
+	if def.CloneImage != "" {
+		if again {
+			return "", fmt.Errorf("vm %q uses the VM %s as its image (clone_image): ateam does not build it", name, def.CloneImage)
+		}
+		return def.CloneImage, nil
+	}
+	return machines.BuildImage(cmd.Context(), vmImage(def), again, func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) })
 }
 
-var vmBuildCmd = &cobra.Command{
-	Use:   "build VM",
-	Short: "Build the image of a vm block, where it is missing or its recipe changed",
-	Long: `Builds the image of the vm block VM (ateam.hcl; "base" and "docker" are
-built in) and prints its name. An image is a stopped VM: ` + "`ateam vm up NAME --image VM`" + `
-clones it, and builds it first when needed, so this command is for
-building ahead.
+var vmRebuildCmd = &cobra.Command{
+	Use:   "rebuild [BLOCK]",
+	Short: "Build the image of a vm block again",
+	Long: `Builds again the image of the vm block BLOCK (ateam.hcl; "docker" is
+built in) and prints its name; with no name, the images of the vm
+blocks this folder has VMs of. For a newer system or newer packages, the
+block's template being the same. A change of the template or of
+build_domains needs no command: the image is built again by itself at
+the next use.
 
-Each block of the chain (` + "`from`" + `) is an image of its own: Lima's template
-first, then each block's provision scripts, run as root in the VM with
-the build_domains of the chain as its only network. A build takes
-minutes; --verbose shows the scripts' output. An image whose recipe
-changed (a script, a host, its template, a block it is built on) is
-built again under another name; the old one stays until ` + "`ateam vm rm`" + `.`,
-	Args: cobra.ExactArgs(1),
+The image is created from the block's create_template and started once
+with build_domains as its only network; what the template installs is
+installed then, which takes minutes (--verbose shows Lima's progress).
+
+The VMs made from the image of before are copies and stay as they are:
+` + "`ateam vm rm NAME`" + ` to have one made again from the new image.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machines, err := vmMachines()
 		if err != nil {
 			return err
 		}
-		if err := machines.Driver.Check(cmd.Context(), ""); err != nil {
+		blocks := args
+		if len(blocks) == 0 {
+			// The blocks of this folder's VMs: a VM's name ends with its
+			// block's.
+			names, err := vmCommandTargets(cmd, machines, nil)
+			if err != nil {
+				return err
+			}
+			prefix, err := vmFolderPrefix()
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				blocks = append(blocks, strings.TrimPrefix(name, prefix))
+			}
+		} else if err := machines.Driver.Check(cmd.Context(), ""); err != nil {
 			return err
 		}
-		image, err := buildVMImage(cmd, machines, args[0])
-		if err != nil {
-			return err
+		for _, block := range blocks {
+			image, err := buildVMImage(cmd, machines, block, true)
+			if err != nil {
+				return err
+			}
+			fmt.Println(image)
 		}
-		fmt.Println(image)
 		return nil
 	},
 }
@@ -307,27 +434,48 @@ var vmLsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		printVMList(os.Stdout, list)
+		prefix, err := vmFolderPrefix()
+		if err != nil {
+			return err
+		}
+		printVMList(os.Stdout, list, prefix)
 		return nil
 	},
 }
 
 // printVMList prints the VMs, with what each really takes on disk beside
-// the ceiling of its disk.
-func printVMList(w io.Writer, list []vm.Instance) {
+// the ceiling of its disk. The VMs of this folder, whose names start
+// with prefix, come first and are marked.
+func printVMList(w io.Writer, list []vm.Instance, prefix string) {
 	if len(list) == 0 {
 		fmt.Fprintln(w, "no VM")
 		return
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tKIND\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX")
-	for _, inst := range list {
-		kind := "vm"
-		if vm.IsImage(inst.Name) {
-			kind = "image"
+	here := func(inst vm.Instance) bool { return !vm.IsImage(inst.Name) && strings.HasPrefix(inst.Name, prefix) }
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(a, b vm.Instance) int {
+		switch {
+		case here(a) && !here(b):
+			return -1
+		case here(b) && !here(a):
+			return 1
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", inst.Name, kind, inst.Status, inst.CPUs,
-			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk))
+		return 0
+	})
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	// The mark is the last column: the ones before keep their place for
+	// a script that reads them.
+	fmt.Fprintln(tw, "NAME\tKIND\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX\tFOLDER")
+	for _, inst := range list {
+		kind, folder := "vm", ""
+		switch {
+		case vm.IsImage(inst.Name):
+			kind = "image"
+		case here(inst):
+			folder = "this one"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", inst.Name, kind, inst.Status, inst.CPUs,
+			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk), folder)
 	}
 	_ = tw.Flush()
 }
@@ -337,98 +485,46 @@ func gib(bytes int64) string {
 	return fmt.Sprintf("%.1f GiB", float64(bytes)/(1<<30))
 }
 
-var vmStopCmd = &cobra.Command{
-	Use:   "stop NAME",
-	Short: "Stop a VM (its disk is kept)",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := vm.CheckName(args[0]); err != nil {
+// eachVMTarget runs do for each VM a command means, saying which.
+func eachVMTarget(cmd *cobra.Command, args []string, verb string, do func(*vm.Machines, string) error) error {
+	machines, err := vmMachines()
+	if err != nil {
+		return err
+	}
+	names, err := vmCommandTargets(cmd, machines, args)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		fmt.Fprintf(os.Stderr, "ateam: %s %s\n", verb, name)
+		if err := do(machines, name); err != nil {
 			return err
 		}
-		machines, err := vmMachines()
-		if err != nil {
-			return err
-		}
-		return machines.Stop(cmd.Context(), args[0])
-	},
+	}
+	return nil
 }
 
-var vmPruneDryRun bool
-
-var vmPruneCmd = &cobra.Command{
-	Use:   "prune",
-	Short: "Remove the images no vm block builds any more",
-	Long: `Removes the images (img-VM-KEY) that are not the image of a vm block of
-the configuration read here, nor one it is built on: what a changed
-recipe left behind. The VMs cloned from them are not touched: a clone
-has its own disk.
-
-A project that changes a vm block has images of its own: run from
-another folder, this command takes them for left behind. --dry-run
-lists what would go.`,
-	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		machines, err := vmMachines()
-		if err != nil {
-			return err
-		}
-		_, _, layers, err := launchPlaces()
-		if err != nil {
-			return err
-		}
-		cfg, err := runtime.Load(layers)
-		if err != nil {
-			return err
-		}
-		current := map[string]bool{}
-		for name := range cfg.VMs {
-			chain, _, err := vmChain(cfg, name)
-			if err != nil {
-				return err
-			}
-			for _, image := range vm.ImageNames(chain) {
-				current[image] = true
-			}
-		}
-		list, err := machines.Driver.List(cmd.Context())
-		if err != nil {
-			return err
-		}
-		removed := 0
-		for _, inst := range list {
-			if !vm.IsImage(inst.Name) || current[inst.Name] {
-				continue
-			}
-			removed++
-			if vmPruneDryRun {
-				fmt.Printf("would remove %s (%s on disk)\n", inst.Name, gib(vm.DiskUsed(inst.Dir)))
-				continue
-			}
-			fmt.Printf("removing %s (%s on disk)\n", inst.Name, gib(vm.DiskUsed(inst.Dir)))
-			if err := machines.Remove(cmd.Context(), inst.Name); err != nil {
-				return err
-			}
-		}
-		if removed == 0 {
-			fmt.Println("no image left behind")
-		}
-		return nil
+var vmStopCmd = &cobra.Command{
+	Use:   "stop [NAME] [--all]",
+	Short: "Stop VMs: this folder's, or the one named (their disks are kept)",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return eachVMTarget(cmd, args, "stopping", func(m *vm.Machines, name string) error { return m.Stop(cmd.Context(), name) })
 	},
 }
 
 var vmRmCmd = &cobra.Command{
-	Use:   "rm NAME",
-	Short: "Remove a VM and its disk, running or not",
-	Args:  cobra.ExactArgs(1),
+	Use:   "rm [NAME] [--all]",
+	Short: "Remove VMs and their disks, running or not: this folder's, or the one named",
+	Long: `Removes the VMs of this folder, or the VM named, with their disks and
+what was installed and built in them. The next launch whose profile
+gives the folder a VM makes it again, from the image of its vm block.
+
+An image is removed by its own name (` + "`ateam vm ls`" + `): it is built again at
+the next use.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := vm.CheckName(args[0]); err != nil {
-			return err
-		}
-		machines, err := vmMachines()
-		if err != nil {
-			return err
-		}
-		return machines.Remove(cmd.Context(), args[0])
+		return eachVMTarget(cmd, args, "removing", func(m *vm.Machines, name string) error { return m.Remove(cmd.Context(), name) })
 	},
 }
 
@@ -438,10 +534,10 @@ var (
 	vmProxyListen  string
 )
 
-var vmProxyCmd = &cobra.Command{
-	Use:   "proxy --domain HOST [--domain HOST]...",
+var proxyRunCmd = &cobra.Command{
+	Use:   "run --domain HOST [--domain HOST]...",
 	Short: "Run a filtering proxy in the foreground, to try an allow list",
-	Long: `Runs the proxy a VM's network goes through, alone and in the
+	Long: `Runs the proxy the network of a sandbox or of a VM goes through, alone and in the
 foreground, until Ctrl-C. It prints its URL, with its password, then one
 JSON line per decision: allowed (tunnel, forward) or blocked.
 
@@ -453,10 +549,10 @@ Try it from another terminal:
   curl -x "$URL" https://example.com/      # allowed when listed
   curl -x "$URL" https://www.google.com/   # 403 from the proxy otherwise`,
 	Args: cobra.NoArgs,
-	RunE: runVMProxy,
+	RunE: runProxy,
 }
 
-func runVMProxy(cmd *cobra.Command, _ []string) error {
+func runProxy(cmd *cobra.Command, _ []string) error {
 	listen := vmProxyListen
 	if listen == "" {
 		var err error
@@ -547,34 +643,24 @@ func vmStateDir(name string) string {
 	return filepath.Join(homeDirFlag(), "state", "vm", name)
 }
 
-// folderVMs returns the VMs of the current folder that have a log: the
-// ones ateam named after it.
-func folderVMs() ([]string, string, error) {
-	grantDir, _, _, err := launchPlaces()
-	if err != nil {
-		return nil, "", err
-	}
-	prefix := strings.TrimSuffix(launchVMName(grantDir, "x"), "x")
-	logs, _ := filepath.Glob(filepath.Join(homeDirFlag(), "state", "vm", prefix+"*", "logs", "network.jsonl"))
-	var names []string
-	for _, log := range logs {
-		names = append(names, filepath.Base(filepath.Dir(filepath.Dir(log))))
-	}
-	return names, grantDir, nil
-}
-
 func runVMLog(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
-		names, folder, err := folderVMs()
-		switch {
-		case err != nil:
+	// A log's file is named as it is; else a VM, this folder's by default.
+	if len(args) == 0 || filepath.Base(args[0]) == args[0] {
+		machines, err := vmMachines()
+		if err != nil {
 			return err
-		case len(names) == 0:
-			return fmt.Errorf("no VM with a log for %s: name one (ateam vm ls)", folder)
-		case len(names) > 1:
-			return fmt.Errorf("%s has several VMs: name one of %s, or see them together with ateam proxy logs", folder, strings.Join(names, ", "))
 		}
-		args = names
+		names, err := vmCommandTargets(cmd, machines, args)
+		switch {
+		case err != nil && len(args) == 0:
+			return err
+		case err != nil:
+			// A VM that is gone may still have a log, by its own name.
+		case len(names) > 1:
+			return fmt.Errorf("this folder has several VMs: name one of %s, or see them together with ateam proxy logs", strings.Join(names, ", "))
+		default:
+			args = names
+		}
 	}
 	path := args[0]
 	if filepath.Base(path) == path {
@@ -628,9 +714,9 @@ func printVMEvent(w io.Writer, line []byte, blockedOnly, asJSON bool) {
 }
 
 func init() {
-	vmProxyCmd.Flags().StringArrayVar(&vmProxyDomains, "domain", nil, "host the proxy allows: HOST, *.HOST, or either with :PORT (repeatable)")
-	vmProxyCmd.Flags().StringArrayVar(&vmProxyDenied, "deny-domain", nil, "host the proxy refuses, even when a --domain covers it (repeatable)")
-	vmProxyCmd.Flags().StringVar(&vmProxyListen, "listen", "", "loopback address and port to listen on (default: 127.0.0.1 and a free port)")
+	proxyRunCmd.Flags().StringArrayVar(&vmProxyDomains, "domain", nil, "host the proxy allows: HOST, *.HOST, or either with :PORT (repeatable)")
+	proxyRunCmd.Flags().StringArrayVar(&vmProxyDenied, "deny-domain", nil, "host the proxy refuses, even when a --domain covers it (repeatable)")
+	proxyRunCmd.Flags().StringVar(&vmProxyListen, "listen", "", "loopback address and port to listen on (default: 127.0.0.1 and a free port)")
 	vmLogCmd.Flags().BoolVarP(&vmLogFollow, "follow", "f", false, "go on with the decisions made after the end of the log")
 	vmLogCmd.Flags().BoolVar(&vmLogBlocked, "blocked", false, "only what was blocked")
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
@@ -641,7 +727,10 @@ func init() {
 	vmUpCmd.Flags().StringArrayVar(&vmUpDenied, "deny-domain", nil, "host the VM is refused, even when a --domain covers it (repeatable)")
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")
 	vmCmd.PersistentFlags().BoolVar(&vmVerbose, "verbose", false, "show limactl's own progress lines")
-	vmPruneCmd.Flags().BoolVar(&vmPruneDryRun, "dry-run", false, "list the images that would be removed")
-	vmCmd.AddCommand(vmUpCmd, vmBuildCmd, vmPruneCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmProxyCmd, vmLogCmd)
+	for _, c := range []*cobra.Command{vmUpCmd, vmStopCmd, vmRmCmd} {
+		c.Flags().BoolVar(&vmAll, "all", false, "every folder's VMs, not this folder's")
+	}
+	vmCmd.AddCommand(vmUpCmd, vmRebuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmLogCmd)
+	proxyCmd.AddCommand(proxyRunCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd, vmKeeperCmd)
 }

@@ -73,7 +73,7 @@ func (l *Driver) confine(inst vm.Instance, hold vm.Hold) (confinement, error) {
 func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm.Facts, error) {
 	name := inst.Name
 	if hold == nil {
-		return vm.Facts{}, l.startUnder(ctx, name, nil, nil)
+		return vm.Facts{}, l.startUnder(ctx, name, nil, nil, startTimeout)
 	}
 	if inst.SSHLocalPort == 0 {
 		return vm.Facts{}, fmt.Errorf("the VM %s has no fixed ssh port: it was not made by ateam (ateam vm rm %s, then up --from)", name, name)
@@ -109,7 +109,11 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 	if err := l.replaceInConfig(name, proxyStandIn, hold.URLFor(held.proxy)); err != nil {
 		return vm.Facts{}, err
 	}
-	return vm.Facts{ProxyInVM: held.proxy}, l.startUnder(ctx, name, held.wrap, held.env)
+	timeout := startTimeout
+	if hold.Build {
+		timeout = buildTimeout
+	}
+	return vm.Facts{ProxyInVM: held.proxy}, l.startUnder(ctx, name, held.wrap, held.env, timeout)
 }
 
 // CheckHeld shows, on Linux, that the QEMU of a running VM was started

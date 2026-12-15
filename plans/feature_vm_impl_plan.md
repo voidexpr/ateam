@@ -195,6 +195,107 @@ To find out first, and write down before building (half a day):
 3. How fence stops running its own two proxies: a mode in the fork where
    it is given the ports to hold the command to, and starts none.
 
+### Found out (2026-12-14, by reading the code; nothing was run)
+
+**1. Addresses and local names in the copied proxy
+(`internal/vmproxy/proxy/policy.go`, `proxy.go`, `dial.go`).**
+
+- It already does most of what was decided. An address is allowed only
+  when an address rule lists it. A name that resolves to a loopback,
+  private or link-local address is refused: 403, and a `blocked` event
+  with the reason `it resolves to an internal address; allow the address
+  itself to reach it`.
+- No rebinding hole: the name is resolved again when dialed, checked
+  again, and the addresses are dialed, never the name.
+- Rule forms it reads: `host`, `*.host`, `10.0.0.5`, `10.0.0.0/8`,
+  `[v6]:port`, `:PORT`, `:*`, `!` for a refusal. With no port: 443 and
+  80 only, so `10.0.0.5` alone does not open 5432.
+- Gaps against the decision:
+  - The refusal's text is DevVM's (`devvm network allow HOST`) and names
+    neither the address nor the entry to write. The copy is not edited:
+    ateam says it where it reads the log (`cmd/proxy_logs.go`).
+  - A name that resolves to a local address goes through when that
+    address is also listed. The decision was "refused". Closing it is a
+    change in DevVM. **Open: accept it, or ask upstream.**
+  - `localhost:5432` cannot be an entry (the name resolves to loopback):
+    it is written `127.0.0.1:5432`. ateam's `PolicyText` refuses any
+    `localhost` entry today and refuses a range (`/`): to change in B.
+  - HTTPS to an address: the proxy wants no TLS name, or the address
+    itself. A SOCKS client that resolves the name itself and then does
+    TLS is refused. In practice only `socks5h` (the name sent to the
+    proxy) works for TLS.
+
+**2. Where a SOCKS listener lives.**
+
+- The copy has no SOCKS server. The way planned holds: a small listener
+  of ateam's own turns each SOCKS5 request into `CONNECT host:port` to
+  the proxy, with `Proxy-Authorization: Basic ateam:PASSWORD`. The proxy
+  judges and logs.
+- Limits: a SOCKS answer is a code with no text; the proxy answers 403
+  for a refusal and for a failed connection alike (only the text of the
+  body differs). The listener answers "not allowed" for a 403 and the
+  log says which.
+- For a sandboxed command: threads of `ateam fence-exec`, which runs
+  outside the sandbox and already holds the proxy's URL in memory. No
+  new process, nothing on a command line. It reads bytes from the
+  sandboxed command with the user's access and is not confined like the
+  proxy's child: it must stay small and open only the proxy's port.
+- It must not be a service any local process can use: the listener asks
+  for the proxy's user and password (SOCKS5 username/password) and hands
+  them on. It then holds no secret. Cost: `nc -X 5` has no SOCKS
+  password, so ssh uses the HTTP proxy's CONNECT
+  (`ProxyCommand nc -X connect ...` with a password does not exist
+  either: **the ssh recipe needs its own small command, `ateam proxy
+  connect HOST PORT`, reading the URL from the environment**).
+- For a VM: the VM reaches one port of this machine, by ateam's own
+  rule (macOS profile, QEMU `guestfwd`). Two ways: a second port (two
+  rules, two checks), or the listener inside the VM beside transparent
+  mode (needs a Linux program in the guest). **Open: which.** Transparent
+  mode covers neither port 22 nor address rules.
+
+**3. fence with no proxy of its own (`~/projects/fence`).**
+
+- `Manager.Initialize` always starts both proxies; no setting turns them
+  off. The smallest change: a mode where the caller gives the two ports;
+  fence starts none and passes those ports to the code that already
+  takes `httpPort` and `socksPort`.
+- macOS: per port one profile line
+  (`allow network-outbound (remote ip "localhost:PORT")`).
+- Linux: the command is in its own network namespace; two `socat` on
+  the host carry a Unix socket to `localhost:PORT`, and fence's helper
+  in the sandbox listens on `127.0.0.1:3128` and `:1080`. It only needs
+  ports: pointing it at ours works unchanged.
+- In that mode fence must not write the proxy variables: on both systems
+  it puts them on a command line (`env VAR=... sandbox-exec`,
+  `bwrap --setenv`). ateam sets them in the command's environment, as it
+  does today.
+- Without fence's proxy between, each tool must send the password of
+  the proxy URL itself. A tool that ignores it gets 407. Not checked
+  tool by tool.
+- A `*` list is left to fence's own proxy today
+  (`cmd/sandbox_proxy.go`): with none, an open list needs its own rule
+  in ours (`**`). To decide in B2.
+
+### Decided after the findings (owner, 2026-12-14)
+
+- **The proxy's code is ours.** There is no upstream: `internal/vmproxy`
+  is edited as needed, and "devvm" leaves the names, headers and
+  messages. This replaces the rule "never edit the copy" and the
+  workarounds above that followed from it.
+- **A name whose local address is also listed is refused**, as decided:
+  changed in the proxy itself.
+- **SOCKS on the same port as HTTP, in the proxy itself.** The first
+  byte of a connection tells the two apart (a SOCKS5 request starts
+  with the byte 5, an HTTP request with a letter). So: no separate
+  listener, no second port for a VM, no second rule or check, nothing
+  new in `ateam fence-exec`. SOCKS5 with user and password (the
+  proxy's), by name (`socks5h`) or by address. The refusal's text and
+  the log line are ateam's own, and the log says a request came by
+  SOCKS.
+- B1 becomes: SOCKS in the proxy (same port), the local-address rule,
+  the texts. B2 (fence starts no proxy, both variables point at the one
+  port) and B3 (a VM: `ALL_PROXY` beside `HTTP_PROXY`) get simpler.
+
 Then:
 
 - B1. The SOCKS listener (new package, tests against a real proxy
