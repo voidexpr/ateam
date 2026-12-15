@@ -36,7 +36,8 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * `internal/tmuxctl` tests skip when tmux is unavailable
 
 ### Always
-* `make test`: always use, they run quickly
+* `make test`: always use, they run quickly (under a minute). No race detector; the package `cmd` runs in several processes side by side (`test/go-tests.sh`)
+* `make test-race`: the same tests under the race detector, about three times longer. `make check`, `make run-ci` and `make test-all` run this one, so a commit is still checked for races
 
 ### CLI Related / end-to-end testing
 * `make test-cli`: slightly slower, run on most changes related to ateam's dealing with its environment or CLI interface
@@ -64,7 +65,7 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 * `make test-all`: runs all of the above, run when making extensive changes, slower and incurs API costs. It includes the sandbox and probe targets, so it cannot run from inside an agent's sandbox: ask the owner
 
 ## How to check code quality
-* `make check`: quick local health check — test + fmt-check + check-tidy + check-docs + lint
+* `make check`: quick local health check — test-race + fmt-check + check-tidy + check-docs + lint
 * `make run-ci`: full CI pipeline — `check` plus `vuln` and `deadcode`; run before commit (also referenced in the git section above)
 * `make fmt`: auto-format with gofmt
 * `make tidy`: `go mod tidy`

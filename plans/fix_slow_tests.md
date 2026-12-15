@@ -1,7 +1,7 @@
 # Slow tests: where the time goes and what to do
 
-Status: measured 2026-12-14, nothing changed. A list of options with their
-expected gain, to choose from.
+Status: measured 2026-12-14. A1 and A2 are done the same day (section 6);
+the rest is a list of options with their expected gain, to choose from.
 
 ## 1. What was measured
 
@@ -148,3 +148,26 @@ go tool pprof -top -cum cmd.test cmd.prof
 ```
 
 A target that prints the 20 slowest tests would keep this visible.
+
+## 6. Done: A1 and A2 (2026-12-14)
+
+- `make test`: no race detector, `cmd` in several processes
+  (`test/go-tests.sh`; half the cores, 8 at most; `TEST_SHARDS=N`).
+- `make test-race`: the same under the race detector. `make check`, and so
+  `make run-ci`, and `make test-all` run this one: a commit is still
+  checked for races.
+- No test was changed or left out: the 332 tests of `cmd` are listed from
+  the test binary and each goes to one process.
+
+Measured on the same machine, from an agent's sandbox:
+
+| | Before | After |
+|---|---|---|
+| `make test` | about 205 s (with `-race`) | 22 s |
+| `make test-race` | about 205 s | 56 s |
+
+- What sets the time now: the slowest share of `cmd` (18 s without
+  `-race`, 49 s with: the one holding `TestShimTargetWhereverAteamIs`),
+  then `internal/vmproxy/proxy` (14 s) and `internal/runtime` (9 s; 24 s
+  with `-race`).
+- Next by gain: C1, then B1 and B3.
