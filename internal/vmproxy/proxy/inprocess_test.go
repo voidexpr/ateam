@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"sync"
@@ -31,7 +32,7 @@ func newServer(c Config, std IO, l *log.Logger, out io.Writer) (*server, error) 
 	if err != nil {
 		return nil, err
 	}
-	s.egress.lookup, s.egress.connect = net.DefaultResolver.LookupNetIP, (&net.Dialer{Timeout: dialWait}).DialContext
+	s.egress.lookup, s.egress.connect = lookupLocalhost, (&net.Dialer{Timeout: dialWait}).DialContext
 	// The tests' far ends are on the loopback, under names (TestNameToInternalAddress turns it off).
 	s.egress.namesToInternal = true
 	for _, u := range []*upstream{s.egress.up.https, s.egress.up.http} {
@@ -41,6 +42,16 @@ func newServer(c Config, std IO, l *log.Logger, out io.Writer) (*server, error) 
 	}
 	s.egress.pol.all()
 	return s, nil
+}
+
+// lookupLocalhost is the system's resolver, but for localhost, where the tests' far ends are. The
+// proxy looks names up with a final dot (lookupName), and Linux doesn't find "localhost." in
+// /etc/hosts: it asks the DNS server, whose answer differs from one machine to the next.
+func lookupLocalhost(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	if host == "localhost." {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, network, host)
 }
 
 // newSecrets is the child's bindings in path ("": none), read in the test's process, their
