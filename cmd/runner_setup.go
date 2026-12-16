@@ -674,10 +674,8 @@ func unattendedProfile(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runti
 	add(sandboxpolicy.LaunchRead, "agent "+ac.Name+", ro_paths", ac.ROPaths...)
 	if stateDir := env.StateDir(); stateDir != "" {
 		add(sandboxpolicy.LaunchWrite, "the run's output folder", filepath.Join(stateDir, "runtime"))
-		if dir := configDirGrant(ac.ConfigDir, stateDir); dir != "" {
-			add(sandboxpolicy.LaunchWrite, "agent "+ac.Name+", config_dir", dir)
-		}
 	}
+	openConfigDir(&composed, ac, configDirGrant(ac.ConfigDir, env.StateDir()), true)
 	if env.Config != nil {
 		extra := env.Config.SandboxExtra
 		add(sandboxpolicy.LaunchWrite, "sandbox_extra allow_write", extra.AllowWrite...)
@@ -752,7 +750,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 // configDirGrant returns the folder to make writable for an agent's
 // config_dir: the directory itself, or for a templated one
 // ("agents/{{ROLE}}") the folder above the first template. "" without a
-// config_dir: the agent/<type> profile then covers the agent's own files.
+// config_dir: the agent/<type> profile then opens the CLI's own folder.
 func configDirGrant(configDir, stateDir string) string {
 	if configDir == "" {
 		return ""

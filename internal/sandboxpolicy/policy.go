@@ -184,6 +184,7 @@ type Input struct {
 	Profiles []string
 	Agent    string
 	AddAgent bool
+	AgentDir string
 	Extra    []LaunchRule
 	// MaxPaths and MaxEntries limit the expansion of wildcard rules, 0 for
 	// the defaults (see Launch).
@@ -330,7 +331,7 @@ func Build(in Input) (*Policy, error) {
 		}
 		connect = append(connect, Rule{Path: RealPath(path), Source: entry.Source, Reason: "a socket the command may connect to"})
 	}
-	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: extra,
+	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, AgentDir: in.AgentDir, Extra: extra,
 		MaxPaths: in.MaxPaths, MaxEntries: in.MaxEntries, GOOS: in.GOOS}, workDir, home)
 	if err != nil {
 		return nil, err

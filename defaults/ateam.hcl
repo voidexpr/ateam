@@ -1755,6 +1755,9 @@ profile "sandbox/private-files" {
 // Claude Code: its own files (it edits them) and its login, which it needs
 // to sign in: the keychain on macOS, ~/.claude/.credentials.json on Linux.
 // A launch adds agent/<type> for the agent it runs.
+// {{agent.config_dir}} is the agent's config_dir in this launch, else
+// CLAUDE_CONFIG_DIR, else ~/.claude. {{agent.config_file}} is the
+// .claude.json in it, ~/.claude.json for ~/.claude.
 profile "agent/claude" {
   // Claude's program: the launcher and the versions it leads to. Under an
   // open home these change nothing and are not sent to the backend; under
@@ -1762,9 +1765,17 @@ profile "agent/claude" {
   read_filter = <<-EOF
     ~/.local/bin/claude
     ~/.local/share/claude
+
+    # with another config_dir, read-only: its settings may name files here
+    # (hooks, a status line). Writable, a command in the sandbox could
+    # change what your own Claude runs outside of it.
+    ~/.claude
   EOF
   write_filter = <<-EOF
-    ~/{.claude,.claude.json,.claude.json.lock,.cache/claude,.local/state/claude}
+    {{agent.config_dir}}
+    {{agent.config_file}}
+    {{agent.config_file}}.lock
+    ~/{.cache/claude,.local/state/claude}
     ~/Library/Caches/claude-cli-nodejs
 
     # sandbox/secrets excludes exactly these paths in its read filter. An
@@ -1776,7 +1787,7 @@ profile "agent/claude" {
     # replaces nothing and says so (a warning), as in `ateam profile show
     # agent/claude`.
     override include ~/Library/Keychains
-    override include ~/.claude/.credentials.json
+    override include {{agent.config_dir}}/.credentials.json
   EOF
   // mcp-proxy: the claude.ai connectors. platform.claude.com: the login's
   // tokens; without it Claude does not start right after a login (seen
@@ -1803,13 +1814,13 @@ profile "agent/ateam" {
 // under /opt/homebrew, which both backends read. Another install (npm)
 // needs a read rule of its folder.
 profile "agent/codex" {
-  // sandbox/secrets excludes exactly ~/.codex/auth.json: Codex's login when
-  // it keeps its files in ~/.codex (no config_dir of ateam's). The override
+  // {{agent.config_dir}}: the agent's config_dir, else CODEX_HOME, else
+  // ~/.codex. sandbox/secrets excludes exactly ~/.codex/auth.json. The override
   // opens it, read and write (Codex refreshes its token there), as
   // agent/claude reopens the login keychain.
   write_filter = <<-EOF
-    ~/.codex
-    override include ~/.codex/auth.json
+    {{agent.config_dir}}
+    override include {{agent.config_dir}}/auth.json
   EOF
   domains      = ["api.openai.com", "chatgpt.com", "auth.openai.com"]
 }

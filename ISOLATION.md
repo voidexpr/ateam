@@ -172,7 +172,7 @@ When something is refused inside the sandbox, nono names the path or host at the
 
 ### Attended launches: `chat`, `run`, `shell`
 
-- `chat` starts the profile's agent with your own agent configuration, or the `config_dir` of the agent's `attended` block (see [Separate config directory](#separate-config-directory-for-the-coding-agent)), opened in the sandbox. The `agent/<type>` profile is added. The attended block's `settings` reach Claude through `--settings`.
+- `chat` starts the profile's agent with your own agent configuration, or the `config_dir` of the agent's `attended` block (see [Separate config directory](#separate-config-directory-for-the-coding-agent)). The `agent/<type>` profile is added: it opens that directory. `run` and `shell` start no agent and do not open it: list `agent/claude` for a shell you start Claude in. The attended block's `settings` reach Claude through `--settings`.
 - `chat`, `shell` and `run` set `ATEAM_MODE=attended` for their command: an ateam started inside (`ateam exec` typed in a chat) runs its agents attended too, with the same config directory.
 - Claude's own sandbox is turned off for the launch (it cannot nest inside another). Its permission prompts follow your own settings; add `-- --dangerously-skip-permissions` to skip them, since nono is the boundary.
 - ateam waits for the command and compares `.git/config` and `.git/hooks` afterwards, as a second check behind the read-only rule. A change is listed, the versions from before the run are kept, and the launch exits with code 3.
@@ -190,7 +190,7 @@ ateam exec "review the diff" --profile sandbox/nono/open,dev/go --read ~/.ssh/co
 - With or without a project: a run outside a project is sandboxed the same way.
 
 - The agent runs as in any container: its `inside_container` block applies (no agent sandbox, permission prompts skipped). Claude is also started with `--settings '{"sandbox":{"enabled":false}}'`, so a `settings.json` of its config directory that enables its sandbox does not apply.
-- The `agent/<type>` profile is added, plus what the run writes: the agent's `config_dir`, `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes. An unattended run says every rule an override replaced on stderr, the agent profile's too (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
+- The `agent/<type>` profile is added, which opens the agent's `config_dir`, plus what the run writes: `runtime/`, the agent's `rw_paths` / `ro_paths` and the project's `sandbox_extra`. Each of these paths acts as an override: it opens exactly the path a profile excludes. An unattended run says every rule an override replaced on stderr, the agent profile's too (`ateam: write ~/.gnupg (agent claude, rw_paths) replaces exclude ~/.gnupg (...)`).
 - The agent's profile is used above the profiles selected: its `override` lines reach them. See [CONFIG.md → Filters](CONFIG.md#filters), the order of use.
 - When one of those lies inside the user's ateam directory (the agent's config folder, the output of a run without a project), it is opened inside that directory, which stays closed as a whole: its configuration, secrets, state database, logs and the other agents' folders.
 - The agent uses its host login (`ateam login`). Unlike Docker, no secret has to be configured up front.
@@ -540,7 +540,7 @@ agent "claude" {
 }
 ```
 
-The agent reads/writes `.credentials.json`, `.claude.json`, `settings.json` from that directory. For codex agents `config_dir` sets `CODEX_HOME` instead. Under a sandbox backend the directory is opened writable, inside `~/.ateam` too. See [CONFIG.md → Attended and unattended](CONFIG.md#attended-and-unattended) and [Template Variables](CONFIG.md#template-variables) (you can also use `{{ROLE}}` for per-role isolation, unattended only).
+The agent reads/writes `.credentials.json`, `.claude.json`, `settings.json` from that directory. For codex agents `config_dir` sets `CODEX_HOME` instead. Under a sandbox backend the `agent/<type>` profile opens the directory writable, inside `~/.ateam` too. `~/.claude` is then read-only, its `.credentials.json` closed: your settings can still name a hook or a status line kept there, and a sandboxed agent cannot change what your own Claude runs outside the sandbox. See [CONFIG.md → Attended and unattended](CONFIG.md#attended-and-unattended) and [Template Variables](CONFIG.md#template-variables) (you can also use `{{ROLE}}` for per-role isolation, unattended only).
 
 To authenticate, run `ateam login` (optionally `--profile` / `--agent`): it logs into each distinct `config_dir` of the agent in turn, one login when both modes share one, the CLI's own directory when neither sets one. `--config-dir PATH` logs into that directory only. It strips the credential env vars that would shadow a stored login, runs the CLI's own login command, then prints its auth status. Repeat it when the login expires.
 

@@ -988,10 +988,26 @@ What a sandbox filter may hold:
 | `xattr:` rule | Ignored, with a warning: the same walk, and the attribute in use means "not backed up" |
 | `max-file-size`, `types` lines | Ignored, with a warning: settings for backups |
 | `root` line | Refused |
+| `{{agent.config_dir}}`, `{{agent.config_file}}` | Replaced by a path of the launch: see [Values of the launch](#values-of-the-launch) |
 | `version 1` | Refused. Convert the file: `autoversion filter convert --anchor '~' FILE` (`--anchor /` for a filter that had `root /`) |
 
 - An error shows when the configuration loads. Warnings show in the launch summary (`--dry-run`), on stderr at a launch, and in `ateam profile show`. A filter shared with a backup still loads.
 - `ateam profile show NAME` prints the combined read and write filters of a profile: each rule as written, with the profile it is written in.
+
+###### Values of the launch
+
+A filter holds no condition. Where a path depends on the launch, the filter names a value, and ateam puts the path there. In the filters of `agent/claude` and `agent/codex`:
+
+| Value | What it is |
+|---|---|
+| `{{agent.config_dir}}` | The agent's `config_dir` in this launch (its `attended` or `unattended` block), else `CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the environment, else `~/.claude` / `~/.codex` |
+| `{{agent.config_file}}` | Claude only: `.claude.json` in that folder; `~/.claude.json` when neither the block nor the environment names a folder |
+
+- In the profile of another agent than the launch's, the value is that CLI's own folder.
+- Any other `{{...}}`, or one of these in another profile, is an error when the configuration loads.
+- A `config_dir` that holds a character of the filter syntax (`* ? [ ] { } , \ $ !`) is refused at launch.
+- For a templated `config_dir` (`agents/{{ROLE}}`) it is the folder above the first template.
+- A layer that replaces the `write_filter` of `agent/claude` has to name `{{agent.config_dir}}` itself: nothing else opens the folder.
 
 ###### Wildcards
 
@@ -1050,7 +1066,7 @@ The command line adds to the filters of a launch:
 
 - The lines belong to the launch's own filters, at the top of the order of use: a flag reaches every profile of the launch, the agent's included.
 - `--exclude PATH` also replaces an `override include PATH` of a profile: `ateam chat --profile sandbox/nono/open --exclude ~/Library/Keychains` closes the keychains that `agent/claude` opens. The flag wins.
-- The paths ateam's configuration gives an unattended run act the same way, as override lines of the launch: an agent's `rw_paths` and `config_dir`, the run's output folder and `sandbox_extra.allow_write` as `--write`; `ro_paths` and `sandbox_extra.allow_read` as `--read`. One that replaces a rule is listed with what set it (`write ~/.gnupg (agent claude, rw_paths): replaces exclude ~/.gnupg (...)`): in the summary. An unattended run prints no summary: it says every replacement on stderr, the agent profile's too. One that replaces nothing draws no warning.
+- The paths ateam's configuration gives an unattended run act the same way, as override lines of the launch: an agent's `rw_paths`, the run's output folder and `sandbox_extra.allow_write` as `--write`; `ro_paths` and `sandbox_extra.allow_read` as `--read`. One that replaces a rule is listed with what set it (`write ~/.gnupg (agent claude, rw_paths): replaces exclude ~/.gnupg (...)`): in the summary. An unattended run prints no summary: it says every replacement on stderr, the agent profile's too. One that replaces nothing draws no warning.
 - On the command line a relative path is under the current folder, as in a shell. In a profile's filter `./x` is under the folder granted to the launch.
 - The launch summary prints the absolute path each flag resolved to and the rules it replaced. A flag that replaces nothing draws no warning.
 - Two flags on one path (`--read X --exclude X`) are an error.
@@ -1100,7 +1116,7 @@ Built-in composable profiles (`ateam profile list`):
 | `sandbox/BACKEND/native/darwin`, `.../native/linux` | Parts of `native`: the rules of one backend on one system, with `backend_defaults` |
 | `sandbox/secrets` | Unreadable: keys and credentials, shell histories, app data that holds logins (browsers, password managers, on macOS `~/Library/{Application Support,Containers,Group Containers,Preferences,Cookies,Safari,Accounts,Keychains}`), external volumes, on Linux the sockets that control the machine, and the folders of terminal multiplexers (see [ISOLATION.md](ISOLATION.md#terminal-multiplexers)) |
 | `sandbox/private-files` | Unreadable: `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, cloud folders (`~/Dropbox`, `~/.dropbox`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`), `~/Library/{Mail,Messages,Calendars}`, Thunderbird's folders, and Sublime Text's session folder (`Local`: the text of unsaved files) |
-| `agent/claude`, `agent/codex` | The agent's own files and API hosts. `agent/claude` also reads Claude's program (`~/.local/bin/claude`, `~/.local/share/claude`) |
+| `agent/claude`, `agent/codex` | The agent's own files (the folder of its `config_dir`) and API hosts. `agent/claude` also reads Claude's program (`~/.local/bin/claude`, `~/.local/share/claude`) and `~/.claude`, which is read-only when `config_dir` is another folder |
 | `agent/ateam` | ateam's own files open, to run ateam inside the sandbox |
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/github`, `dev/all` | The caches a toolchain writes, the folders of the home it reads (`~/go`, `~/.cargo`, `~/.rustup`, `~/.nvm`...) and the hosts it reaches |
 | `dev/macos`, `dev/ios` | Xcode, macOS only. `xcodebuild` runs outside the sandbox, and with `dev/ios` `xcrun simctl`, `xcrun devicectl` and `open -a Simulator`. SwiftPM runs in a sandbox of its own, with `--disable-sandbox` added. Not in `dev/all`. See [ISOLATION.md → Xcode](ISOLATION.md#xcode-devmacos-and-devios) |
@@ -1215,7 +1231,7 @@ profile "sandbox/nono/project" {
 - Nothing else of the home is readable. What a program needs to run comes from the backend (`native`).
 - The folder of the launch may lie under a closed place (`~/Documents/proj`): the include of `.` is nearer than the exclude, as under `open`.
 - Git's own files (`.git/config`, `.git/hooks`) are read-only, as wherever the folder is writable.
-- The agent's own files come from its profile, which `ateam chat` and the unattended commands use on their own: `agent/claude` writes `~/.claude` and reads Claude's program. For `agent/codex` only `~/.codex` is listed: where it was looked at, the program is under `/opt/homebrew`, which both backends read.
+- The agent's own files come from its profile, which `ateam chat` and the unattended commands use on their own: `agent/claude` writes the agent's `config_dir` (`~/.claude` without one) and reads `~/.claude` and Claude's program. For `agent/codex` only its `config_dir` (`~/.codex` without one) is listed: where it was looked at, the program is under `/opt/homebrew`, which both backends read.
 - A toolchain: add its `dev/*` profile, `--profile sandbox/nono/project,dev/go`. Each reads the folders of the home its toolchain uses and writes its caches:
 
 | Profile | Reads | Not listed |

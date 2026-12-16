@@ -409,10 +409,10 @@ func (p *launchPlan) planAttended(cfg *runtime.Config, mode launchMode, projectD
 	if dir != "" {
 		p.configDir = dir
 		p.env = append(p.env, agent.ConfigDirEnv(ac.TypeName())+"="+dir)
-		if p.container.EnforcesPolicy() {
-			p.prof.Extra = append(p.prof.Extra, extraRule(sandboxpolicy.LaunchWrite, dir, "agent "+ac.Name+", attended config_dir"))
-		}
 	}
+	// Opened by the agent's profile, which a run or a shell has only when
+	// it is listed.
+	openConfigDir(p.prof, &ac, dir, mode == modeChat && p.container.EnforcesPolicy())
 	if mode != modeChat || ac.TypeName() != agent.NameClaude {
 		return nil
 	}
@@ -434,6 +434,26 @@ func (p *launchPlan) planAttended(cfg *runtime.Config, mode launchMode, projectD
 		p.settings = agent.ClaudeSandboxOff
 	}
 	return nil
+}
+
+// openConfigDir gives the launch's profile the config dir of its agent:
+// dir, else the one the environment names, which the CLI then uses. The
+// agent/TYPE profile opens it ({{agent.config_dir}}). An agent type without
+// such a profile gets it as a path of the launch, when grant is set.
+func openConfigDir(prof *runtime.ProfileConfig, ac *runtime.AgentConfig, dir string, grant bool) {
+	if dir == "" {
+		dir = os.Getenv(agent.ConfigDirEnv(ac.TypeName()))
+		if dir == "" {
+			return
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+	}
+	prof.AgentConfigDir = dir
+	if prof.FilterAgent == "" && grant {
+		prof.Extra = append(prof.Extra, extraRule(sandboxpolicy.LaunchWrite, dir, "agent "+ac.Name+", config_dir"))
+	}
 }
 
 // configDirNotice says when the environment names another config dir than
@@ -515,7 +535,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: extra,
-		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded,
+		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded, AgentDir: prof.AgentConfigDir,
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
 		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services, Sysctls: prof.Sysctls,
 		OpenAteam: prof.AteamFiles == "open",
@@ -787,7 +807,7 @@ func (p *launchPlan) describe(w io.Writer) {
 
 // launchFilters is what the filters of a composed profile are made of.
 func launchFilters(p *runtime.ProfileConfig) sandboxpolicy.Launch {
-	return sandboxpolicy.Launch{Profiles: p.FilterUses, Agent: p.FilterAgent, AddAgent: p.FilterAgentAdded, Extra: p.Extra,
+	return sandboxpolicy.Launch{Profiles: p.FilterUses, Agent: p.FilterAgent, AddAgent: p.FilterAgentAdded, AgentDir: p.AgentConfigDir, Extra: p.Extra,
 		MaxPaths: p.WildcardMaxPaths, MaxEntries: p.WildcardMaxEntries}
 }
 

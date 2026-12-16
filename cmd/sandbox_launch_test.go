@@ -764,3 +764,41 @@ func TestAttendedLaunch(t *testing.T) {
 		t.Errorf("chat without a sandbox: settings %q", plain.settings)
 	}
 }
+
+// The agent's profile opens the config dir of the launch: the attended
+// block's, else the environment's. ~/.claude is then read-only. A run gets
+// neither: it starts no agent.
+func TestLaunchOpensConfigDir(t *testing.T) {
+	launchFixture(t)
+	home := os.Getenv("HOME")
+	profiles := []string{"sandbox/ateam-fence/project"}
+	own := filepath.Join(home, ".claude")
+	check := func(mode launchMode, args []string, dir string, opened bool) {
+		t.Helper()
+		plan, err := planLaunch(&launchFlags{profiles: profiles}, mode, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write := rulePaths(plan.policy.Write)
+		if slices.Contains(write, dir) != opened || slices.Contains(write, own) || slices.Contains(write, own+".json") {
+			t.Errorf("mode %v: write = %v", mode, write)
+		}
+		if read := rulePaths(plan.policy.Read); slices.Contains(read, own) != opened {
+			t.Errorf("mode %v: read = %v", mode, read)
+		}
+	}
+	fromEnv := filepath.Join(home, "env-claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", fromEnv)
+	check(modeChat, nil, fromEnv, true)
+
+	config := filepath.Join(os.Getenv(runtime.HomeEnv), runtime.ConfigFile)
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("agent \"claude\" {\n  attended { config_dir = \"~/.ateam/state/agents/mine\" }\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(home, ".ateam", "state", "agents", "mine")
+	check(modeChat, nil, mine, true)
+	check(modeRun, []string{"true"}, mine, false)
+}

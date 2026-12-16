@@ -282,6 +282,10 @@ type ProfileConfig struct {
 	// when no profile names it (an attended agent, an unattended run).
 	FilterAgent      string
 	FilterAgentAdded bool
+	// AgentConfigDir is the config dir of that agent in this launch,
+	// absolute: what its profile names {{agent.config_dir}}. "" for the
+	// CLI's own.
+	AgentConfigDir string
 	// WildcardMaxPaths and WildcardMaxEntries are the limits of the
 	// expansion of wildcard rules at a launch: the paths they may produce
 	// and the entries the walk may visit. 0: the defaults

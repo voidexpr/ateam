@@ -124,6 +124,9 @@ type Launch struct {
 	// or through `use`. Where a profile uses it, that use is left out.
 	Agent    string
 	AddAgent bool
+	// AgentDir is the config dir of that agent, absolute: what its profile
+	// names {{agent.config_dir}}. "": the CLI's own (~/.claude, ~/.codex).
+	AgentDir string
 	Extra    []LaunchRule
 	// MaxPaths and MaxEntries limit the expansion of the wildcard rules:
 	// the paths produced and the entries visited, an error above. 0: the
@@ -264,6 +267,7 @@ type filterResolver struct {
 	warns *[]string
 	// agent is the profile used once, above the selected ones; "" for none.
 	agent    string
+	agentDir string // Launch.AgentDir
 	selected []string
 	// goos is the system of the launch; backend holds the filters, as the
 	// library names them, that describe a backend, and stamps what they
@@ -336,7 +340,19 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 			}
 		}
 	}
-	file, err := r.parse(text, r.side+" of profile "+profile)
+	dir := ""
+	if profile == r.agent {
+		dir = r.agentDir
+	}
+	values, err := agentValues(profile, dir, r.home)
+	if err != nil {
+		return nil, &filterError{err.Error()}
+	}
+	where := r.side + " of profile " + profile
+	if text, err = putValues(text, values, where); err != nil {
+		return nil, err
+	}
+	file, err := r.parse(text, where)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +366,11 @@ func (r *filterResolver) Lookup(name string) (*filterrules.File, error) {
 		// overrides-nothing). A text that does not parse is reported by
 		// the write side.
 		quiet := &filterResolver{src: r.src, side: writeSide}
-		if write, err := quiet.parse(p.Write, ""); err == nil {
+		writeText, err := putValues(p.Write, values, "")
+		if err != nil {
+			writeText = ""
+		}
+		if write, err := quiet.parse(writeText, ""); err == nil {
 			for _, rule := range write.Rules {
 				if !rule.Override || rule.Kind != filterrules.Include {
 					continue
@@ -546,7 +566,7 @@ func (f Filters) bindSide(name string, groups []string, l Launch, agent string, 
 	if goos == "" {
 		goos = goruntime.GOOS
 	}
-	resolver := &filterResolver{src: f, side: name, warns: warns, agent: agent, selected: l.Profiles,
+	resolver := &filterResolver{src: f, side: name, warns: warns, agent: agent, agentDir: l.AgentDir, selected: l.Profiles,
 		injected: map[ruleKey]int{}, goos: goos, backend: map[string]bool{}, stamps: stamps,
 		root: root, home: home, user: map[writtenRule]filterrules.RuleSource{}}
 	s := &side{name: name, resolver: resolver, launch: map[string]LaunchRule{}, walk: walk}
