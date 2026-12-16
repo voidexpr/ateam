@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,20 +60,26 @@ func TestSandboxProxyNotStarted(t *testing.T) {
 	shortHome(t)
 	work := t.TempDir()
 	cfg := &fence.Config{}
-	stop, err := startSandboxProxy(context.Background(), cfg, work)
-	if err != nil || cfg.Network.UpstreamProxy != "" {
-		t.Fatalf("no host: %v, %+v", err, cfg.Network)
+	if p, err := startSandboxProxy(context.Background(), cfg, work); err != nil || p != nil {
+		t.Fatalf("no host: %v, %+v", p, err)
 	}
-	stop()
 	cfg.Network.AllowedDomains = []string{"*"}
-	if _, err := startSandboxProxy(context.Background(), cfg, work); err != nil || cfg.Network.UpstreamProxy != "" || len(cfg.Network.AllowedDomains) != 1 {
-		t.Fatalf("every host: %v, %+v", err, cfg.Network)
+	if p, err := startSandboxProxy(context.Background(), cfg, work); err != nil || p != nil || len(cfg.Network.AllowedDomains) != 1 {
+		t.Fatalf("every host: %v, %v, %+v", p, err, cfg.Network)
 	}
 	if dirExists(proxyStateDir()) {
 		t.Error("a proxy's folder was made for a command that has none")
 	}
 	if name := sandboxProxyName("/x/My App"); !strings.HasPrefix(name, "my-app-") || !strings.HasSuffix(name, "-sandbox") {
 		t.Errorf("name: %s", name)
+	}
+	// What a command is told of its proxy: the address the command sees
+	// it at, HTTP and SOCKS alike, with the proxy's password.
+	env := (&sandboxProxy{port: 41001, url: "http://ateam:s3cret@127.0.0.1:41001"}).env("127.0.0.1:3128")
+	for _, want := range []string{"HTTPS_PROXY=http://ateam:s3cret@127.0.0.1:3128", "ALL_PROXY=socks5h://ateam:s3cret@127.0.0.1:3128", "NO_PROXY=localhost,127.0.0.1,::1"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the command's environment lacks %s: %v", want, env)
+		}
 	}
 }
 

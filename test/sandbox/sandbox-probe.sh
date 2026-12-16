@@ -159,6 +159,13 @@ base() {
         # A program that ignores the proxy must reach nothing, an allowed
         # host included: the host list lives in the proxy.
         refused "reach a host directly, without the proxy" 'curl -k --noproxy "*" -sS -m 10 -o /dev/null https://example.com'
+        # What is no HTTP goes by SOCKS, through the same proxy: under
+        # ateam-fence the command is told ateam's proxy in ALL_PROXY.
+        case "${ALL_PROXY:-}" in socks5h://ateam:*)
+            allowed "reach a host of --domain by SOCKS (ALL_PROXY)" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.com'
+            refused "reach another host by SOCKS" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.org'
+            ;;
+        esac
         # Not judged: whether the certificate of the allowed host verifies.
         # On macOS a sandbox may leave curl with /etc/ssl/cert.pem alone,
         # without the system's trust service (see SANDBOX_DIFFERENCES.md).

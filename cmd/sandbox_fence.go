@@ -76,14 +76,19 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 		return 0, err
 	}
 	// The hosts of the command are decided and logged by ateam's proxy,
-	// started here with the command.
-	stopProxy, err := startSandboxProxy(context.Background(), cfg, workDir)
+	// started here with the command. fence holds the command to its port.
+	proxy, err := startSandboxProxy(context.Background(), cfg, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("the proxy of this command: %w", err)
 	}
-	defer stopProxy()
 	manager := fence.NewManager(cfg, false, false)
 	defer manager.Cleanup()
+	if proxy != nil {
+		defer proxy.stop()
+		if err := manager.SetExternalProxy(proxy.port); err != nil {
+			return 0, fmt.Errorf("ateam-fence: %w", err)
+		}
+	}
 	if len(exposures) > 0 {
 		manager.SetService(fence.ServiceOptions{Exposures: exposures})
 	}
@@ -109,6 +114,11 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	cmd.Dir = workDir
 	cmd.Env = append(fenceEnv(os.Environ()), sandboxpolicy.InSandboxEnv+"=1", claudeTempEnv+"="+fenceTempDir)
 	cmd.Env = append(cmd.Env, fenceExecEnv...)
+	if proxy != nil {
+		// In the command's environment, not on its command line: the URL
+		// holds the proxy's password.
+		cmd.Env = append(cmd.Env, proxy.env(manager.ExternalProxyAddr())...)
+	}
 	return runAttached(cmd, nil), nil
 }
 

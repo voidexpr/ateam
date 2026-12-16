@@ -3,10 +3,12 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ateam/internal/vm"
@@ -15,12 +17,13 @@ import (
 
 // The network of a sandboxed command goes through ateam's proxy, the one
 // a VM has: one implementation for both, with one kind of rule and one
-// kind of log. fence stays what holds the command to one port; what it
-// lets through, it hands to that proxy, which decides and logs.
+// kind of log, HTTP and SOCKS on one port. fence holds the command to
+// that port and starts no proxy of its own (fence.SetExternalProxy).
 //
 // A proxy of its own is started with each sandboxed command, by the
 // process that starts the command (ateam fence-exec), and ends with it:
-// its port and its password are made then, and are on no command line.
+// its port and its password are made then. They reach the command in its
+// environment, never on a command line.
 
 // sandboxProxyKept is how many proxies' folders (their logs) are kept for
 // one working folder.
@@ -34,59 +37,85 @@ func proxyStateDir() string { return filepath.Join(homeDirFlag(), "state", "prox
 // in its log lines.
 func sandboxProxyName(workDir string) string { return launchVMName(workDir, "sandbox") }
 
-// startSandboxProxy starts the proxy of one sandboxed command when its
-// fence config names hosts, and changes the config so that fence hands
-// every request to it: fence's own lists are emptied, ateam's proxy is
-// the one that decides. stop ends the proxy. A config with no host has
-// no proxy: fence refuses everything, as before.
+// sandboxProxy is the proxy of one sandboxed command.
+type sandboxProxy struct {
+	// port is where it listens on this machine's loopback.
+	port int
+	// url is the proxy as a client on this machine names it, password
+	// included.
+	url  string
+	stop func()
+}
+
+// env is what tells a command the proxy, which it reaches at addr
+// (HOST:PORT, as fence says the command sees it): HTTP, and SOCKS for
+// what is no HTTP, the name resolved by the proxy. The command's own
+// loopback is not the proxy's to carry.
+func (p *sandboxProxy) env(addr string) []string {
+	http := p.url[:strings.LastIndex(p.url, "@")+1] + addr
+	socks := "socks5h" + strings.TrimPrefix(http, "http")
+	const local = "localhost,127.0.0.1,::1"
+	return []string{
+		"HTTP_PROXY=" + http, "HTTPS_PROXY=" + http, "http_proxy=" + http, "https_proxy=" + http,
+		"ALL_PROXY=" + socks, "all_proxy=" + socks,
+		"NO_PROXY=" + local, "no_proxy=" + local,
+	}
+}
+
+// startSandboxProxy starts the proxy of one sandboxed command with the
+// hosts of its fence config, and empties the config's own lists: ateam's
+// proxy is the one that decides, fence is given its port and starts none
+// (runFenceExec).
 //
-// A list ateam's proxy cannot hold ("*", every host) is left to fence,
-// which says so on standard error: such a launch is not logged.
-func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (stop func(), err error) {
-	stop = func() {}
+// nil without an error, in two cases where fence's own proxies stay. A
+// config with no host: they refuse everything, and no proxy of ateam's is
+// started for a command that has no network. A list ateam's proxy cannot
+// hold ("*", every host), which says so on standard error: such a launch
+// is not logged.
+func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (*sandboxProxy, error) {
 	hosts, denied := cfg.Network.AllowedDomains, cfg.Network.DeniedDomains
 	if len(hosts) == 0 {
-		return stop, nil
+		return nil, nil
 	}
 	if _, err := vm.PolicyText(hosts, denied); err != nil {
 		fmt.Fprintf(os.Stderr, "ateam: the network of this command is decided by fence's own proxy, and not logged: %v\n", err)
-		return stop, nil
+		return nil, nil
 	}
 	machines, err := vmMachines()
 	if err != nil {
-		return stop, err
+		return nil, err
 	}
 	name := sandboxProxyName(workDir)
 	if err := vm.CheckName(name); err != nil {
-		return stop, err
+		return nil, err
 	}
 	base := filepath.Join(proxyStateDir(), name)
 	dir := filepath.Join(base, time.Now().UTC().Format("20060102T150405")+"-"+strconv.Itoa(os.Getpid()))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return stop, err
+		return nil, err
 	}
 	pruneSandboxProxies(base)
 	// The proxy ends when this process does, whatever ends it.
 	lifeline := filepath.Join(dir, "owner.pid")
 	if err := os.WriteFile(lifeline, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
-		return stop, err
+		return nil, err
 	}
 	listen, err := vm.FreeLoopbackPort()
 	if err != nil {
-		return stop, err
+		return nil, err
 	}
 	files, err := vm.WriteProxy(vm.ProxySpec{Name: name, Dir: dir, Listen: listen, Allow: hosts, Deny: denied, Lifeline: lifeline})
 	if err != nil {
-		return stop, err
+		return nil, err
 	}
 	pid, err := machines.StartProxy(ctx, files, listen)
 	if err != nil {
-		return stop, err
+		return nil, err
 	}
 	cfg.Network.AllowedDomains, cfg.Network.DeniedDomains = nil, nil
-	cfg.Network.UpstreamProxy = files.URL
-	cfg.Network.DefaultAction = "proxy"
-	return func() {
+	_, portText, _ := net.SplitHostPort(listen)
+	port, _ := strconv.Atoi(portText)
+	return &sandboxProxy{port: port, url: files.URL, stop: func() {
 		// What it refused the command, said once the command has ended.
 		sayRefused(os.Stderr, "this command", refusedHosts(files.Log, 0), workDir)
 		vm.StopProxy(pid)
@@ -96,7 +125,7 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (
 		for _, left := range []string{"proxy.pid", "proxy-child.pid", "proxy.confined"} {
 			_ = os.Remove(filepath.Join(dir, left))
 		}
-	}, nil
+	}}, nil
 }
 
 // pruneSandboxProxies removes the oldest folders of the proxies of one

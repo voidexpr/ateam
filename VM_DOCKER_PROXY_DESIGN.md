@@ -449,3 +449,36 @@ Tested with stand-ins (what the guest is given, the order, the config
 without a proxy, the three failures of the check, an image without the
 programs). Not run for real: `make test-vm` has a new check, a container
 that is told no proxy and reaches a listed host.
+
+## 13. One proxy, HTTP and SOCKS on one port; fence runs none (built 2026-12-15)
+
+What sections 2, 4 and 6 describe as two proxies in a row for a sandboxed
+command (fence's, then ateam's) is one now.
+
+- **The proxy's code is ateam's own** (`internal/vmproxy`, first copied
+  from DevVM). It is edited as needed; nothing is synced.
+- **SOCKS5 on the same port as HTTP** (`internal/vmproxy/proxy/socks.go`).
+  The first byte of a connection tells the two apart. A SOCKS request is
+  handed on as the `CONNECT` it means, so the rules, the limits and the
+  log are the same code. It takes the proxy's user and password. Its log
+  lines carry `"via":"socks"`.
+- **A name that resolves to a loopback, private or link-local address is
+  refused**, whether or not the address is listed. The address is
+  reached by an entry that is the address itself. The reason, in the
+  refusal: whoever answers for the name could point it at this machine
+  or its network.
+- **fence starts no proxy when ateam's runs** (`Manager.SetExternalProxy`
+  in the fork). It is given the port, holds the command to it (macOS:
+  one line of the profile; Linux: the command's own network namespace,
+  with one port carried to ours), and sets no proxy variable. ateam sets
+  them in the command's environment, with the password: never on a
+  command line.
+- **What changed for the command:** it now sees the proxy's password, in
+  its own environment. Before, fence's proxy added it. The password is
+  made for that one command and opens only that command's own list.
+- **Where fence's own proxies remain:** a command with no host (they
+  refuse everything) and `domains = ["*"]` (every host, no log).
+- **A VM** is told `ALL_PROXY` beside `HTTP_PROXY`, the same port.
+- **Not built:** ssh through the proxy (section 10). ssh does not read
+  `ALL_PROXY`, and `nc -X 5` has no SOCKS password: it needs a small
+  command of ateam's as its `ProxyCommand`.
