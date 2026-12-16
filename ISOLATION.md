@@ -507,6 +507,47 @@ Limits:
 - `codex-tmux` is not affected: it runs on the host, with a socket of its own that it names itself.
 - Checked with stand-in files at those places (`make test-sandbox`, suite `multiplexers`), not with a running tmux, Herdr or Rex.
 
+### Tests that start a server on localhost
+
+Many tests start a server on a port the system picks, and connect to it. Nobody can write that port in a profile.
+
+- **Linux, under ateam-fence:** it works, with nothing to write. The sandbox has a localhost of its own.
+- **macOS:** the sandbox shares this machine's localhost, and its rules open one port or all of them. With a closed localhost such a test fails with `Operation not permitted`. Choose one, best first:
+
+**1. Run the tests in a VM or a container.** They have a localhost of their own, and reach none of your services. With the VM of `capability/docker`:
+
+```hcl
+profile "myproject-vm" {
+  use = ["capability/docker"]
+  vm "docker" { mounts = ["./:w"] }
+}
+profile "myproject" {
+  use              = ["sandbox", "dev/go"]
+  outside_commands = ["make test-linux @ current,myproject-vm"]
+}
+```
+
+where `make test-linux` runs the tests in a container:
+
+```make
+test-linux:
+	docker run --rm -v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" golang:1.27 go test ./...
+```
+
+Put both profiles in `~/.ateam/profiles/` and launch by name (`--profile myproject`): a file given by its path selects every profile in it, and the session would get the VM too. A mounted folder is open to the VM whole: see [What a VM sees of this machine](#what-a-vm-sees-of-this-machine).
+
+**2. Give localhost to the tests alone**, for what needs macOS (Xcode, a native binary):
+
+```hcl
+outside_commands = ["make test @ current --domain localhost"]
+```
+
+The session's localhost stays closed. The tests reach every service on this machine's localhost, and an agent that edits the tests can use that.
+
+**3. A fixed port**, where the tool has a setting for it: `listen = ["5173"]` opens that port alone, both ways.
+
+`domains = ["localhost"]` on the session's own profile opens every local service to the agent: the last choice. Why there is nothing finer on macOS: `plans/feature_sandbox_tests_random_port.md`.
+
 ### What an allowed host still lets out
 
 **A list of hosts stops accidents, and code that calls a server of its own. It does not stop code that sends data to an account of its author on a host you allowed.** ateam's proxy sees the host of a connection, not the path or the account: the rest is encrypted.
