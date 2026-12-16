@@ -164,6 +164,9 @@ base() {
         case "${ALL_PROXY:-}" in socks5h://ateam:*)
             allowed "reach a host of --domain by SOCKS (ALL_PROXY)" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.com'
             refused "reach another host by SOCKS" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.org'
+            # --domain github.com:22 opens that port of that host alone.
+            allowed "reach github.com:22 by SOCKS (ssh answers)" '[ "$(curl -s -m 8 --noproxy "" -x "$ALL_PROXY" telnet://github.com:22 </dev/null | head -c 4)" = "SSH-" ]'
+            refused "reach github.com on another port" 'curl -k -sS -m 20 -o /dev/null https://github.com'
             ;;
         esac
         # Not judged: whether the certificate of the allowed host verifies.

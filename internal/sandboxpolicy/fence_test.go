@@ -282,7 +282,7 @@ func TestWriteFenceConfig(t *testing.T) {
 			}
 		}
 	}
-	if got := FencePrefix("/bin/ateam", dest, in.WorkDir, nil); !slices.Equal(got, []string{"/bin/ateam", "fence-exec", "--settings", dest, "--workdir", in.WorkDir, "--"}) {
+	if got := FencePrefix("/bin/ateam", dest, in.WorkDir, FenceStart{}); !slices.Equal(got, []string{"/bin/ateam", "fence-exec", "--settings", dest, "--workdir", in.WorkDir, "--"}) {
 		t.Errorf("prefix = %v", got)
 	}
 }
@@ -312,7 +312,7 @@ func TestListenPorts(t *testing.T) {
 	if got := FenceExposures(p, "linux"); !slices.Equal(got, []string{"127.0.0.1:3000", "127.0.0.1:8080", "0.0.0.0:9000"}) {
 		t.Errorf("exposures = %v", got)
 	}
-	if got := FencePrefix("ateam", "f.json", "/w", FenceExposures(p, "linux")); !slices.Equal(got[len(got)-7:], []string{"--expose", "127.0.0.1:3000", "--expose", "127.0.0.1:8080", "--expose", "0.0.0.0:9000", "--"}) {
+	if got := FencePrefix("ateam", "f.json", "/w", FenceStartOf(p, "linux")); !slices.Equal(got[len(got)-7:], []string{"--expose", "127.0.0.1:3000", "--expose", "127.0.0.1:8080", "--expose", "0.0.0.0:9000", "--"}) {
 		t.Errorf("prefix = %v", got)
 	}
 	if got := FenceCLIPrefix("f.json", []string{"127.0.0.1:3000"}); !slices.Equal(got[len(got)-3:], []string{"-p", "127.0.0.1:3000", "--"}) {
@@ -429,14 +429,34 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	refused("a denied host under nono", err, "internal.example.com")
 
 	// forms no backend takes
-	for _, entry := range []string{"example.com:8443", "localhost:0", "localhost:x", "http://example.com", ""} {
+	for _, entry := range []string{"example.com:0", "example.com:x", ":22", "*:22", "0.0.0.0:80", "localhost:0", "localhost:x", "http://example.com", "example.com/x", "",
+		// a range that holds localhost
+		"127.0.0.0/8", "0.0.0.0/0", "0.0.0.0/0:22", "::/0", "10.0.0.0/8:x"} {
 		in := testInput(t)
 		in.Domains = []string{entry}
 		if _, err := in.build(); err == nil {
 			t.Errorf("network entry %q must be refused", entry)
 		}
 	}
-	// 127.0.0.1 and ::1 are localhost; other addresses are refused.
+	// A host with a port, an address, a range: ateam's proxy holds them,
+	// fence's file and nono do not.
+	p = build([]string{"example.com", "git.example.com:22", "*.example.org:8443", "10.0.0.5:5432", "192.168.1.0/24", "fd00::5"})
+	only := []string{"git.example.com:22", "*.example.org:8443", "10.0.0.5:5432", "192.168.1.0/24", "fd00::5"}
+	if !slices.Equal(p.ProxyOnly(), only) || len(p.Domains) != 6 {
+		t.Errorf("entries for ateam's proxy: %v of %v", p.ProxyOnly(), p.Domains)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		cfg, err := RenderFence(p, goos)
+		if err != nil || !slices.Equal(cfg.Network.AllowedDomains, []string{"example.com"}) {
+			t.Errorf("fence's own list on %s: %+v, %v", goos, cfg, err)
+		}
+	}
+	if line := strings.Join(FencePrefix("ateam", "f.json", "/w", FenceStartOf(p, "darwin")), " "); strings.Count(line, " --reach ") != 5 || !strings.Contains(line, " --reach git.example.com:22 ") {
+		t.Errorf("the command's start: %s", line)
+	}
+	_, err = RenderNono(p, NonoInfo{}, "darwin")
+	refused("a host with a port under nono", err, "git.example.com:22")
+	// 127.0.0.1 and ::1 are localhost.
 	p = build([]string{"127.0.0.1:5432", "[::1]:3000", "example.com"})
 	if !slices.Equal(p.HostPorts, []int{3000, 5432}) || !slices.Equal(p.Domains, []string{"example.com"}) {
 		t.Errorf("loopback addresses are localhost: %+v", p)
@@ -444,7 +464,7 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	if p = build([]string{"127.0.0.1"}); !p.HostLocalhost || len(p.Domains) != 0 {
 		t.Errorf("127.0.0.1 is all of localhost, not a host name: %+v", p)
 	}
-	for _, entry := range []string{"0.0.0.0:3000", "0.0.0.0", "10.0.0.5", "10.0.0.5:443", "::"} {
+	for _, entry := range []string{"0.0.0.0:3000", "0.0.0.0", "::"} {
 		in := testInput(t)
 		in.Domains = []string{entry}
 		if _, err := in.build(); err == nil {

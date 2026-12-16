@@ -24,6 +24,7 @@ var (
 	fenceExecSettings string
 	fenceExecWorkDir  string
 	fenceExecExpose   []string
+	fenceExecReach    []string
 	fenceExecEnv      []string
 )
 
@@ -36,7 +37,7 @@ var fenceExecCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, fenceExecExpose, args)
+		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, sandboxpolicy.FenceStart{Exposures: fenceExecExpose, Reach: fenceExecReach}, args)
 		if err != nil {
 			return err
 		}
@@ -51,13 +52,14 @@ func init() {
 	fenceExecCmd.Flags().StringVar(&fenceExecSettings, "settings", "", "fence configuration file")
 	fenceExecCmd.Flags().StringVar(&fenceExecWorkDir, "workdir", "", "the command's working folder")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecExpose, "expose", nil, "ADDR:PORT the command serves on, to make reachable from outside the sandbox (repeatable)")
+	fenceExecCmd.Flags().StringArrayVar(&fenceExecReach, "reach", nil, "HOST:PORT, address or range of addresses the command reaches, beside the configuration's hosts (repeatable)")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecEnv, "env", nil, "NAME=VALUE to add to the command's environment (repeatable)")
 	rootCmd.AddCommand(fenceExecCmd)
 }
 
 // runFenceExec runs argv under the fence configuration in settings and
 // returns its exit code.
-func runFenceExec(settings, workDir string, expose, argv []string) (int, error) {
+func runFenceExec(settings, workDir string, start sandboxpolicy.FenceStart, argv []string) (int, error) {
 	if settings == "" || workDir == "" {
 		return 0, fmt.Errorf("--settings and --workdir are required")
 	}
@@ -71,13 +73,13 @@ func runFenceExec(settings, workDir string, expose, argv []string) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	exposures, err := fenceExposures(expose)
+	exposures, err := fenceExposures(start.Exposures)
 	if err != nil {
 		return 0, err
 	}
 	// The hosts of the command are decided and logged by ateam's proxy,
 	// started here with the command. fence holds the command to its port.
-	proxy, err := startSandboxProxy(context.Background(), cfg, workDir)
+	proxy, err := startSandboxProxy(context.Background(), cfg, start.Reach, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("the proxy of this command: %w", err)
 	}
@@ -300,7 +302,11 @@ func checkFenceConfig(cfg *fence.Config, policy *sandboxpolicy.Policy) error {
 			return fmt.Errorf("ateam-fence would let %s be reached, which the profile forbids", host)
 		}
 	}
+	proxyOnly := policy.ProxyOnly()
 	for _, host := range policy.Domains {
+		if slices.Contains(proxyOnly, host) {
+			continue // ateam's proxy holds it, not fence
+		}
 		if strings.Contains(host, "*") || slices.Contains(policy.DeniedDomains, host) {
 			continue
 		}

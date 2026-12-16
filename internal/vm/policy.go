@@ -44,6 +44,12 @@ func PolicyText(allow, deny []string) (string, error) {
 		if strings.ContainsAny(entry, " \t!") || entry == "**" || (strings.Contains(entry, "/") && !isRange(entry)) {
 			return fmt.Errorf("%s entry %q: %s", kind, entry, want)
 		}
+		if prefix == "!" {
+			if r, err := netip.ParsePrefix(entry); err == nil && r.Addr().Is6() {
+				return fmt.Errorf("%s entry %q: a range of IPv6 addresses cannot be denied on every port; name the addresses", kind, entry)
+			}
+			entry = everyPort(entry)
+		}
 		rule, ok := proxy.CanonicalRule(prefix + entry)
 		if !ok {
 			return fmt.Errorf("%s entry %q: %s", kind, entry, want)
@@ -67,11 +73,25 @@ func PolicyText(allow, deny []string) (string, error) {
 	return b.String(), nil
 }
 
+// everyPort is a deny entry with no port, for every port: the proxy reads
+// a rule with none as 443 and 80, and an allowed "*.example.com:22" would
+// open port 22 of a host the profile denies. An entry that names a port
+// denies that one.
+func everyPort(entry string) string {
+	if a, err := netip.ParseAddr(entry); err == nil && a.Is6() {
+		return "[" + entry + "]:*"
+	}
+	if entry == "" || strings.Contains(entry, ":") {
+		return entry
+	}
+	return entry + ":*"
+}
+
 // isRange reports whether entry is a range of addresses, with or without
-// a port: "10.0.0.0/8", "10.0.0.0/8:5432", "[fd00::]/8:22".
+// a port: "10.0.0.0/8", "10.0.0.0/8:5432", "fd00::/8".
 func isRange(entry string) bool {
 	rangeOf := func(s string) bool {
-		_, err := netip.ParsePrefix(strings.NewReplacer("[", "", "]", "").Replace(s))
+		_, err := netip.ParsePrefix(s)
 		return err == nil
 	}
 	if rangeOf(entry) {

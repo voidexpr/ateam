@@ -708,7 +708,7 @@ vm "docker" {
 
 - A layer overrides a block attribute by attribute: `vm "docker" { idle_stop = "30m" }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
 - A name is lowercase letters, digits and dashes, at most 16.
-- **The image** is built by itself at the first use: created from `create_template`, started once with `build_domains` as its only network, stopped. Lima runs the template's `provision:` scripts during that start. It is built again by itself when `create_template` or `build_domains` change; `ateam vm rebuild` builds it again with nothing changed. See [`ateam vm`](COMMANDS.md#ateam-vm), "Images".
+- **The image** is built by itself at the first use: created from `create_template`, started once with `build_domains` as its only network, stopped. Lima runs the template's `provision:` scripts during that start. It is built again by itself when `create_template` or `build_domains` change; `ateam vm rebuild` builds it again with nothing changed. The former image stays until `ateam vm prune`. See [`ateam vm`](COMMANDS.md#ateam-vm), "Images".
 - **A `provision:` script must leave at once when its work is done.** Lima runs these scripts at every start of a VM, not only while the image is built, and a project's VM starts with the project's hosts, not the build's. The built-in template writes a marker file at the end and tests it first (`[ -e /var/lib/ateam/built ] && exit 0`).
 - What ateam changes in a Lima template: the folders it mounts are not mounted (a VM sees the `mounts` and no other), and Lima's own containerd is not installed.
 - Transparent mode ([`ateam vm`](COMMANDS.md#ateam-vm)) needs `dnsmasq-base`, `socat` and `nftables` in the image.
@@ -789,7 +789,7 @@ A `vm` attribute of before is refused, with an error that says what to write.
 | `template`, `from`, `provision`, `cpus`, `memory`, `disk` in a `vm` block | Written in `create_template`: `base:`, `provision:`, `cpus:`, `memory:`, `disk:`. A block is no longer built on another |
 | `vm "base"` | Gone: `vm "docker"` holds its whole template |
 | `ateam vm build` | Not needed: an image is built at the first use. `ateam vm rebuild` builds one again |
-| `ateam vm prune` | Not needed: a block's former image is removed when its new one is built |
+| `ateam vm prune` | The same: it removes the images nothing uses |
 | `ateam vm proxy` | `ateam proxy run` |
 
 ### Profiles
@@ -893,10 +893,12 @@ profile "web" {
 }
 ```
 
-- A `domains` entry is a host (`github.com`, `*.github.com`), `localhost` (this machine's localhost, every port) or `localhost:PORT`.
+- A `domains` entry is a host (`github.com`, `*.github.com`), with or without a port, an address, `localhost` (this machine's localhost, every port) or `localhost:PORT`.
 - Everything not listed is refused. A profile without `domains` has no network at all, localhost included.
 - The rules are tool-agnostic: each sandbox backend maps them to its own, and a rule it cannot express is an error that names it.
-- `127.0.0.1` and `::1` mean `localhost`. Any other IP address, and a port on a host (`example.com:8443`), are not supported yet and are refused.
+- `HOST:PORT` opens that port alone (`github.com:22`); a host with no port is 443 and 80. An address or a range of addresses is an entry too, with or without a port (`10.0.0.5:5432`, `192.168.1.0/24`). Under ateam-fence only: nono refuses these forms.
+- `127.0.0.1` and `::1` mean `localhost`. A range that holds them is refused.
+- A `deny_domains` entry refuses every port of its host.
 - `domains` is about connecting out; `listen` is about a server the command starts (`make start-dev-server`) that you reach from outside the sandbox.
 
 Localhost differs per system, so a rule may be refused on one of them:

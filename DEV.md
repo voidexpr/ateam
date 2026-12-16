@@ -394,7 +394,7 @@ A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `
 | Lima: a held start (the VM's config told its proxy, closed to this machine) | `internal/vm/lima/start.go` |
 | Lima on macOS: the sandbox of Lima's host process | `internal/vm/lima/confine.go` |
 | Lima on Linux: the QEMU wrapper (`_vm-qemu`) and the pipe to the proxy (`_vm-pipe`) | `internal/vm/lima/qemu.go` |
-| Images: one a block (`img-BLOCK-KEY`), its key (driver, template, build hosts), the build by one confined start, the block's former images removed | `internal/vm/image.go` |
+| Images: one a block (`img-BLOCK-KEY`), its key (driver, template, build hosts), the build by one confined start, the images nothing uses (`ateam vm prune`) | `internal/vm/image.go` |
 | Leases and the keeper (`_vm-keeper`) | `internal/vm/keeper.go` |
 | The proxy's config and policy; its child's macOS sandbox | `internal/vm/proxy.go`, `policy.go`, `seatbelt.go` |
 | The proxy itself (HTTP and SOCKS5 on one port): ateam's own code, first copied from DevVM | `internal/vmproxy/`, SOCKS in `proxy/socks.go` |

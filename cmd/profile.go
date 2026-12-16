@@ -473,6 +473,9 @@ func exportProfile(f *launchFlags, out string) error {
 		return err
 	}
 	fence := plan.container.Type == runtime.ContainerTypeFence
+	if only := plan.policy.ProxyOnly(); fence && len(only) > 0 {
+		fmt.Fprintf(os.Stderr, "ateam: run.sh does not reach %s: the fence command's own proxy takes no port and no address, only ateam's does (the ateam fence-exec command printed below)\n", strings.Join(only, ", "))
+	}
 	profileName := "profile.json"
 	if fence {
 		profileName = "fence.json"

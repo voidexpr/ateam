@@ -603,7 +603,7 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		if err != nil {
 			return nil, err
 		}
-		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceExposures(policy, goruntime.GOOS))
+		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceStartOf(policy, goruntime.GOOS))
 		var flags []string
 		for _, entry := range env {
 			flags = append(flags, "--env", entry)

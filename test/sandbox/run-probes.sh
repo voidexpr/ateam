@@ -388,11 +388,14 @@ for backend in "$@"; do
         done
     fi
 
+    # A host with a port: ateam's own proxy holds it, nono's does not.
+    port_host=()
+    [ "$backend" = ateam-fence ] && port_host=(--domain github.com:22)
     launch "$backend" base \
         --write "$ROOT/extra" \
         --exclude "$ROOT/secret" --exclude "$ROOT/proj/private" \
         --exclude "$ROOT/proj/lit/a/b/secret.txt" \
-        --domain example.com
+        --domain example.com ${port_host[@]+"${port_host[@]}"}
     judge $? base
 
     launch "$backend" carve \

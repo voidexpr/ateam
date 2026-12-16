@@ -15,8 +15,8 @@ import (
 // a port names one port; a deny wins.
 func TestPolicyText(t *testing.T) {
 	text, err := PolicyText(
-		[]string{"example.com", "*.github.com", "git.example.org:22", " Example.COM ", "10.0.0.5:5432", "192.168.1.0/24", "127.0.0.1:8080", "10.9.0.0/16:22"},
-		[]string{"gist.github.com"},
+		[]string{"example.com", "*.github.com", "git.example.org:22", " Example.COM ", "10.0.0.5:5432", "192.168.1.0/24", "127.0.0.1:8080", "10.9.0.0/16:22", "*.example.net:22"},
+		[]string{"gist.github.com", "10.9.0.7", "fd00::7", "bad.example.net"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +61,10 @@ func TestPolicyText(t *testing.T) {
 		{"127.0.0.1", 8080, true},
 		{"10.9.3.4", 22, true},
 		{"10.9.3.4", 443, false},
+		// A deny with no port refuses every port, not 443 and 80 alone.
+		{"good.example.net", 22, true},
+		{"bad.example.net", 22, false},
+		{"10.9.0.7", 22, false},
 	} {
 		if got := list.Allows(c.host, c.port); got != c.want {
 			t.Errorf("%s:%d allowed = %v, want %v", c.host, c.port, got, c.want)
@@ -77,6 +81,9 @@ func TestPolicyTextRefuses(t *testing.T) {
 		if _, err := PolicyText(nil, []string{bad}); err == nil {
 			t.Errorf("deny %q was taken", bad)
 		}
+	}
+	if _, err := PolicyText(nil, []string{"fd00::/8"}); err == nil || !strings.Contains(err.Error(), "every port") {
+		t.Errorf("a denied range of IPv6 addresses: %v", err)
 	}
 	// localhost is no entry, and the error says what to write.
 	if _, err := PolicyText([]string{"localhost:3000"}, nil); err == nil || !strings.Contains(err.Error(), "127.0.0.1:3000") || !strings.Contains(err.Error(), "never carried to a local address") {

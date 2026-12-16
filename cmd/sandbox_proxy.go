@@ -63,7 +63,8 @@ func (p *sandboxProxy) env(addr string) []string {
 }
 
 // startSandboxProxy starts the proxy of one sandboxed command with the
-// hosts of its fence config, and empties the config's own lists: ateam's
+// hosts of its fence config and those of reach, which that config cannot
+// hold (a host with a port, an address), and empties the config's own lists: ateam's
 // proxy is the one that decides, fence is given its port and starts none
 // (runFenceExec).
 //
@@ -72,8 +73,8 @@ func (p *sandboxProxy) env(addr string) []string {
 // started for a command that has no network. A list ateam's proxy cannot
 // hold ("*", every host), which says so on standard error: such a launch
 // is not logged.
-func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (*sandboxProxy, error) {
-	hosts, denied := cfg.Network.AllowedDomains, cfg.Network.DeniedDomains
+func startSandboxProxy(ctx context.Context, cfg *fence.Config, reach []string, workDir string) (*sandboxProxy, error) {
+	hosts, denied := slices.Concat(cfg.Network.AllowedDomains, reach), cfg.Network.DeniedDomains
 	if len(hosts) == 0 {
 		return nil, nil
 	}

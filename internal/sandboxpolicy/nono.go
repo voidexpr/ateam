@@ -167,6 +167,8 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		return nil, err
 	}
 	switch {
+	case len(p.ProxyOnly()) > 0:
+		return nil, fmt.Errorf("the nono backend lists hosts by name, with no port and no address (%s): use the ateam-fence backend, whose commands go through ateam's own proxy", strings.Join(p.ProxyOnly(), ", "))
 	case len(p.DeniedDomains) > 0:
 		return nil, fmt.Errorf("the nono backend has no checked rule to deny a host inside the allowed ones (%s): use the ateam-fence backend, or drop the deny", strings.Join(p.DeniedDomains, ", "))
 	case p.NetworkClosed():

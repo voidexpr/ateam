@@ -30,14 +30,11 @@ func TestImageName(t *testing.T) {
 			t.Errorf("%s changed: %s, was %s", what, b, a)
 		}
 	}
-	if !imageOf("docker").MatchString(a) || imageOf("dock").MatchString(a) || imageOf("docker").MatchString("img-docker-x-"+a[len(a)-8:]) {
-		t.Error("the images of a block are not told from another block's")
-	}
 }
 
 // A build: created from the template, started once with the build hosts,
-// stopped; a second use builds nothing; a changed template builds anew
-// and removes the image of before.
+// stopped; a second use builds nothing; a changed template builds
+// another image, beside the one of before.
 func TestBuildImage(t *testing.T) {
 	fake := newFakeDriver(t, map[string]string{"project-docker": "Stopped", "img-other-00000000": "Stopped"})
 	// The template installed Docker: its socket is not waited for, the
@@ -88,19 +85,74 @@ func TestBuildImage(t *testing.T) {
 		t.Errorf("a rebuild: %v", fake.calls)
 	}
 
-	// Another template: a new image, the one of before removed; a VM and
-	// another block's image stay.
+	// Another template: a new image. The one of before stays: another
+	// folder may define the block that way.
 	image.Template += "cpus: 4\n"
 	fake.calls = nil
 	other, err := m.BuildImage(t.Context(), image, false, nil)
 	if err != nil || other == name {
 		t.Fatalf("a changed template: %s, %v", other, err)
 	}
-	if _, there := fake.vms[name]; there {
-		t.Errorf("the image of before is still there: %v", fake.vms)
-	}
-	if len(fake.vms) != 3 || fake.vms["project-docker"] == "" || fake.vms["img-other-00000000"] == "" {
+	if len(fake.vms) != 4 || len(fake.called("delete")) != 0 {
 		t.Errorf("VMs after: %v", fake.vms)
+	}
+	if n := m.leases(other); n != 0 {
+		t.Errorf("a finished build still holds its image: %d", n)
+	}
+}
+
+// The images nothing uses: not a block's now, not the one a VM was
+// cloned from, not running, not being built. Never a VM.
+func TestUnusedImages(t *testing.T) {
+	fake := newFakeDriver(t, map[string]string{
+		"project-docker": "Stopped", "img-docker-aaaaaaaa": "Stopped", "img-docker-bbbbbbbb": "Stopped",
+		"img-docker-cccccccc": "Stopped", "img-docker-dddddddd": "Running", "img-base-eeeeeeee": "Stopped",
+	})
+	m := open(t, fake)
+	if err := os.MkdirAll(m.Dir("project-docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrivate(m.ImageFile("project-docker"), []byte("img-docker-bbbbbbbb\n")); err != nil {
+		t.Fatal(err)
+	}
+	building := true
+	m.processAlive = func(pid int) bool { return pid == 4242 && building }
+	if err := m.Lease("img-docker-cccccccc", 4242); err != nil {
+		t.Fatal(err)
+	}
+	names := func() string {
+		list, err := m.UnusedImages(t.Context(), []string{"img-docker-aaaaaaaa"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, inst := range list {
+			out = append(out, inst.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(); got != "img-base-eeeeeeee" {
+		t.Errorf("unused: %s", got)
+	}
+	building = false
+	if got := names(); got != "img-base-eeeeeeee img-docker-cccccccc" {
+		t.Errorf("unused, once its build has ended: %s", got)
+	}
+}
+
+// An image another ateam is building is not taken for a leftover.
+func TestBuildImageUnderAnother(t *testing.T) {
+	image := testImage()
+	fake := newFakeDriver(t, map[string]string{})
+	m := open(t, fake)
+	name := m.ImageName(image)
+	fake.vms[name] = "Stopped"
+	m.processAlive = func(pid int) bool { return pid == 4242 }
+	if err := m.Lease(name, 4242); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.BuildImage(t.Context(), image, false, nil); err == nil || !strings.Contains(err.Error(), "being built by another") || len(fake.calls) != 0 {
+		t.Errorf("a build under another's: %v, %v", err, fake.calls)
 	}
 }
 

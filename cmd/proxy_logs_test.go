@@ -60,11 +60,11 @@ func TestSandboxProxyNotStarted(t *testing.T) {
 	shortHome(t)
 	work := t.TempDir()
 	cfg := &fence.Config{}
-	if p, err := startSandboxProxy(context.Background(), cfg, work); err != nil || p != nil {
+	if p, err := startSandboxProxy(context.Background(), cfg, nil, work); err != nil || p != nil {
 		t.Fatalf("no host: %v, %+v", p, err)
 	}
 	cfg.Network.AllowedDomains = []string{"*"}
-	if p, err := startSandboxProxy(context.Background(), cfg, work); err != nil || p != nil || len(cfg.Network.AllowedDomains) != 1 {
+	if p, err := startSandboxProxy(context.Background(), cfg, nil, work); err != nil || p != nil || len(cfg.Network.AllowedDomains) != 1 {
 		t.Fatalf("every host: %v, %v, %+v", p, err, cfg.Network)
 	}
 	if dirExists(proxyStateDir()) {

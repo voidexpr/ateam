@@ -38,6 +38,11 @@ func (m *Machines) Lease(name string, pid int) error {
 	return WritePrivate(filepath.Join(m.leaseDir(name), strconv.Itoa(pid)), nil)
 }
 
+// release ends the lease of the process pid before the process does.
+func (m *Machines) release(name string, pid int) {
+	_ = os.Remove(filepath.Join(m.leaseDir(name), strconv.Itoa(pid)))
+}
+
 // leases counts the leases of processes that still run, and removes the
 // others.
 func (m *Machines) leases(name string) int {

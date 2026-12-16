@@ -231,13 +231,25 @@ func TestUpstreamRequestLimitIntercepted(t *testing.T) {
 	t.Cleanup(release) // before the servers close, which wait for their handlers
 	s.requests = newRequests(1, s.log)
 	base := fmt.Sprintf("https://localhost:%d", port)
+	ended := make(chan string, 1)
 	go func() {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/hold", nil)
-		if resp, err := client.Do(req); err == nil {
-			_ = resp.Body.Close()
+		resp, err := client.Do(req)
+		if err != nil {
+			ended <- err.Error()
+			return
 		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		ended <- fmt.Sprintf("%s: %s", resp.Status, body)
 	}()
-	<-held
+	select {
+	case <-held:
+	case why := <-ended:
+		t.Fatalf("the held request never reached its server: %s", why)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the held request neither reached its server nor ended")
+	}
 	// Another tunnel of its own: the first client's holds its one connection.
 	other := &http.Client{Transport: client.Transport.(*http.Transport).Clone()}
 	if code, _ := get(t, other, base+"/x", ""); code != http.StatusServiceUnavailable {

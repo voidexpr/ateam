@@ -716,6 +716,7 @@ ateam vm stop                                  # this folder's VMs; their disks 
 ateam vm rm docker                             # this folder's VM of the block docker, and its disk
 ateam vm stop --all                            # every folder's VMs
 ateam vm rebuild docker                        # build the image of the block docker again (minutes)
+ateam vm prune --dry-run                       # the images nothing uses
 # a VM by hand, outside any profile:
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
 ```
@@ -765,12 +766,14 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 - An image is a stopped VM named `img-BLOCK-KEY` (`KEY`: 8 characters), never started again: the VMs that run are clones of it. One image a block.
 - The build: the image is created from the block's `create_template`, started once with its network held to the block's `build_domains`, then stopped. Lima runs what the template's `provision:` installs during that one start. Nothing else is open while an image is built. A script refused a host fails the build: `ateam vm log img-BLOCK-KEY --blocked` names the host, to add to `build_domains`.
 - Lima fetches the template's disk image itself, on this machine, once (`~/Library/Caches/lima` or `~/.cache/lima`).
-- `KEY` follows `create_template` and `build_domains`. When one changes, the image is built again at the next use, and the block's former image is removed. The VMs cloned from it are kept: a clone has its own disk.
+- `KEY` follows `create_template` and `build_domains`. When one changes, the image is built again at the next use, and the former one stays, as another folder may define the block that way: `ateam vm prune` removes it once nothing uses it. The VMs cloned from it do not need it: a clone has its own disk.
 - A build that fails leaves its VM stopped, to look at; the next build makes it again.
 - A block with `clone_image` has no image of ateam's: the VM it names is cloned as it is.
 - `ateam vm rm img-BLOCK-KEY` removes an image: it is built again at the next use.
 
 **`ateam vm exec [NAME] -- CMD [ARGS...]`** runs a command in a VM that runs, as the VM's user, with the terminal as its input and output, and ends with its exit code. With no name it is this folder's VM. The command starts in the current folder when the VM mounts it, in the VM's home otherwise. `ateam vm exec -- sudo apt-get install -y jq` is root in the VM. It reaches what the VM reaches: the hosts of its profile, through the VM's proxy.
+
+**`ateam vm prune [--dry-run]`** removes the images nothing uses: not the image of a `vm` block as this folder's configuration defines it, not the one a VM that is there was made from, not running, not being built. `--dry-run` lists them. No VM is removed. A folder that still defines a block as a removed image was built gets it built again at its next use.
 
 **`ateam vm rebuild [BLOCK]`** builds the image of a `vm` block again and prints its name: for a newer system or newer packages, the template being the same. It takes minutes. The VMs made from the image of before stay as they are: `ateam vm rm NAME` to have one made again from the new image. A block with `clone_image` is refused: ateam does not build that image.
 

@@ -275,11 +275,7 @@ func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, ex
 // buildVMImage returns the name of the image of the vm block name,
 // built where it is missing, and anew with again.
 func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string, again bool) (string, error) {
-	_, _, layers, err := launchPlaces()
-	if err != nil {
-		return "", err
-	}
-	cfg, err := runtime.Load(layers)
+	cfg, err := vmConfig()
 	if err != nil {
 		return "", err
 	}
@@ -294,6 +290,73 @@ func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string, again 
 		return def.CloneImage, nil
 	}
 	return machines.BuildImage(cmd.Context(), vmImage(def), again, sayAteam)
+}
+
+// vmConfig is the configuration as a launch in this folder reads it.
+func vmConfig() (*runtime.Config, error) {
+	_, _, layers, err := launchPlaces()
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Load(layers)
+}
+
+var vmPruneDryRun bool
+
+var vmPruneCmd = &cobra.Command{
+	Use:   "prune [--dry-run]",
+	Short: "Remove the images nothing uses",
+	Long: `Removes the images that are neither the image of a vm block (as read in
+this folder) nor the one a VM that is there was made from, and that are
+not running or being built. --dry-run lists them and removes nothing.
+
+An image is left behind when a block's create_template or build_domains
+change. Removing one breaks no VM, a VM is a full copy: it costs a build
+if a folder still defines the block that way. No VM is removed: that is
+` + "`ateam vm rm`" + `.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		if err := machines.Driver.Check(cmd.Context(), ""); err != nil {
+			return err
+		}
+		cfg, err := vmConfig()
+		if err != nil {
+			return err
+		}
+		var current []string
+		for _, def := range cfg.VMs {
+			if def.CloneImage != "" {
+				current = append(current, def.CloneImage)
+				continue
+			}
+			current = append(current, machines.ImageName(vmImage(def)))
+		}
+		unused, err := machines.UnusedImages(cmd.Context(), current)
+		if err != nil {
+			return err
+		}
+		if len(unused) == 0 {
+			fmt.Println("no unused image")
+		}
+		for _, inst := range unused {
+			verb := "removing"
+			if vmPruneDryRun {
+				verb = "would remove"
+			}
+			fmt.Printf("%s %s (%s on disk)\n", verb, inst.Name, gib(vm.DiskUsed(inst.Dir)))
+			if vmPruneDryRun {
+				continue
+			}
+			if err := machines.Remove(cmd.Context(), inst.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 // sayAteam says a line of ateam's own on standard error.
@@ -795,7 +858,8 @@ func init() {
 	for _, c := range []*cobra.Command{vmUpCmd, vmStopCmd, vmRmCmd} {
 		c.Flags().BoolVar(&vmAll, "all", false, "every folder's VMs, not this folder's")
 	}
-	vmCmd.AddCommand(vmUpCmd, vmExecCmd, vmRebuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmLogCmd)
+	vmPruneCmd.Flags().BoolVar(&vmPruneDryRun, "dry-run", false, "list the images, remove nothing")
+	vmCmd.AddCommand(vmUpCmd, vmExecCmd, vmRebuildCmd, vmPruneCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmLogCmd)
 	proxyCmd.AddCommand(proxyRunCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd, vmKeeperCmd)
 }

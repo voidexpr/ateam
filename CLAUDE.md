@@ -66,7 +66,7 @@ A Go CLI to manage unattended agent + software engineering quality oriented prom
 
 ### VMs (ateam vm)
 * `make test-vm`: real runs of a profile's VM (`capability/docker`): its Docker reached from a sandboxed launch, its network held to the VM's hosts, the mount, the idle stop, the restart from a place and by `ateam-vm-up`. It starts Lima VMs, so it cannot run from an agent's sandbox: ask the owner after changes to `internal/vm/`, `cmd/vm.go`, `cmd/vm_launch.go` or the `vm` blocks of `defaults/`. Needs Lima, and QEMU on Linux; the first run builds the image (minutes). Not part of `make test-all`
-* `internal/vmproxy/` is the proxy of the sandbox and of the VMs (HTTP and SOCKS5 on one port). It is ateam's own code now, edited like any other: it was first copied from DevVM (MIT, `internal/vmproxy/LICENSE`), and there is no upstream to follow. Do not run `scripts/sync-devvm-proxy.sh`: it would overwrite ateam's changes
+* `internal/vmproxy/` is the proxy of the sandbox and of the VMs (HTTP and SOCKS5 on one port). It is ateam's own code now, edited like any other: it was first copied from DevVM (MIT, `internal/vmproxy/LICENSE`), and there is no upstream to follow
 
 ### Dock Related
 * `make test-docker`: any time you change agent, container, runner related code or dependencies, they run slower — when modifying `internal/runner/`, `internal/container/`, `cmd/runner_setup.go`, or `cmd/docker.go`, read `CONCURRENCY.md` first; violations cause SIGSEGVs under parallel workloads

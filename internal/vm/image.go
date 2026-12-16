@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -50,12 +50,6 @@ func (m *Machines) ImageName(i Image) string {
 	return ImagePrefix + i.Block + "-" + i.key(m.Driver.Name())[:keyLen]
 }
 
-// imageOf matches the names of the images of a block, whatever their
-// key.
-func imageOf(block string) *regexp.Regexp {
-	return regexp.MustCompile(`^` + regexp.QuoteMeta(ImagePrefix+block) + fmt.Sprintf(`-[0-9a-f]{%d}$`, keyLen))
-}
-
 // builtFile marks an image whose build ended well: a VM without it is a
 // build that failed, and is made again.
 func (m *Machines) builtFile(name string) string { return filepath.Join(m.Dir(name), "built") }
@@ -64,9 +58,10 @@ func (m *Machines) builtFile(name string) string { return filepath.Join(m.Dir(na
 // it when it is missing: created from its template, started once with
 // its network held to the build hosts (the driver runs what the template
 // provisions, and the start returns when that is done), stopped. The
-// block's images of before are then removed. With again, an image that
-// is there is built anew. say gets a line for each step that takes time;
-// nil for none.
+// block's images of before stay: another folder may define the block as
+// they were built (UnusedImages finds the ones nothing uses). With
+// again, an image that is there is built anew. say gets a line for each
+// step that takes time; nil for none.
 func (m *Machines) BuildImage(ctx context.Context, i Image, again bool, say func(string)) (string, error) {
 	if say == nil {
 		say = func(string) {}
@@ -87,6 +82,9 @@ func (m *Machines) BuildImage(ctx context.Context, i Image, again bool, say func
 	case built && !again:
 		return name, nil
 	case found:
+		if n := m.OtherUsers(name, os.Getpid()); n > 0 {
+			return "", fmt.Errorf("the image %s is being built by another ateam: wait for it to end", name)
+		}
 		if !built {
 			say(fmt.Sprintf("the image %s was left unfinished: removing it", name))
 		}
@@ -97,10 +95,16 @@ func (m *Machines) BuildImage(ctx context.Context, i Image, again bool, say func
 	if err := m.build(ctx, name, i, say); err != nil {
 		return "", fmt.Errorf("building the image %s (vm %q): %w\nThe VM is kept as it failed, stopped, and is made again at the next build (%s, after a start, to look). %s", name, i.Block, err, m.Driver.LookCommand(name), m.blockedHint(name))
 	}
-	return name, m.removeFormerImages(ctx, i.Block, name, say)
+	return name, nil
 }
 
 func (m *Machines) build(ctx context.Context, name string, i Image, say func(string)) error {
+	// Held while it is built: an image that is not finished looks like one
+	// a build left behind, to another build and to a prune.
+	if err := m.Lease(name, os.Getpid()); err != nil {
+		return err
+	}
+	defer m.release(name, os.Getpid())
 	say(fmt.Sprintf("image %s: creating it from the template of vm %q (its disk image is downloaded once)", name, i.Block))
 	if err := m.Driver.CreateBase(ctx, name, BaseDefinition{Template: i.Template}); err != nil {
 		return err
@@ -119,24 +123,31 @@ func (m *Machines) build(ctx context.Context, name string, i Image, say func(str
 	return WritePrivate(m.builtFile(name), []byte(name+"\n"))
 }
 
-// removeFormerImages removes the images a block had before keep: the
-// VMs cloned from them are copies, and stay.
-func (m *Machines) removeFormerImages(ctx context.Context, block, keep string, say func(string)) error {
+// ImageFile records, for a VM, the image it was cloned from.
+func (m *Machines) ImageFile(name string) string { return filepath.Join(m.Dir(name), "image") }
+
+// UnusedImages returns the images nothing uses: not in current (the
+// images of the vm blocks as the caller reads them), not the image a VM
+// that is there was cloned from, and neither running nor being built.
+// Removing one breaks no VM, a VM is a full copy: it costs a build if a
+// block wants that image again.
+func (m *Machines) UnusedImages(ctx context.Context, current []string) ([]Instance, error) {
 	list, err := m.Driver.List(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	former := imageOf(block)
+	used := map[string]bool{}
+	for _, name := range current {
+		used[name] = true
+	}
 	for _, inst := range list {
-		if inst.Name == keep || !former.MatchString(inst.Name) {
-			continue
-		}
-		say(fmt.Sprintf("image %s: no longer the image of vm %q, removing it", inst.Name, block))
-		if err := m.Remove(ctx, inst.Name); err != nil {
-			return err
+		if from, err := os.ReadFile(m.ImageFile(inst.Name)); err == nil {
+			used[strings.TrimSpace(string(from))] = true
 		}
 	}
-	return nil
+	return slices.DeleteFunc(list, func(inst Instance) bool {
+		return !IsImage(inst.Name) || used[inst.Name] || inst.Running() || m.leases(inst.Name) > 0
+	}), nil
 }
 
 // blockedHint says where a build's refused hosts are: the usual reason a

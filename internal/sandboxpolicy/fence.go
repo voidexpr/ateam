@@ -188,7 +188,10 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		cfg.MacOS.Mach.Lookup = names
 		cfg.MacOS.Sysctl.Read = p.Sysctls
 	}
-	cfg.Network.AllowedDomains = sortedStrings(p.Domains)
+	// fence's list holds names alone. The rest is given to ateam's proxy
+	// when the command starts (FenceReach).
+	proxyOnly := p.ProxyOnly()
+	cfg.Network.AllowedDomains = slices.DeleteFunc(sortedStrings(p.Domains), func(entry string) bool { return slices.Contains(proxyOnly, entry) })
 	cfg.Network.DeniedDomains = sortedStrings(p.DeniedDomains)
 	cfg.Network.AllowUnixSockets = sortedPaths(p.Sockets)
 	switch {
@@ -230,6 +233,21 @@ func FenceExposures(p *Policy, goos string) []string {
 	return out
 }
 
+// FenceStart is what a command under fence is started with beside its
+// configuration file.
+type FenceStart struct {
+	// Exposures are the served ports to bridge out (FenceExposures).
+	Exposures []string
+	// Reach are the hosts with a port and the addresses the command
+	// reaches: fence's file does not hold them, ateam's proxy does.
+	Reach []string
+}
+
+// FenceStartOf is how a command under the policy is started on goos.
+func FenceStartOf(p *Policy, goos string) FenceStart {
+	return FenceStart{Exposures: FenceExposures(p, goos), Reach: sortedStrings(p.ProxyOnly())}
+}
+
 // WriteFenceConfig writes the configuration beside dest, has validate
 // accept that file, then renames it.
 func WriteFenceConfig(cfg *FenceConfig, dest string, validate func(tmp string) error) error {
@@ -242,10 +260,13 @@ const FenceExecCommand = "fence-exec"
 
 // FencePrefix is the command line up to the command to run: ateam itself,
 // which holds the sandbox, so no other binary is needed.
-func FencePrefix(ateam, configFile, workDir string, exposures []string) []string {
+func FencePrefix(ateam, configFile, workDir string, start FenceStart) []string {
 	args := []string{ateam, FenceExecCommand, "--settings", configFile, "--workdir", workDir}
-	for _, addr := range exposures {
+	for _, addr := range start.Exposures {
 		args = append(args, "--expose", addr)
+	}
+	for _, entry := range start.Reach {
+		args = append(args, "--reach", entry)
 	}
 	return append(args, "--")
 }

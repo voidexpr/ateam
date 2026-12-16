@@ -276,7 +276,7 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 
 // imageFile records the image a VM was cloned from, and staleFile the
 // image the user was last told the VM is not a clone of.
-func (v *launchVM) imageFile() string { return filepath.Join(v.dir(), "image") }
+func (v *launchVM) imageFile() string { return v.machines.ImageFile(v.name) }
 func (v *launchVM) staleFile() string { return filepath.Join(v.dir(), "image-told") }
 
 // sayStale says, once for each new image, that the VM is a clone of

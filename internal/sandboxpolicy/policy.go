@@ -8,6 +8,7 @@ package sandboxpolicy
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -114,7 +115,9 @@ type Policy struct {
 	// Domains lists the hosts reachable; none closes the network. With at
 	// least one host the command can also use localhost for itself: on
 	// macOS that is the host's localhost, every port (a sandbox there
-	// cannot tell its own from the host's); on Linux a private one.
+	// cannot tell its own from the host's); on Linux a private one. An
+	// entry is a host, for its ports 443 and 80, or what only ateam's own
+	// proxy holds (ProxyOnly): a host with a port, an address, a range.
 	Domains []string
 	// DeniedDomains are refused even when a Domains entry covers them.
 	DeniedDomains []string
@@ -190,8 +193,9 @@ type Input struct {
 	MaxPaths   int
 	MaxEntries int
 	// Domains and Deny are network entries: a host ("github.com",
-	// "*.github.com"), and for Domains also "localhost" or
-	// "localhost:PORT".
+	// "*.github.com"), and for Domains also a host with a port
+	// ("github.com:22"), an address or a range of addresses with or
+	// without one, "localhost" or "localhost:PORT".
 	Domains []string
 	Deny    []string
 	// Listen entries: "PORT", "localhost:PORT", "127.0.0.1:PORT" (this
@@ -690,22 +694,24 @@ func (p *Policy) addNetwork(allow, deny []string) error {
 		if h, p, err := net.SplitHostPort(entry); err == nil {
 			host, port, hasPort = h, p, true
 		}
-		// 127.0.0.1 and ::1 are localhost. Any other address is refused:
-		// a backend's proxy filters names, and what it does with an
-		// address was not checked.
+		// 127.0.0.1 and ::1 are localhost.
 		if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
 			switch {
 			case ip.IsLoopback():
 				host = "localhost"
 			case ip.IsUnspecified():
-				return fmt.Errorf("network entry %q: this is an address a server listens on, not one to reach; a port the command listens on is not supported yet", entry)
-			default:
-				return fmt.Errorf("network entry %q: an IP address is not supported yet; write a host name, or localhost", entry)
+				return fmt.Errorf("network entry %q: this is an address a server listens on, not one to reach; a port the command listens on goes in listen", entry)
 			}
+		}
+		if isRange, err := addressRange(entry); err != nil {
+			return fmt.Errorf("network entry %q: %w", entry, err)
+		} else if isRange {
+			p.addDomain(entry)
+			continue
 		}
 		switch {
 		case entry == "" || strings.ContainsAny(entry, "/ "):
-			return fmt.Errorf("network entry %q: want a host, localhost or localhost:PORT", entry)
+			return fmt.Errorf("network entry %q: want a host, an address or localhost, each with or without :PORT", entry)
 		case host == "localhost" && !hasPort:
 			p.HostLocalhost = true
 		case host == "localhost":
@@ -717,11 +723,14 @@ func (p *Policy) addNetwork(allow, deny []string) error {
 				p.HostPorts = append(p.HostPorts, n)
 			}
 		case hasPort:
-			return fmt.Errorf("network entry %q: a port on a host is not supported yet; only localhost:PORT", entry)
-		case strings.Contains(host, ":"):
-			return fmt.Errorf("network entry %q: want a host, localhost or localhost:PORT", entry)
-		case !slices.Contains(p.Domains, host):
-			p.Domains = append(p.Domains, host)
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || host == "" || host == "*" {
+				return fmt.Errorf("network entry %q: want HOST:PORT, the port a number from 1 to 65535", entry)
+			}
+			p.addDomain(entry)
+		case strings.Contains(host, ":") && net.ParseIP(host) == nil:
+			return fmt.Errorf("network entry %q: want a host, an address or localhost, each with or without :PORT", entry)
+		default:
+			p.addDomain(host)
 		}
 	}
 	for _, entry := range deny {
@@ -734,6 +743,51 @@ func (p *Policy) addNetwork(allow, deny []string) error {
 	}
 	slices.Sort(p.HostPorts)
 	return nil
+}
+
+func (p *Policy) addDomain(entry string) {
+	if !slices.Contains(p.Domains, entry) {
+		p.Domains = append(p.Domains, entry)
+	}
+}
+
+// addressRange reports whether entry is a range of addresses, with or
+// without a port ("10.0.0.0/24", "10.0.0.0/24:5432"). One that holds this
+// machine's own localhost is refused: localhost is opened by its name, by
+// rules of its own.
+func addressRange(entry string) (bool, error) {
+	r, err := netip.ParsePrefix(entry)
+	if err != nil {
+		i := strings.LastIndexByte(entry, ':')
+		if i < 0 {
+			return false, nil
+		}
+		if r, err = netip.ParsePrefix(entry[:i]); err != nil {
+			return false, nil
+		}
+		if n, err := strconv.Atoi(entry[i+1:]); err != nil || n < 1 || n > 65535 || r.Addr().Is6() {
+			return false, fmt.Errorf("want RANGE:PORT, the port a number from 1 to 65535 and the range one of IPv4 addresses")
+		}
+	}
+	for _, own := range []string{"127.0.0.0/8", "::1/128", "::ffff:127.0.0.0/104"} {
+		if r.Overlaps(netip.MustParsePrefix(own)) {
+			return false, fmt.Errorf("the range holds this machine's localhost: write localhost or localhost:PORT for it, and a range without it")
+		}
+	}
+	return true, nil
+}
+
+// ProxyOnly returns the entries of Domains a backend's own host list
+// cannot hold and ateam's proxy can: a host with a port, an address, a
+// range of addresses.
+func (p *Policy) ProxyOnly() []string {
+	var out []string
+	for _, entry := range p.Domains {
+		if strings.ContainsAny(entry, ":/") || net.ParseIP(entry) != nil {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // addListen parses the ports the command serves on.

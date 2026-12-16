@@ -478,6 +478,9 @@ command (fence's, then ateam's) is one now.
   made for that one command and opens only that command's own list.
 - **Where fence's own proxies remain:** a command with no host (they
   refuse everything) and `domains = ["*"]` (every host, no log).
+- **A host with a port, an address, a range** in a sandboxed command's
+  `domains`: fence's file holds names alone, so ateam gives these to its
+  proxy when the command starts (`ateam fence-exec --reach`).
 - **A VM** is told `ALL_PROXY` beside `HTTP_PROXY`, the same port.
 - **Not built:** ssh through the proxy (section 10). ssh does not read
   `ALL_PROXY`, and `nc -X 5` has no SOCKS password: it needs a small
