@@ -46,13 +46,14 @@ vm "docker" {
 }
 profile "vmtest-idle" {
 }
-# What a Go project adds, for the build of test/Dockerfile.dind.
-profile "vmtest-go" {
-  vm "docker" { domains = ["storage.googleapis.com"] }
+# npm, for a build. Go's hosts come from dev/go, used by the session
+# (domain_profiles = ["current"]).
+profile "vmtest-npm" {
+  vm "docker" { domain_profiles = ["dev/node"] }
 }
 HCL
 export LIMA_HOME="$HOME/.ateam/lima"
-SESSION="--profile sandbox/ateam-fence/project --profile capability/docker --profile ./vmtest.hcl"
+SESSION="--profile sandbox/ateam-fence/project --profile dev/go --profile capability/docker --profile ./vmtest.hcl"
 PLACE="sandbox/ateam-fence/project,capability/docker"
 fails=0
 pass() { echo "PASS  $1"; }
@@ -102,14 +103,14 @@ case "$out" in *"other 200"*) fail "a host on no list was reached" "$out" ;; *) 
 out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm curlimages/curl sh -c "env | grep -i _proxy= || echo told-no-proxy"' 2>&1)
 case "$out" in *told-no-proxy*) pass "the container was told no proxy: transparent mode carried it" ;; *) fail "the container was told a proxy (an image from before transparent mode?)" "$out" ;; esac
 
-echo "===== 3b. docker build, whose base image is pulled from Docker Hub"
+echo "===== 3b. docker build: Docker Hub, apk, and npm by domain_profiles"
 # shellcheck disable=SC2086
-out=$("$ATEAM" run $SESSION -- sh -c 'printf "FROM alpine:3.20\nRUN echo built-in-the-vm\n" | docker build --no-cache --pull --progress plain -t ateam-vmtest-build - && echo "build ok"' 2>&1)
+out=$("$ATEAM" run $SESSION -- sh -c 'printf "FROM alpine:3.20\nRUN apk add --no-cache npm && npm view semver version\n" | docker build --no-cache --pull --progress plain -t ateam-vmtest-build - && echo "build ok"' 2>&1)
 case "$out" in *"build ok"*) pass "an image is built" ;; *) fail "docker build" "$out" ;; esac
 
-echo "===== 3c. a real build: test/Dockerfile.dind (apk, npm, Go modules), with the VM's own hosts and the one a Go project adds"
+echo "===== 3c. a real build: test/Dockerfile.dind (apk, Go modules), with the hosts of dev/go"
 # shellcheck disable=SC2086
-out=$("$ATEAM" run $SESSION --read "$ROOT" -- sh -c "docker build --progress plain -t ateam-vmtest-dind -f '$ROOT/test/Dockerfile.dind' '$ROOT' && echo 'build ok'" 2>&1)
+out=$("$ATEAM" run $SESSION --read "$ROOT" -- sh -c "docker build --target tests --progress plain -t ateam-vmtest-dind -f '$ROOT/test/Dockerfile.dind' '$ROOT' && echo 'build ok'" 2>&1)
 case "$out" in *"build ok"*) pass "the image is built" ;; *) fail "the build of Dockerfile.dind" "$out" ;; esac
 
 echo "===== 4. a container sees the launch's folder"

@@ -184,3 +184,78 @@ func TestRenamedProfiles(t *testing.T) {
 		t.Errorf("an old name on the command line: %v", err)
 	}
 }
+
+// domain_profiles takes the hosts of profiles and nothing else of them.
+// The built-in vm "docker" names "current"; another block names nothing.
+func TestVMDomainProfiles(t *testing.T) {
+	const text = `
+vm "plain" {
+  clone_image = "x"
+}
+profile "hosts" {
+  domains      = ["h.example.com", "localhost:5432", "127.0.0.1:99", "::1", "*"]
+  deny_domains = ["bad.example.com"]
+  write_filter = "~/secret"
+}
+profile "docker-all" {
+  use     = ["hosts"]
+  domains = ["mine.example.com"]
+  vm "docker" {
+    domain_profiles = ["dev/node"]
+  }
+}
+profile "plain" {
+  use = ["hosts"]
+  vm "plain" {}
+}
+profile "chosen" {
+  domains = ["mine.example.com"]
+  vm "plain" { domain_profiles = ["hosts"] }
+}
+`
+	hosts := func(cfg *Config, name string) VMConfig {
+		t.Helper()
+		prof := cfg.Profiles[name]
+		vms, err := cfg.LaunchVMs(&prof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vms[0]
+	}
+	cfg, err := loadText(t, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := hosts(cfg, "docker-all")
+	for host, from := range map[string]string{"h.example.com": CurrentProfile, "mine.example.com": CurrentProfile, "registry.npmjs.org": "dev/node", "auth.docker.io": `vm "docker"`} {
+		if v.HostFrom[host] != from {
+			t.Errorf("%s comes from %q, want %q", host, v.HostFrom[host], from)
+		}
+	}
+	for _, local := range []string{"localhost:5432", "127.0.0.1:99", "::1", "*"} {
+		if slices.Contains(v.Domains, local) {
+			t.Errorf("the VM got %s", local)
+		}
+	}
+	if !slices.Contains(v.DenyDomains, "bad.example.com") || len(v.Mounts) != 0 {
+		t.Errorf("deny %v, mounts %v", v.DenyDomains, v.Mounts)
+	}
+	if v = hosts(cfg, "plain"); len(v.Domains) != 0 {
+		t.Errorf("a block that names no profile reaches %v", v.Domains)
+	}
+	if v = hosts(cfg, "chosen"); !slices.Equal(v.Domains, []string{"h.example.com"}) {
+		t.Errorf("only the profile named: %v", v.Domains)
+	}
+
+	// An empty list, in a layer, turns the built-in inheritance off.
+	off := strings.Replace(text, "vm \"plain\" {\n  clone", "vm \"docker\" {\n  domain_profiles = []\n}\nvm \"plain\" {\n  clone", 1)
+	if cfg, err = loadText(t, off); err != nil {
+		t.Fatal(err)
+	}
+	if v = hosts(cfg, "docker-all"); slices.Contains(v.Domains, "h.example.com") || !slices.Contains(v.Domains, "registry.npmjs.org") {
+		t.Errorf("with domain_profiles = []: %v", v.Domains)
+	}
+	if _, err = loadText(t, "profile \"x\" {\n  vm \"docker\" { domain_profiles = [\"no-such\"] }\n}\n"); err == nil || !strings.Contains(err.Error(), `unknown profile "no-such"`) {
+		t.Errorf("an unknown name: %v", err)
+	}
+}

@@ -933,14 +933,12 @@ func networkSummary(p *sandboxpolicy.Policy, privateLocalhost bool) string {
 	}
 	parts := slices.Clone(p.Domains)
 	switch {
-	case privateLocalhost && p.HostLocalhost:
-		parts = append(parts, "localhost")
 	case privateLocalhost:
 		for _, port := range p.HostPorts {
 			parts = append(parts, fmt.Sprintf("localhost:%d", port))
 		}
 	case p.LocalhostOpen():
-		parts = append(parts, "localhost")
+		parts = append(parts, "localhost (any local port)")
 	default:
 		for _, port := range p.HostPorts {
 			parts = append(parts, fmt.Sprintf("localhost:%d", port))

@@ -155,11 +155,8 @@ func (p *launchPlan) summarize(out io.Writer) {
 		if !policy.HostLocalhost {
 			source = "nono, with any host"
 		}
-		reach = append(reach, sourced{"localhost, every port", source})
+		reach = append(reach, sourced{"localhost: allowed to access any local port", source})
 	} else {
-		if policy.HostLocalhost {
-			reach = append(reach, sourced{"localhost, every port", ""})
-		}
 		for _, port := range policy.HostPorts {
 			reach = append(reach, sourced{fmt.Sprintf("localhost:%d", port), ""})
 		}
@@ -261,15 +258,9 @@ func (p *launchPlan) summarizeVM(s summaryWriter) {
 	}
 	s.row("docker", docker, "")
 	s.rows("mounts", values(mounts), summaryWrites, "folders", "nothing of this machine")
-	// The hosts of the vm block apart from those the profiles add: the
-	// first are many and may be counted, the second are always worth a look.
 	var reach []sourced
 	for _, host := range v.allow {
-		source := "profile"
-		if slices.Contains(p.cfg.VMs[v.block].Domains, host) {
-			source = fmt.Sprintf("vm %q", v.block)
-		}
-		reach = append(reach, sourced{host, source})
+		reach = append(reach, sourced{host, v.from[host]})
 	}
 	s.rows("reach", reach, summaryWrites, "hosts", "nothing")
 	s.rows("deny", values(v.deny), summaryWrites, "hosts", "nothing")

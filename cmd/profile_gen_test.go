@@ -193,6 +193,7 @@ profile "myproj" {
 		"another name":              {`profile "myproj"`, `profile "other"`, "named"},
 		"a container":               {"  use =", "  container = \"none\"\n  use =", "container"},
 		"a command":                 {"  use =", "  command = [\"make\"]\n  use =", "command"},
+		"a container block":         {"  use =", "  container \"x\" {}\n  use =", "one vm block at most"},
 		"an agent block":            {"profile \"myproj\" {", "agent \"claude\" {\n}\nprofile \"myproj\" {", "one profile block"},
 		"a write of the home":       {"~/.cache/tool    # its cache", "~", "writable"},
 	} {
@@ -203,6 +204,47 @@ profile "myproj" {
 		if _, err := checkGenerated(bad, writeGen(t, bad), req, layers); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one with %q", name, err, tc.want)
 		}
+	}
+}
+
+// A generated profile may hold one vm block, whose mounts are looked at.
+func TestCheckGeneratedVM(t *testing.T) {
+	work := launchFixture(t)
+	shortHome(t)
+	layers := envLayers(nil)
+	req, err := genRequirements(&launchFlags{}, "myproj", layers, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := `profile "myproj" {
+  use = ["sandbox/ateam-fence/project", "dev/go", "capability/docker"]
+  vm "docker" {
+    mounts          = ["./:w", "~/data"]
+    domains         = ["ghcr.io"]
+    domain_profiles = ["dev/node"]
+  }
+  outside_commands = [
+    "true x @ current,capability/docker",
+    "true y @ current --read ~/notes",
+  ]
+}
+`
+	warnings, err := checkGenerated(text, writeGen(t, text), req, layers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{"mounts ./:w: the VM can write", "mounts ~/data: a folder outside", `"true y @ current --read ~/notes" opens more`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings lack %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "true x") {
+		t.Errorf("a place with a profile draws no warning:\n%s", joined)
+	}
+	bad := strings.Replace(text, `vm "docker"`, "vm \"docker\" {}\n  vm \"docker\"", 1)
+	if _, err := checkGenerated(bad, writeGen(t, bad), req, layers); err == nil || !strings.Contains(err.Error(), "one vm block") {
+		t.Errorf("two vm blocks: %v", err)
 	}
 }
 
@@ -240,7 +282,7 @@ func TestProfileCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := profileCatalog(cfg, genProfileDefault)
-	for _, want := range []string{"### dev/go", "### dev/ios", "### tools/swiftpm", `xcodebuild * @ unsandboxed`, `xcrun simctl * @ unsandboxed`} {
+	for _, want := range []string{"### dev/go", "### dev/ios", "### tools/swiftpm", "### capability/docker", `vm "docker": a VM for the command`, `xcodebuild * @ unsandboxed`, `xcrun simctl * @ unsandboxed`} {
 		if !strings.Contains(catalog, want) {
 			t.Errorf("the catalog lacks %q:\n%s", want, catalog)
 		}

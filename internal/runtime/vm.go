@@ -3,6 +3,8 @@ package runtime
 import (
 	"fmt"
 	"maps"
+	"net"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,8 +42,14 @@ type VMConfig struct {
 	// Mounts are the folders of this machine the VM sees, at the same
 	// path: "PATH" or "PATH:w"; "./" is the launch's working folder.
 	// Domains and DenyDomains are the hosts the VM reaches and is
-	// refused. A profile's vm block adds to the three.
-	Mounts, Domains, DenyDomains []string
+	// refused. DomainProfiles names profiles whose domains and
+	// deny_domains count too, and nothing else of them: CurrentProfile is
+	// the profile of the command that gets the VM. A profile's vm block
+	// adds to the four.
+	Mounts, Domains, DenyDomains, DomainProfiles []string
+	// HostFrom says where each host of Domains comes from, for a VM of a
+	// launch (LaunchVMs).
+	HostFrom map[string]string
 
 	// gone are the attributes of the block that are no longer read, with
 	// where they were written.
@@ -59,8 +67,8 @@ const (
 // VM of that definition for its folder, with these mounts and hosts on
 // top of the definition's.
 type ProfileVM struct {
-	Name                         string
-	Mounts, Domains, DenyDomains []string
+	Name                                         string
+	Mounts, Domains, DenyDomains, DomainProfiles []string
 }
 
 type hclVM struct {
@@ -76,6 +84,7 @@ type hclVM struct {
 	Mounts             []string  `hcl:"mounts,optional"`
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
+	DomainProfiles     []string  `hcl:"domain_profiles,optional"`
 
 	// No longer read: declared so that a config written before gets an
 	// error that says what to write (vmGone).
@@ -88,12 +97,13 @@ type hclVM struct {
 }
 
 type hclProfileVM struct {
-	DefRange    hcl.Range `hcl:",def_range"`
-	Name        string    `hcl:"name,label"`
-	Body        hcl.Body  `hcl:",body"`
-	Mounts      []string  `hcl:"mounts,optional"`
-	Domains     []string  `hcl:"domains,optional"`
-	DenyDomains []string  `hcl:"deny_domains,optional"`
+	DefRange       hcl.Range `hcl:",def_range"`
+	Name           string    `hcl:"name,label"`
+	Body           hcl.Body  `hcl:",body"`
+	Mounts         []string  `hcl:"mounts,optional"`
+	Domains        []string  `hcl:"domains,optional"`
+	DenyDomains    []string  `hcl:"deny_domains,optional"`
+	DomainProfiles []string  `hcl:"domain_profiles,optional"`
 }
 
 var (
@@ -143,6 +153,8 @@ func (c *Config) mergeVM(h hclVM, label string) {
 			vc.Domains, value = h.Domains, renderList(h.Domains)
 		case "deny_domains":
 			vc.DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
+		case "domain_profiles":
+			vc.DomainProfiles, value = h.DomainProfiles, renderList(h.DomainProfiles)
 		default:
 			if vc.gone == nil {
 				vc.gone = map[string]string{}
@@ -187,6 +199,8 @@ func (c *Config) mergeProfileVMs(p *ProfileConfig, blocks []hclProfileVM, label 
 				p.VMs[i].Domains, value = h.Domains, renderList(h.Domains)
 			case "deny_domains":
 				p.VMs[i].DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
+			case "domain_profiles":
+				p.VMs[i].DomainProfiles, value = h.DomainProfiles, renderList(h.DomainProfiles)
 			}
 			c.record(key+"."+attr, label, value, line)
 		}
@@ -203,10 +217,11 @@ func addProfileVMs(dst, src []ProfileVM) []ProfileVM {
 			i = len(dst) - 1
 		}
 		dst[i] = ProfileVM{
-			Name:        v.Name,
-			Mounts:      union(dst[i].Mounts, v.Mounts),
-			Domains:     union(dst[i].Domains, v.Domains),
-			DenyDomains: union(dst[i].DenyDomains, v.DenyDomains),
+			Name:           v.Name,
+			Mounts:         union(dst[i].Mounts, v.Mounts),
+			Domains:        union(dst[i].Domains, v.Domains),
+			DenyDomains:    union(dst[i].DenyDomains, v.DenyDomains),
+			DomainProfiles: union(dst[i].DomainProfiles, v.DomainProfiles),
 		}
 	}
 	return dst
@@ -293,6 +308,11 @@ func (c *Config) validateProfileVMs(p *ProfileConfig) error {
 		if !ok {
 			return fmt.Errorf("profile %q: vm %q: no vm block of that name (known: %s)", p.Name, v.Name, strings.Join(c.vmNames(), ", "))
 		}
+		for _, name := range slices.Concat(def.DomainProfiles, v.DomainProfiles) {
+			if _, ok := c.Profiles[name]; !ok && name != CurrentProfile {
+				return fmt.Errorf("profile %q: vm %q: domain_profiles names an unknown profile %q%s", p.Name, v.Name, name, renamedHint(name))
+			}
+		}
 		if !def.ExportDockerSocket {
 			continue
 		}
@@ -302,6 +322,20 @@ func (c *Config) validateProfileVMs(p *ProfileConfig) error {
 		exporter = v.Name
 	}
 	return nil
+}
+
+// inheritable is hosts without what a VM does not take from a profile:
+// this machine's localhost (it has its own) and "*", every host, which a
+// VM's proxy has no rule for.
+func inheritable(hosts []string) []string {
+	return slices.DeleteFunc(slices.Clone(hosts), func(entry string) bool {
+		host := entry
+		if h, _, err := net.SplitHostPort(entry); err == nil {
+			host = h
+		}
+		ip, err := netip.ParseAddr(host)
+		return entry == "*" || host == "localhost" || err == nil && ip.IsLoopback()
+	})
 }
 
 // LaunchVMs returns the VMs a composed profile gives a launch, in the
@@ -315,8 +349,28 @@ func (c *Config) LaunchVMs(p *ProfileConfig) ([]VMConfig, error) {
 	for _, v := range p.VMs {
 		def := c.VMs[v.Name]
 		def.Mounts = union(def.Mounts, v.Mounts)
-		def.Domains = union(def.Domains, v.Domains)
-		def.DenyDomains = union(def.DenyDomains, v.DenyDomains)
+		def.DomainProfiles = union(def.DomainProfiles, v.DomainProfiles)
+		def.HostFrom = map[string]string{}
+		own := def.Domains
+		def.Domains, def.DenyDomains = nil, union(def.DenyDomains, v.DenyDomains)
+		add := func(source string, hosts []string) {
+			for _, host := range hosts {
+				if _, seen := def.HostFrom[host]; !seen {
+					def.HostFrom[host] = source
+					def.Domains = append(def.Domains, host)
+				}
+			}
+		}
+		add(fmt.Sprintf("vm %q", v.Name), own)
+		add("profile", v.Domains)
+		for _, name := range def.DomainProfiles {
+			from := c.Profiles[name]
+			if name == CurrentProfile {
+				from = p.withoutAgent()
+			}
+			add(name, inheritable(from.Domains))
+			def.DenyDomains = union(def.DenyDomains, inheritable(from.DenyDomains))
+		}
 		if def.Driver == "" {
 			def.Driver = VMDefaultDriver
 		}

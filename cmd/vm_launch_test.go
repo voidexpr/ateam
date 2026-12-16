@@ -53,10 +53,23 @@ func TestLaunchWithAVM(t *testing.T) {
 	if len(v.mounts) != 1 || v.mounts[0].Path != work || !v.mounts[0].Writable {
 		t.Errorf("mounts: %+v", v.mounts)
 	}
-	// The hosts written for the VM, in its definition and in the
-	// profile's block: not the hosts of the launch's command.
-	if !slices.Contains(v.allow, "ghcr.io") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.Contains(v.allow, "example.com") {
-		t.Errorf("hosts: %v", v.allow)
+	// The hosts of its definition, of the profile's block and of the
+	// launch's profile (domain_profiles = ["current"]), not its localhost.
+	for host, from := range map[string]string{"registry-1.docker.io": `vm "docker"`, "ghcr.io": "profile", "example.com": "current"} {
+		if !slices.Contains(v.allow, host) || v.from[host] != from {
+			t.Errorf("%s comes from %q, want %q: %v", host, v.from[host], from, v.allow)
+		}
+	}
+	if slices.Contains(v.allow, "localhost:8080") {
+		t.Errorf("the VM got this machine's localhost: %v", v.allow)
+	}
+	// Nor the hosts of the agent ateam adds to a chat.
+	chat, err := planLaunch(f, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(chat.policy.Domains, "api.anthropic.com") || !slices.Equal(chat.vm.allow, v.allow) {
+		t.Errorf("the VM of a chat reaches %v, of a run %v", chat.vm.allow, v.allow)
 	}
 	if !v.idleEver || v.idle.Minutes() != 30 {
 		t.Errorf("idle stop: %v %v", v.idle, v.idleEver)

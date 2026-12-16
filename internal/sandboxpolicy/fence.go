@@ -199,9 +199,9 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	cfg.Network.DeniedDomains = sortedStrings(p.DeniedDomains)
 	cfg.Network.AllowUnixSockets = sortedPaths(p.Sockets)
 	switch {
-	case goos == "linux" && p.HostLocalhost:
-		return nil, fmt.Errorf("ateam-fence on Linux opens the host's localhost one port at a time: write localhost:PORT for each port instead of localhost")
 	case goos == "linux":
+		// Plain localhost opens nothing of the host's here: Build says so
+		// (LocalhostIgnored).
 		// The sandbox has a localhost of its own. Each listed port of the
 		// host's is bridged into it; each served port is bridged out
 		// (FenceExposures, given to fence when the command starts).

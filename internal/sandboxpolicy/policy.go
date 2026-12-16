@@ -239,6 +239,18 @@ type Input struct {
 	ProfileFiles []string // profile files given by path for this launch
 }
 
+// goos is the system the policy is for.
+func (in Input) goos() string {
+	if in.GOOS == "" {
+		return goruntime.GOOS
+	}
+	return in.GOOS
+}
+
+// LocalhostIgnored is said of plain localhost under ateam-fence on Linux.
+const LocalhostIgnored = "localhost: ignored: the sandbox has a private localhost, where the command can open and access any port. " +
+	"To access a port of this machine: domains = [\"localhost:PORT\"]. To let this machine access a port of the sandbox: listen = [\"PORT\"]"
+
 // SocketEntry is one `sockets` entry: a path starting with ~ or /, and the
 // profile it comes from ("command line" for --socket).
 type SocketEntry struct {
@@ -338,6 +350,12 @@ func Build(in Input) (*Policy, error) {
 	}
 	p.Flags, p.Warnings, p.Replaced = filters.Flags, filters.Warnings, filters.Replaced
 	p.Expansions, p.Walk = filters.Expansions, filters.Walk
+	// One profile serves both systems: what plain localhost is for, a test
+	// with a server on a port it picks, works on Linux without it.
+	if p.HostLocalhost && in.Backend == backendFence && in.goos() == "linux" {
+		p.HostLocalhost = false
+		p.Warnings = append(p.Warnings, LocalhostIgnored)
+	}
 	if root := filters.ReadRoot; root != nil {
 		p.ReadRoot, p.ReadRootBy, p.rootOwn = "closed", root.Source, root.Backend
 		if root.Include {

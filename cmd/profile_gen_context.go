@@ -120,6 +120,13 @@ func profileCatalog(cfg *runtime.Config, genProfile string) string {
 				lines = append(lines, list.attr+": "+strings.Join(list.entries, ", "))
 			}
 		}
+		for _, v := range p.VMs {
+			def := cfg.VMs[v.Name]
+			lines = append(lines, fmt.Sprintf("vm %q: a VM for the command, which reaches: %s", v.Name, strings.Join(slices.Concat(def.Domains, v.Domains), ", ")))
+			if from := slices.Concat(def.DomainProfiles, v.DomainProfiles); len(from) > 0 {
+				lines = append(lines, "the VM also reaches the domains of: "+strings.Join(from, ", "))
+			}
+		}
 		if !p.HasPolicy() && len(p.OutsideCommands) == 0 || len(lines) == 0 {
 			continue
 		}
@@ -146,7 +153,7 @@ var hostTools = []hostTool{
 	{name: "java"}, {name: "mvn"}, {name: "gradle"},
 	{name: "xcodebuild", version: []string{"-version"}}, {name: "swift"},
 	{name: "docker", places: [][]string{{"context", "inspect", "--format", "{{.Endpoints.docker.Host}}"}}},
-	{name: "podman"},
+	{name: "podman"}, {name: "limactl"},
 	{name: "git"}, {name: "gh"},
 }
 

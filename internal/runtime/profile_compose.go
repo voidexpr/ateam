@@ -398,5 +398,16 @@ func (c *Config) WithAgentProfile(prof ProfileConfig, agentType string) ProfileC
 	// The agent's filters are not beside the profile's: they use them.
 	out.FilterUses = slices.DeleteFunc(slices.Clone(prof.FilterUses), func(name string) bool { return name == own.Name })
 	out.FilterAgent, out.FilterAgentAdded = own.Name, true
+	before := prof.withoutAgent()
+	out.beforeAgent = &before
 	return out
+}
+
+// withoutAgent returns the hosts of the profile without those ateam added
+// for its agent. Those the user's profiles name stay.
+func (p *ProfileConfig) withoutAgent() ProfileConfig {
+	if p.beforeAgent != nil {
+		return *p.beforeAgent
+	}
+	return ProfileConfig{Domains: p.Domains, DenyDomains: p.DenyDomains}
 }

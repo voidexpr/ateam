@@ -1604,7 +1604,7 @@ profile "capability/docker-host-danger" {
 // command reaches (DOCKER_HOST). Unlike capability/docker-host-danger,
 // the daemon is not the machine's: a container mounts what the VM sees,
 // and the VM, its containers and its builds reach the hosts of the VM's
-// domains and no other, by a rule root in the VM cannot change.
+// domains and of this launch's profile, and no other, by a rule root in the VM cannot change.
 //
 // The VM sees no folder of this machine here: enough for `docker build`
 // and `docker run` of an image, not for `docker run -v "$PWD":...`. Give
@@ -1971,7 +1971,7 @@ profile "dev/ios" {
 // (create_template, in the driver's own format: for Lima, a Lima
 // template), the hosts reachable while the image is built
 // (build_domains), and what every VM made from it sees and reaches
-// (mounts, domains, deny_domains). A profile gives a launch the VM by a
+// (mounts, domains, deny_domains, domain_profiles). A profile gives a launch the VM by a
 // block of its own, `vm "NAME" {}`, whose lists add to these.
 //
 // The image is built once, with build_domains as its only network, and
@@ -1993,9 +1993,18 @@ vm "docker" {
     "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
     "download.docker.com",
   ]
-  // What an ordinary `docker build` reaches. Another registry or host of
-  // yours: `domains` in the vm block of a profile, which adds to these. To
-  // hold the VM to fewer, redeclare this list.
+  // The VM also reaches the domains of these profiles, and takes nothing
+  // else of them. "current" is the profile of the command that gets the
+  // VM: with dev/go in it, a build downloads Go modules. Not the hosts of
+  // its agent, nor localhost. To not inherit them, in ~/.ateam/ateam.hcl
+  // or a profile file:
+  //   vm "docker" { domain_profiles = [] }
+  // What the VM needs and the command does not, in a profile:
+  //   vm "docker" { domain_profiles = ["dev/node"] }
+  // A vm block of your own inherits nothing unless it says so.
+  domain_profiles = ["current"]
+  // What any `docker build` reaches. Another registry or host of yours:
+  // `domains` in the vm block of a profile, which adds to these.
   domains = [
     // Docker Hub: the registry, the token of an anonymous pull, the layers
     "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com",
@@ -2003,14 +2012,6 @@ vm "docker" {
     "cdn.alpinelinux.org", "dl-cdn.alpinelinux.org",
     "deb.debian.org", "security.debian.org",
     "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
-    // npm, Python, Go, Rust. Not storage.googleapis.com, from which the Go
-    // proxy sends large modules: it serves everyone's buckets, a way out
-    // for data. A Go project that needs it adds it in its own profile:
-    //   vm "docker" { domains = ["storage.googleapis.com"] }
-    "registry.npmjs.org",
-    "pypi.org", "files.pythonhosted.org",
-    "proxy.golang.org", "sum.golang.org",
-    "index.crates.io", "static.crates.io",
   ]
   create_template = <<-EOF
     minimumLimaVersion: 2.0.0

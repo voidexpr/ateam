@@ -32,8 +32,8 @@ reasoned from what each service does. None was tried.
 
 | Host | Opened by | Needed for | Way out |
 |---|---|---|---|
-| `storage.googleapis.com` | `dev/go`. Left out of the vm `docker` (owner, 2026-12-16): a Go project that builds there adds it | Files of large Go modules (the Go proxy redirects to `/proxy-golang-org-prod/`) | Upload to any bucket of any Google Cloud customer |
-| `registry.npmjs.org` | `dev/node`, vm `docker` | Download packages | Publish a package with the attacker's token |
+| `storage.googleapis.com` | `dev/go`. The vm `docker` gets the hosts of the profile that uses it (`domain_profiles`), so this one for a Go project | Files of large Go modules (the Go proxy redirects to `/proxy-golang-org-prod/`) | Upload to any bucket of any Google Cloud customer |
+| `registry.npmjs.org` | `dev/node` | Download packages | Publish a package with the attacker's token |
 | `crates.io` | `dev/rust` | API, downloads | Publish a crate with the attacker's token |
 | `jsr.io` | `dev/deno` | Download packages | Publish with the attacker's token |
 | `registry-1.docker.io`, `auth.docker.io` | vm `docker`; `auth` also for the command | Pull images | Push an image to the attacker's account |
@@ -42,7 +42,7 @@ reasoned from what each service does. None was tried.
 | `claude.ai`, `chatgpt.com` | the same | Login, connectors | The same, with the attacker's session |
 | `mcp-proxy.anthropic.com` | `agent/claude` | The connectors of claude.ai | What the user's own connectors can do: send mail, write documents |
 | `http-intake.logs.us5.datadoghq.com` | `agent/claude` | Claude's telemetry; its refusals only filled the log | Logs sent to any Datadog customer of that region, with their key |
-| `proxy.golang.org`, `sum.golang.org`, `pypi.org`, `index.crates.io`, package mirrors of Linux | `dev/*`, vm `docker` | Download | No upload known. A request's path can still carry a little data: the Go proxy fetches a module of any name, so the attacker's server sees the name |
+| `proxy.golang.org`, `sum.golang.org`, `pypi.org`, `index.crates.io`, package mirrors of Linux | `dev/*`; the mirrors in the vm `docker` | Download | No upload known. A request's path can still carry a little data: the Go proxy fetches a module of any name, so the attacker's server sees the name |
 
 Not a host, but the same kind of hole:
 

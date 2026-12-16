@@ -184,7 +184,7 @@ test-all: test-thorough test-live
 # Plain `docker build`: it builds with buildx when the plugin is there, on
 # the builder of the Docker it talks to (the current context, DOCKER_HOST).
 test-docker:
-	docker build -t ateam-test-dind -f test/Dockerfile.dind .
+	docker build --target tests -t ateam-test-dind -f test/Dockerfile.dind .
 	docker run --rm --privileged ateam-test-dind
 
 # Drop into an interactive Claude Code session running inside the dind image,
@@ -196,14 +196,13 @@ test-docker:
 # Then ask Claude to: `go test -count=1 -run TestRunTmuxFakeCodexTUI ./internal/codex/`
 # Or: `./build/ateam-linux-$(HOST_ARCH) exec --agent codex-tmux "/help"`
 claude-in-docker:
-	docker build -t ateam-test-dind -f test/Dockerfile.dind .
+	docker build --target dev -t ateam-dev-dind -f test/Dockerfile.dind .
 	docker run -it --rm --privileged \
 	  -v $(PWD):/src \
 	  -v $$HOME/.codex:/root/.codex \
 	  -v $$HOME/.claude:/root/.claude \
 	  -w /src \
-	  --entrypoint claude \
-	  ateam-test-dind
+	  ateam-dev-dind
 
 # Run live agent tests inside DinD with real Claude haiku (~$0.03).
 # Auth: uses ateam secret resolution (keychain, secrets.env, or env vars).
@@ -223,7 +222,7 @@ test-docker-live: build-binary
 		echo ""; \
 		exit 1; \
 	fi; \
-	docker build -t ateam-test-dind -f test/Dockerfile.dind . && \
+	docker build --target tests -t ateam-test-dind -f test/Dockerfile.dind . && \
 	docker run --rm --privileged \
 		-e CLAUDE_CODE_OAUTH_TOKEN="$$OAUTH" \
 		-e ANTHROPIC_API_KEY="$$APIKEY" \

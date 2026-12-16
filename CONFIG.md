@@ -677,7 +677,11 @@ vm "docker" {
     "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
     "download.docker.com",
   ]
-  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  domain_profiles = ["current"]   // the hosts of the command's profile too
+  domains = [
+    "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com",
+    // and the package mirrors of Alpine, Debian and Ubuntu
+  ]
   create_template = <<-EOF
     minimumLimaVersion: 2.0.0
     base:
@@ -705,6 +709,7 @@ vm "docker" {
 | `mounts` | Folders of this machine every VM of the block sees, at the same path: `"PATH"` (read-only) or `"PATH:w"`. `"./"` is the launch's working folder. None by default. |
 | `domains` | The hosts every VM of the block reaches: `HOST`, `*.HOST`, or either with `:PORT`. No `localhost` entry. With none, no network. |
 | `deny_domains` | Hosts refused even when a `domains` entry covers them. |
+| `domain_profiles` | Profiles whose `domains` and `deny_domains` the VM gets too, and nothing else of them: `["current", "dev/go"]`. `current` is the profile of the command that gets the VM. Default: none. The built-in `docker` has `["current"]`. See [Hosts from profiles](#hosts-from-profiles). |
 
 - A layer overrides a block attribute by attribute: `vm "docker" { idle_stop = "30m" }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
 - A name is lowercase letters, digits and dashes, at most 16.
@@ -723,12 +728,32 @@ A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` 
 | `mounts` | Folders added to the definition's `mounts`. |
 | `domains` | Hosts added to the definition's `domains`. |
 | `deny_domains` | Hosts added to the definition's `deny_domains`. |
+| `domain_profiles` | Profiles added to the definition's `domain_profiles`. |
 
-- The three lists add up across `use`, on top of the definition's.
-- A VM reaches the hosts written for it: the definition's, and those of the profile's block. It does **not** reach the profile's own `domains`: those are the command's.
+- The four lists add up across `use`, on top of the definition's.
+- A VM reaches the hosts written for it: the definition's, those of the profile's block, and those of the profiles named in `domain_profiles`. It reaches the profile's own `domains` only when `current` is named, as the built-in `docker` does.
 - A VM sees the folders written for it and no other. `capability/docker` mounts nothing: add `mounts = ["./:w"]` in a profile of your own to mount the working folder. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A block that names no `vm` definition is refused.
+
+##### Hosts from profiles
+
+With `dev/go` in a profile, the VM of `capability/docker` downloads Go modules too: the built-in `docker` block has `domain_profiles = ["current"]`.
+
+```hcl
+profile "myproject" {
+  use = ["sandbox", "dev/go", "capability/docker"]
+  vm "docker" {
+    domain_profiles = ["dev/node"]   // npm for a Dockerfile, not for the command
+  }
+}
+```
+
+- `current` is every host of the command's profile and of its `--domain` flags. Not the hosts ateam adds for the agent of a chat or a run (its API, its login), and not `localhost`, which in a VM is the VM's own. `"*"` (every host) is not inherited either. For an outside command, it is the profile of that command's place.
+- For a VM that does not inherit them, in `~/.ateam/ateam.hcl` or a profile file: `vm "docker" { domain_profiles = [] }`. A profile's own block only adds.
+- A `vm` block you define yourself inherits nothing unless it says so.
+- **A VM is shared by the launches of a folder, and its hosts are those of the last launch that started it or used it.** Two launches with different profiles change them for each other.
+- `ateam run --dry-run` and `ateam profile show` say where each host of the VM comes from.
 
 A complete example: a VM of your own with Docker from Ubuntu's archive, and a profile that uses it with the working folder mounted.
 
@@ -859,7 +884,7 @@ profile "myproject" {
 | `mac_services` | macOS system services the command may reach, by group: `"clipboard"`, `"disks"`, `"authorization"`. A group no profile of the launch lists is closed. See [ISOLATION.md → System services](ISOLATION.md#system-services-macos). |
 | `mac_sysctls` | macOS system values (`sysctl`) the command may read besides the backend's own list: a name (`"kern.hostid"`), a prefix (`"net.inet.*"`) or `"*"`. For a tool that fails with "Operation not permitted" under ateam-fence and reads one. See [ISOLATION.md → System values](ISOLATION.md#system-values-macos). |
 | `sockets` | Unix sockets the command may connect to, by path: `"~/.colima/default/docker.sock"`. A path starts with `~` or `/`. Each is readable too, and replaces an exclude on that path. See [ISOLATION.md → Unix sockets](ISOLATION.md#unix-sockets). |
-| `vm "NAME" { }` | A block, not an attribute: the launch gets a VM of its own, a clone of the image of the [`vm` block](#vms) `NAME`, and with `export_docker_socket` its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The block takes `mounts`, `domains` and `deny_domains`, added to the definition's. The VM reaches those hosts, not the profile's `domains`, by a rule root in the VM cannot change. See [A VM in a profile](#a-vm-in-a-profile). |
+| `vm "NAME" { }` | A block, not an attribute: the launch gets a VM of its own, a clone of the image of the [`vm` block](#vms) `NAME`, and with `export_docker_socket` its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The block takes `mounts`, `domains`, `deny_domains` and `domain_profiles`, added to the definition's. The VM reaches those hosts, and the profile's `domains` when `domain_profiles` holds `current` (the built-in `docker`), by a rule root in the VM cannot change. See [A VM in a profile](#a-vm-in-a-profile). |
 | `env` | Variables set in the command's environment: `"NAME=VALUE"`. A value starting with `~/` is under the home. Across `use` the last entry of a name wins. Under a sandbox backend only, as every rule. |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`), `current` for the rules of this launch, with flags for a few more (`"gh issue * @ current --domain api.github.com"`), or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |
@@ -906,7 +931,7 @@ Localhost differs per system, so a rule may be refused on one of them:
 | Rule | macOS (nono, ateam-fence) | Linux (ateam-fence) |
 |---|---|---|
 | At least one host | ateam-fence: nothing of localhost. nono: also this machine's localhost, every port | The sandbox has a localhost of its own. The machine's is closed |
-| `localhost` | This machine's localhost, every port. Needed by a command that talks to a server it starts on a port it picks (tests). Under nono only together with at least one host | Refused: write each port. The sandbox's own localhost is always open to it |
+| `localhost` | This machine's localhost, every port. Needed by a command that talks to a server it starts on a port it picks (tests). Under nono only together with at least one host | Ignored, with a warning: the sandbox has a private localhost, where the command opens and reaches any port. This machine's stays closed: write `localhost:PORT` for each port to reach |
 | `localhost:PORT` | ateam-fence: that port, and no other. nono: needs at least one host, and then all of localhost is open | That port of this machine's localhost |
 | `deny_domains` | ateam-fence only; nono refuses the launch | ateam-fence |
 | `listen = ["3000"]` | ateam-fence: the command serves on that port, and reaches it itself. nono: only when localhost is open (a host, or `localhost`) | That port is bridged from this machine's localhost into the sandbox. Needed: without it a server in the sandbox is invisible from outside |

@@ -37,6 +37,7 @@ type launchVM struct {
 	docker   bool
 	mounts   []vm.Mount
 	allow    []string
+	from     map[string]string // where each host of allow comes from
 	deny     []string
 	idle     time.Duration
 	idleEver bool
@@ -136,8 +137,9 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		v.mounts = append(v.mounts, mount)
 	}
 	// The VM reaches the hosts written for it, in its definition and in
-	// the profile's block: not what the profile's command reaches.
-	v.allow, v.deny = def.Domains, def.DenyDomains
+	// the profile's block, and those of the profiles they name
+	// (domain_profiles).
+	v.allow, v.from, v.deny = def.Domains, def.HostFrom, def.DenyDomains
 	if _, err := vm.PolicyText(v.allow, v.deny); err != nil {
 		return fail(err)
 	}

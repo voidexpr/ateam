@@ -18,20 +18,54 @@ You write an ateam sandbox profile for the project in the current folder. The ow
    - folders written: caches, module and package stores, tool state
    - hosts reached: package registries, source hosts, toolchain downloads
    - servers the project starts and that the owner reaches from a browser (`listen`), services on this machine it connects to (`localhost:PORT`)
-3. What cannot run in a sandbox: a container engine (its socket is never granted by a profile), a command that starts sandboxes itself, commands run with `sudo`. These are outside commands or are left to the owner.
+3. What cannot run in the session's sandbox as it is: Docker, tests that start a server, a command that starts sandboxes itself, commands run with `sudo`. See "Where each command runs".
 4. Which available profiles cover what you found: use them instead of writing their paths again.
 
 ## Rules
 
 - Keep the required content below exactly: the `use` entries first and in that order, and every required line and entry.
 - Grant the minimum. The project folder is readable and writable already. No grant for what only the owner runs by hand (`sudo`, installing the project's own binaries, releases).
-- Never grant a credential, a key, a token or a login: `~/.ssh`, cloud settings, `~/.netrc`, `~/.docker/config.json`, a tool's auth file. When a command needs one, say so under "Not covered".
+- Never grant a credential, a key, a token or a login: `~/.ssh`, cloud settings, `~/.netrc`, `~/.docker/config.json`, a tool's auth file. This holds for the flags of an outside command too. When a command needs one, say so under "Not covered".
 - No include of `~` or `/`, no read or write of another project, no write outside the project except the caches and state of tools this project uses.
 - Never make a folder of programs writable (`~/go/bin`, `~/.local/bin`, `~/.cargo/bin`, `~/bin`, a `node_modules/.bin` outside the project): a session could replace a program the owner runs later outside the sandbox. When a command installs a tool there (`go install`, `cargo install`, `npm install -g`), say under "Not covered" that the owner runs that install once outside.
 - An `override` line only where a profile used closes a path the project really needs, with the reason on the line.
 - Write each path for every system the profile is for (below), when the path differs between them. A path you did not see on this machine goes under "Not verified".
-- An outside command is a command line, word for word: `"make build-all @ unsandboxed"`. Allow the exact command the owner or an agent will type, not the program with `*`. Prefer a sandbox of its own (`@ PROFILE`, a profile from the list below) over `@ unsandboxed` when one fits.
+- An outside command is a command line, word for word: `"make build-all @ unsandboxed"`. Allow the exact command the owner or an agent will type, not the program with `*`. Prefer a sandbox of its own (`@ current...`, or `@ PROFILE` with a profile from the list below) over `@ unsandboxed`.
 - When a previous version of the file is given: start from it. Keep every rule the project does not contradict, also the ones the owner added by hand. Say under "Decisions" what you changed and why.
+
+## Where each command runs
+
+Keep the session closed. Give what a few commands need to those commands alone. From the best to the last:
+
+1. **In the session's sandbox**: building, linters, unit tests that need no server and no Docker.
+2. **In a sandbox of its own, with the rules of the session and a little more**: an outside command `@ current`. `current` is this profile, with the profiles it uses. Add a profile with a comma, or flags after it: `--read PATH`, `--write PATH`, `--exclude PATH`, `--domain HOST`, `--socket PATH`. A path with a space cannot be written there.
+   - `"make test-docker @ current,capability/docker"`
+   - `"make fetch-data @ current --domain data.example.com --write ~/.cache/data"`
+   - The session can edit a Makefile or a script, and so use these extras. Prefer a command that runs no project file.
+3. **In a VM.** `capability/docker` gives Docker in a Linux VM of the project's own, not this machine's Docker. It needs Lima (`limactl` in "This machine"; when it is missing, say so under "Not covered").
+   - For `docker build`, and `docker run` of an image: the outside command above is enough, with no `vm` block. This is the usual case. When a Dockerfile installs packages of another toolchain, add its profile to the entry: `"make test-docker @ current,capability/docker,dev/node"`.
+   - To mount the project in containers (`docker run -v "$PWD":...`), or to let the session run commands in Linux: put `capability/docker` in `use`, and a `vm "docker"` block with `mounts = ["./:w"]` (`"./"` is read-only). Inside the session, `ateam-vm-exec COMMAND` then runs a command in the VM.
+   - The VM reaches Docker Hub, the mirrors of Alpine, Debian and Ubuntu, and the `domains` of the profile it is given with: `current` and what follows it in an entry. Read the Dockerfiles to find what they download. Write a `vm` block only for `mounts`, or for a host no profile has (`domains = ["ghcr.io"]`).
+   - Never use `capability/docker-host-danger`: it gives the Docker of this machine, which can mount any folder.
+4. **`@ unsandboxed`**: only what can run in no sandbox, such as a test that starts sandboxes.
+
+Tests that start a server on localhost:
+
+- Look for them: `httptest`, port 0, `listen(0`, Playwright, a database started by a test.
+- On Linux they work in the session: the sandbox has a localhost of its own.
+- On macOS they fail unless all of this machine's localhost is open, which reaches every local service of the owner.
+- First choice: a command of the project that runs them in Docker or in the VM. If there is none, suggest one under "Not covered". Do not write an entry for a target that does not exist.
+- Else, for the tests alone: `"make test @ current --domain localhost"`. Good for both systems: on Linux `localhost` opens nothing more. Not in the `domains` of the session.
+- A fixed port is fine on both systems: `listen = ["5173"]` to serve on it, `domains = ["localhost:5432"]` to reach a service of this machine.
+
+## Hosts
+
+An allowed host is allowed for everything it offers. Code that runs in the sandbox can send what it reads to its author's account on a shared service: package registries, GitHub, cloud storage (`storage.googleapis.com`, `*.amazonaws.com`), log and paste services.
+
+- List a host only when a command of this project needs it, with that command as the reason. No host "in case".
+- Write full names. Never write a wildcard over a shared service (`*.amazonaws.com`, `*.googleapis.com`, `*.cloudfront.net`): it opens every customer's data.
+- Use a toolchain's profile only when the project uses that toolchain. `dev/go` brings GitHub and Google's storage with it.
+- Name under "Decisions" each host where anyone can upload.
 
 ## The profile syntax
 
@@ -45,10 +79,17 @@ profile "NAME" {
   write_filter = <<-EOF
     ~/.cache/tool                  # writable (and readable): the reason
   EOF
-  domains          = ["registry.example.com"]          // hosts reachable; also "localhost", "localhost:PORT"
+  domains          = ["registry.example.com"]          // hosts reachable; also "localhost:PORT"
   deny_domains     = []                                // hosts refused even when a domain covers them
   listen           = ["3000"]                          // ports the command serves on
-  outside_commands = ["make release @ unsandboxed"]    // "ASKED [=> RUN] @ WHERE"
+  outside_commands = [                                 // "ASKED [=> RUN] @ WHERE"
+    "make fetch @ current --domain data.example.com",
+  ]
+  vm "docker" {                                        // rarely needed, only with capability/docker in use
+    mounts          = ["./"]                           // read-only; "./:w" writable
+    domains         = ["ghcr.io"]                      // hosts for the VM alone
+    domain_profiles = ["dev/node"]                     // the domains of these profiles, for the VM alone
+  }
 }
 ```
 
@@ -57,7 +98,7 @@ profile "NAME" {
 - `{a,b}` names several paths on one line: `~/{Library/Caches,.cache}/tool`.
 - `*` inside a name and `**` for any depth are expanded once, when a session starts, into the paths that exist then. `**` directly under `~` or `/` is refused.
 - An include and an exclude on exactly one path are an error.
-- Attributes you may write: `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands`; `agent`, `model` and `agent_extra_args` only when they are in the required content. Nothing else: no `container`, `command`, `ateam_files`, no other block.
+- Attributes you may write: `use`, `read_filter`, `write_filter`, `domains`, `deny_domains`, `listen`, `outside_commands`; `agent`, `model` and `agent_extra_args` only when they are in the required content. One `vm "docker"` block at most, with the attributes shown. Nothing else: no `container`, `command`, `ateam_files`, `sockets`, no other block, no second profile.
 - In lists, a comment is `// text` after the entry.
 - Leave out an attribute with nothing in it (`domains = []`).
 

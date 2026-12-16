@@ -113,6 +113,16 @@ type genFile struct {
 	agent     string
 	model     string
 	agentArgs []string
+	vm        *genVM // its vm block, nil without one
+}
+
+// genVM is the vm block of a generated profile.
+type genVM struct {
+	Name           string
+	Mounts         []string `hcl:"mounts,optional"`
+	Domains        []string `hcl:"domains,optional"`
+	DenyDomains    []string `hcl:"deny_domains,optional"`
+	DomainProfiles []string `hcl:"domain_profiles,optional"`
 }
 
 // genListAttrs maps each list attribute a generated profile may write to
@@ -179,10 +189,16 @@ func parseGenFile(src []byte, filename string, allowed []string) (*genFile, erro
 		return nil, fmt.Errorf("the file must hold one profile block and nothing else")
 	}
 	block := body.Blocks[0]
-	if len(block.Body.Blocks) > 0 {
-		return nil, fmt.Errorf("profile %q holds a %s block: a profile has attributes only", block.Labels[0], block.Body.Blocks[0].Type)
-	}
 	g := &genFile{name: block.Labels[0]}
+	for _, b := range block.Body.Blocks {
+		if b.Type != "vm" || len(b.Labels) != 1 || g.vm != nil {
+			return nil, fmt.Errorf("profile %q holds a %s block: a generated profile holds one vm block at most, and no other", g.name, b.Type)
+		}
+		g.vm = &genVM{Name: b.Labels[0]}
+		if diags := gohcl.DecodeBody(b.Body, nil, g.vm); diags.HasErrors() {
+			return nil, diags
+		}
+	}
 	lists, scalars := g.lists(), g.scalars()
 	filters := map[string]*[]string{"read_filter": &g.read, "write_filter": &g.write}
 	var refused []string
@@ -341,6 +357,25 @@ func lintGenerated(g *genFile, r *genRequired, cfg *runtime.Config) []string {
 			out = append(out, fmt.Sprintf("outside_commands: %q runs with no sandbox", entry))
 		case len(words) > 0 && words[len(words)-1] == "*":
 			out = append(out, fmt.Sprintf("outside_commands: %q takes any arguments", entry))
+		}
+		for _, flag := range []string{"--read", "--write", "--socket", "--domain localhost"} {
+			if strings.Contains(where+" ", " "+flag+" ") {
+				out = append(out, fmt.Sprintf("outside_commands: %q opens more than the session has (%s), to what the session can make it run", entry, flag))
+			}
+		}
+	}
+	if slices.Contains(g.domains, "localhost") && !slices.Contains(r.domains, "localhost") {
+		out = append(out, "domains: localhost: every service of this machine's localhost, on macOS")
+	}
+	if g.vm != nil {
+		for _, mount := range g.vm.Mounts {
+			path, writable := strings.CutSuffix(mount, ":w")
+			switch {
+			case path != "." && !strings.HasPrefix(path, "./"):
+				out = append(out, fmt.Sprintf("vm %q: mounts %s: a folder outside the project", g.vm.Name, mount))
+			case writable:
+				out = append(out, fmt.Sprintf("vm %q: mounts %s: the VM can write all of it, .git/hooks and .ateam included", g.vm.Name, mount))
+			}
 		}
 	}
 	return out

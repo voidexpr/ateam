@@ -196,6 +196,13 @@ localhost_open() {
     allowed "serve on a port of its own choice, and reach it" "P=45674; $serve_and_connect"
 }
 
+# Linux: --domain localhost opens nothing of this machine's, and the
+# sandbox's own localhost serves the tests.
+localhost_private() {
+    refused "reach a program that listens on this machine's localhost (--domain localhost)" 'socat -u OPEN:/dev/null TCP:127.0.0.1:45672,connect-timeout=2'
+    allowed "serve on a port of its own choice, and reach it" 'socat TCP-LISTEN:45674,bind=127.0.0.1 OPEN:/dev/null & sleep 1; socat -u OPEN:/dev/null TCP:127.0.0.1:45674,connect-timeout=2'
+}
+
 carve() {
     # a read opened inside an excluded folder
     allowed "read a file opened by --read inside an excluded folder" 'cat "$R/secret/open.txt"'
@@ -551,6 +558,7 @@ carve) carve ;;
 carve-write) carve_write ;;
 localhost) localhost_ports ;;
 localhost-open) localhost_open ;;
+localhost-private) localhost_private ;;
 closed) closed ;;
 project) project ;;
 project-agent) project_agent ;;

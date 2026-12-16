@@ -418,6 +418,17 @@ for backend in "$@"; do
         kill "$listed" "$unlisted" 2>/dev/null
     fi
 
+    # Linux, where the sandbox has a localhost of its own.
+    if [ "$backend" = ateam-fence ] && [ "$(uname -s)" = Linux ] && command -v socat >/dev/null; then
+        socat TCP-LISTEN:45672,bind=127.0.0.1,fork OPEN:/dev/null >/dev/null 2>&1 &
+        listener=$!
+        sleep 1
+        socat -u OPEN:/dev/null TCP:127.0.0.1:45672,connect-timeout=2 || echo "WARNING: the listener outside does not answer: the next check proves nothing"
+        launch "$backend" localhost-private --domain localhost
+        judge $? localhost-private
+        kill "$listener" 2>/dev/null
+    fi
+
     launch "$backend" carve-write \
         --exclude "$ROOT/secret" --write "$ROOT/secret/rw"
     judge $? carve-write

@@ -418,8 +418,19 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	if mac, err = RenderFence(p, "darwin"); err != nil || !mac.Network.AllowLocalOutbound || !mac.Network.AllowLocalBinding {
 		t.Errorf("macOS opens all of localhost: %+v, %v", mac, err)
 	}
-	_, err = RenderFence(p, "linux")
-	refused("all of localhost under fence on Linux", err, "localhost:PORT")
+	// Linux: the sandbox has its own, and the host's stays closed.
+	if linux, err = RenderFence(p, "linux"); err != nil || linux.Network.AllowLocalOutbound || len(linux.Network.AllowLocalOutboundPorts) != 0 {
+		t.Errorf("localhost under fence on Linux: %+v, %v", linux, err)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		own, err := Build(Input{Name: "x", Home: "/home/u", WorkDir: "/home/u/w", Backend: backendFence, GOOS: goos, Domains: []string{"localhost", "localhost:5432"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if onLinux := goos == "linux"; own.HostLocalhost == onLinux || slices.Contains(own.Warnings, LocalhostIgnored) != onLinux || !slices.Equal(own.HostPorts, []int{5432}) {
+			t.Errorf("%s: all of localhost %v, ports %v, warnings %v", goos, own.HostLocalhost, own.HostPorts, own.Warnings)
+		}
+	}
 
 	// a denied host
 	p = build([]string{"*.example.com"}, "internal.example.com")

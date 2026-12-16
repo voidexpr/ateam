@@ -282,6 +282,9 @@ type ProfileConfig struct {
 	// when no profile names it (an attended agent, an unattended run).
 	FilterAgent      string
 	FilterAgentAdded bool
+	// beforeAgent holds the hosts of the profile before ateam added its
+	// agent's, nil when it did not: what a VM's `current` is.
+	beforeAgent *ProfileConfig
 	// AgentConfigDir is the config dir of that agent in this launch,
 	// absolute: what its profile names {{agent.config_dir}}. "" for the
 	// CLI's own.
