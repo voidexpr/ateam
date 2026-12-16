@@ -1780,9 +1780,15 @@ profile "agent/claude" {
   EOF
   // mcp-proxy: the claude.ai connectors. platform.claude.com: the login's
   // tokens; without it Claude does not start right after a login (seen
-  // under sandbox/ateam-fence/project, 2026-12-09). Telemetry hosts are
-  // left closed.
-  domains = ["api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com"]
+  // under sandbox/ateam-fence/project, 2026-12-09). downloads and Datadog:
+  // Claude asks for them in every session and their refusals filled the
+  // log (2026-12-16); going by the names, its updates and its telemetry.
+  // Each host by its full name: "claude.ai" covers no subdomain, and a
+  // Datadog wildcard would open every one of its sites.
+  domains = [
+    "api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com",
+    "downloads.claude.ai", "http-intake.logs.us5.datadoghq.com",
+  ]
 }
 
 // For a command that runs ateam itself inside the sandbox (a shell you
