@@ -33,7 +33,7 @@ import (
 )
 
 // quiet is a log that keeps nothing.
-func quiet() *log.Logger { return log.New(io.Discard, "devvm proxy: ", 0) }
+func quiet() *log.Logger { return log.New(io.Discard, "ateam proxy: ", 0) }
 
 // policyFiles writes rules to a policy file of the test's own, and returns it and a file that's
 // missing, which has no rules.
@@ -195,16 +195,16 @@ func TestNewBlocks(t *testing.T) {
 		{4, Event{Host: "db.test", Port: 5432, Reason: "not in the allowlist"}},
 	}
 	newer := "4\n" +
-		"devvm: blocked registry.example.com:443 (not in the allowlist)\n" +
-		"devvm: blocked db.test:5432 (not in the allowlist)\n" +
-		"To allow, run this on the host:\n" +
-		"devvm network allow registry.example.com db.test:5432\n"
+		"ateam proxy: blocked registry.example.com:443 (not in the allowlist)\n" +
+		"ateam proxy: blocked db.test:5432 (not in the allowlist)\n" +
+		"To allow, add to the domains of the profile, or of its vm block:\n" +
+		"registry.example.com db.test:5432\n"
 	all := "4\n" +
-		"devvm: blocked old.test:443 (not in the allowlist)\n" +
-		"devvm: blocked registry.example.com:443 (not in the allowlist)\n" +
-		"devvm: blocked db.test:5432 (not in the allowlist)\n" +
-		"To allow, run this on the host:\n" +
-		"devvm network allow old.test registry.example.com db.test:5432\n"
+		"ateam proxy: blocked old.test:443 (not in the allowlist)\n" +
+		"ateam proxy: blocked registry.example.com:443 (not in the allowlist)\n" +
+		"ateam proxy: blocked db.test:5432 (not in the allowlist)\n" +
+		"To allow, add to the domains of the profile, or of its vm block:\n" +
+		"old.test registry.example.com db.test:5432\n"
 	for _, c := range []struct{ after, want string }{
 		{"1", newer}, // after the prompt that saw block 1: each new rule once
 		{"4", "4\n"}, // nothing new
@@ -219,7 +219,7 @@ func TestNewBlocks(t *testing.T) {
 	}
 	// A refused request has no rule to allow it.
 	rs = append(rs, numbered{5, Event{Host: "api.github.com", Port: 443, Method: "POST", Path: "/user/keys", Reason: "makes a key", Refused: true}})
-	if got, want := newBlocks(rs, 5, "4"), "5\ndevvm: refused POST api.github.com/user/keys (makes a key)\n"; got != want {
+	if got, want := newBlocks(rs, 5, "4"), "5\nateam proxy: refused POST api.github.com/user/keys (makes a key)\n"; got != want {
 		t.Errorf("refused:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -633,7 +633,7 @@ func TestResolveSixToFourName(t *testing.T) {
 	if a, err := e.resolve(t.Context(), "six.test", 443); !errors.Is(err, errFloor) {
 		t.Errorf("six.test resolved to %v, %v", a, err)
 	}
-	if _, why := e.check(t.Context(), "six.test", 443, false); !strings.Contains(why, errFloor.Error()) {
+	if _, why := e.check(t.Context(), "six.test", 443, false); why != reasonFloor {
 		t.Errorf("six.test: %q", why)
 	}
 }
@@ -1377,7 +1377,7 @@ func TestHTTPServerLogs(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, Config{}, "")
 	var b syncBuffer
-	s.log = log.New(&b, "devvm proxy: ", 0)
+	s.log = log.New(&b, "ateam proxy: ", 0)
 	srv := httpServer(s)
 	if srv.ErrorLog != s.log {
 		t.Fatal("not the proxy's own log")
@@ -1392,7 +1392,7 @@ func TestHTTPServerLogs(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 	for range 100 {
-		if strings.Contains(b.String(), "devvm proxy: http: panic serving") {
+		if strings.Contains(b.String(), "ateam proxy: http: panic serving") {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -1557,7 +1557,7 @@ func TestMainRuns(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Error("the VM's logs still kept after the proxy ended")
 	}
-	if s := errs.String(); !strings.Contains(s, "devvm proxy: ") || !strings.Contains(s, "listening on "+addr+" for devvm-x") ||
+	if s := errs.String(); !strings.Contains(s, "ateam proxy: ") || !strings.Contains(s, "listening on "+addr+" for devvm-x") ||
 		!strings.Contains(s, "hostagent is gone") || !strings.Contains(s, "built-in policy layers/base.policy: 1 rules") {
 		t.Errorf("stderr = %q", s)
 	}

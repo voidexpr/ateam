@@ -296,6 +296,17 @@ To find out first, and write down before building (half a day):
   the texts. B2 (fence starts no proxy, both variables point at the one
   port) and B3 (a VM: `ALL_PROXY` beside `HTTP_PROXY`) get simpler.
 
+- **Later cleanup, decided (owner, 2026-12-15): plain "proxy"
+  everywhere.** `scripts/sync-devvm-proxy.sh` is deleted. What still
+  says "devvm" inside the code goes: the package path
+  (`internal/vmproxy` to `internal/proxy`), comments, the reserved host
+  names (`devvm.proxy`, `transparent.devvm.proxy`, in the proxy and in
+  `guest/transparent.sh`, which must change together), the `devvm-` VM
+  names of test data, and the features ateam does not use (the Nix
+  cache, links, agents' logins), each looked at before it is removed. A
+  step of its own, after packages B and D: hundreds of lines, no change
+  of behaviour meant, `make test-vm` on both systems after it.
+
 Then:
 
 - B1. The SOCKS listener (new package, tests against a real proxy

@@ -5,16 +5,23 @@ package vm
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/ateam/internal/vmproxy/proxy"
 )
 
 // PolicyText turns a profile's network entries into the policy file of a
-// VM's proxy, one rule a line. An allow entry is a host ("example.com"),
-// its subdomains ("*.example.com"), or either with a port
-// ("example.com:22"); without a port the proxy allows 443 and 80. A deny
-// entry refuses what it names whatever the allows say.
+// proxy, one rule a line. An allow entry is a host ("example.com"), its
+// subdomains ("*.example.com"), an address ("10.0.0.5") or a range of
+// addresses ("10.0.0.0/24"), each with or without a port
+// ("example.com:22", "[fd00::5]:5432"); without a port the proxy allows
+// 443 and 80. A deny entry refuses what it names whatever the allows say.
+//
+// A loopback, private or link-local address is reached by an entry that
+// is the address itself, never by a name: the proxy does not carry a
+// name to such an address, whoever answers for the name could point it
+// there. So "localhost" is no entry: "127.0.0.1:PORT" is.
 //
 // An entry the proxy cannot hold as a rule is an error that names it: a
 // VM must never run with less than its profile asked to refuse, or more
@@ -25,18 +32,21 @@ func PolicyText(allow, deny []string) (string, error) {
 	seen := map[string]bool{}
 	add := func(kind, entry, prefix string) error {
 		entry = strings.TrimSpace(entry)
-		if host, _, _ := strings.Cut(entry, ":"); host == "localhost" {
-			return fmt.Errorf("%s entry %q: this machine's localhost is not reachable from a VM yet; name another host", kind, entry)
+		const want = "want a host, *.host, an address or a range of addresses, each with or without :PORT"
+		if host, port, _ := strings.Cut(entry, ":"); host == "localhost" {
+			if port == "" {
+				port = "PORT"
+			}
+			return fmt.Errorf("%s entry %q: a name is never carried to a local address, whoever answers for the name could point it there: write the address itself, 127.0.0.1:%s", kind, entry, port)
 		}
-		// One host, or its subdomains, with an optional port: not the
-		// proxy's wider forms (an address range, "**", methods and paths),
-		// which a profile's domains do not have.
-		if strings.ContainsAny(entry, " \t!/") || entry == "**" {
-			return fmt.Errorf("%s entry %q: want a host, *.host, or either with :PORT", kind, entry)
+		// Not the proxy's wider forms ("**", methods and paths), which a
+		// profile's domains do not have. A "/" is a range's alone.
+		if strings.ContainsAny(entry, " \t!") || entry == "**" || (strings.Contains(entry, "/") && !isRange(entry)) {
+			return fmt.Errorf("%s entry %q: %s", kind, entry, want)
 		}
 		rule, ok := proxy.CanonicalRule(prefix + entry)
 		if !ok {
-			return fmt.Errorf("%s entry %q: want a host, *.host, or either with :PORT", kind, entry)
+			return fmt.Errorf("%s entry %q: %s", kind, entry, want)
 		}
 		if !seen[rule] {
 			seen[rule] = true
@@ -55,4 +65,18 @@ func PolicyText(allow, deny []string) (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// isRange reports whether entry is a range of addresses, with or without
+// a port: "10.0.0.0/8", "10.0.0.0/8:5432", "[fd00::]/8:22".
+func isRange(entry string) bool {
+	rangeOf := func(s string) bool {
+		_, err := netip.ParsePrefix(strings.NewReplacer("[", "", "]", "").Replace(s))
+		return err == nil
+	}
+	if rangeOf(entry) {
+		return true
+	}
+	i := strings.LastIndexByte(entry, ':')
+	return i > 0 && rangeOf(entry[:i])
 }

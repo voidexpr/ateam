@@ -629,7 +629,7 @@ NAME is a VM's name; FILE is a log file (network.jsonl) by its path.
 With neither, the VM of the current folder (the project's root inside a
 project), when it has one VM.
 
-  ateam vm log --blocked         # the hosts to add to the profile's domains
+  ateam vm log --blocked         # the hosts to add to the domains of the profile's vm block
   ateam vm log NAME -f           # as they are decided
 
 ` + "`ateam proxy logs`" + ` shows a folder's sandboxed commands and VMs together.`,

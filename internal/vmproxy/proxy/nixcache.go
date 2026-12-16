@@ -323,11 +323,11 @@ func (n *nixCache) serve(w http.ResponseWriter, r *http.Request) {
 		r.URL.EscapedPath() != r.URL.Path || kind == nixNone {
 		e.Reason = "refused: not a request the Nix cache takes"
 		n.events.record(e)
-		http.Error(w, "devvm proxy: not a request the Nix cache takes", http.StatusBadRequest)
+		http.Error(w, "ateam proxy: not a request the Nix cache takes", http.StatusBadRequest)
 		return
 	}
 	if n.dir == "" {
-		http.Error(w, "devvm proxy: no Nix cache", http.StatusNotFound)
+		http.Error(w, "ateam proxy: no Nix cache", http.StatusNotFound)
 		return
 	}
 	// The cache's own fetch, a GET of p from cache.nixos.org, meets the rules as the VM's request
@@ -336,7 +336,7 @@ func (n *nixCache) serve(w http.ResponseWriter, r *http.Request) {
 	if ok, why, _, _ := n.egress.pol.judge(nixHost, 443, fetch); !ok {
 		e.Reason = "not found: " + nixHost + " isn't allowed (" + why + ")"
 		n.events.record(e)
-		http.Error(w, "devvm proxy: "+nixHost+" isn't allowed", http.StatusNotFound)
+		http.Error(w, "ateam proxy: "+nixHost+" isn't allowed", http.StatusNotFound)
 		return
 	}
 	var err error
@@ -352,7 +352,7 @@ func (n *nixCache) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		e.Reason = "not found: " + err.Error()
-		http.Error(w, "devvm proxy: not in the Nix cache", http.StatusNotFound)
+		http.Error(w, "ateam proxy: not in the Nix cache", http.StatusNotFound)
 	}
 	n.events.record(e)
 }

@@ -1023,7 +1023,7 @@ func TestInterceptCAEnded(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.handler(w, req)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), caEndedReason) ||
-		strings.Contains(w.Body.String(), "network allow") || w.Header().Get("X-Devvm-Blocked") != "localhost" {
+		strings.Contains(w.Body.String(), "network allow") || w.Header().Get("X-Proxy-Blocked") != "localhost" {
 		t.Errorf("answered %d %q", w.Code, w.Body.String())
 	}
 	var e Event

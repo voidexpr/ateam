@@ -761,8 +761,8 @@ func (c *ca) ended(now time.Time) bool { return !now.Before(c.signer(now).cert.N
 func (s *server) caEndedRefusal(w http.ResponseWriter, e Event) {
 	e.Event, e.Reason, e.Refused = "blocked", caEndedReason, true
 	s.events.record(e)
-	w.Header().Set("X-Devvm-Blocked", e.Host)
-	http.Error(w, "devvm proxy: "+net.JoinHostPort(e.Host, strconv.Itoa(e.Port))+" is refused: "+caEndedReason, http.StatusForbidden)
+	w.Header().Set("X-Proxy-Blocked", e.Host)
+	http.Error(w, "ateam proxy: "+net.JoinHostPort(e.Host, strconv.Itoa(e.Port))+" is refused: "+caEndedReason, http.StatusForbidden)
 }
 
 // leafFor mints (and caches) a certificate for host, signed by the CA that signs now (signer).
@@ -850,7 +850,7 @@ func (s *server) intercept(ctx context.Context, client net.Conn, host string, po
 	defer done()
 	serveOne(tconn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, _ := splitHostPort(r.Host, port); h != host {
-			http.Error(w, "devvm proxy: this connection is for "+host, http.StatusMisdirectedRequest)
+			http.Error(w, "ateam proxy: this connection is for "+host, http.StatusMisdirectedRequest)
 			return
 		}
 		if e.Via != "" { // the forwarder's events say so too
@@ -955,7 +955,7 @@ func (s *server) refuseMinting(w http.ResponseWriter, r *http.Request, host stri
 		Event: "blocked", Host: host, Port: port, Method: r.Method, Path: r.URL.Path, Refused: true,
 		Reason: "makes " + what + " with your token, which would outlast the VM; do it on the host",
 	})
-	http.Error(w, "devvm proxy: refused: this makes "+what+" with your token (do it on the host)", http.StatusForbidden)
+	http.Error(w, "ateam proxy: refused: this makes "+what+" with your token (do it on the host)", http.StatusForbidden)
 	return true
 }
 
@@ -1057,7 +1057,7 @@ func (s *server) forwarder(scheme, target, host string, port int) (fwd http.Hand
 				return
 			}
 			s.log.Printf("%s:%d: %v", host, port, err)
-			http.Error(w, "devvm proxy: couldn't reach "+host, http.StatusBadGateway)
+			http.Error(w, "ateam proxy: couldn't reach "+host, http.StatusBadGateway)
 		},
 	}
 	if scheme != "https" {

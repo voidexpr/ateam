@@ -381,23 +381,23 @@ Rules: a sandbox feature is written once, in what attended and unattended launch
 
 ## VMs: where the pieces are
 
-A profile's `vm` gives a launch the Docker of a Lima VM of its own ([`ateam vm`](COMMANDS.md#ateam-vm)). The decisions and the record of each real run are in `plans/feature_vm_lima_build_spec.md`.
+A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `export_docker_socket` its Docker ([`ateam vm`](COMMANDS.md#ateam-vm)). The decisions and the record of each real run are in `plans/feature_vm_lima_build_spec.md`.
 
 | What | Where |
 |---|---|
-| The `vm` block, its layering and checks, `VMChain` | `internal/runtime/vm.go` |
-| Profile attributes `vm`, `mounts` | `internal/runtime/config.go`, `profile_compose.go` |
-| The built-in `base` and `docker` blocks, their scripts, `tools/docker-vm` | `defaults/ateam.hcl`, `defaults/vm/*.sh` |
+| The `vm` block and a profile's `vm "NAME" {}` block (`ProfileVM`): layering, checks, the errors for the attributes of before, `LaunchVMs` | `internal/runtime/vm.go` |
+| A profile's `vm` blocks read and added up across `use`; the profile attributes `vm` and `mounts` of before, refused | `internal/runtime/config.go`, `profile_compose.go` |
+| The built-in `vm "docker"` block (one Lima template), the profiles `capability/docker` and `capability/docker-host-danger` | `defaults/ateam.hcl` |
 | `Driver`, the interface of a VM technology, and what a driver must do to hold a VM's network | `internal/vm/driver.go` |
 | What is the same for any driver: a confined start (the proxy, the setup in the guest, the start check), stop, remove | `internal/vm/machines.go`, `up.go` |
 | The Lima driver, over `limactl` (no Lima library) | `internal/vm/lima/lima.go` |
 | Lima: a held start (the VM's config told its proxy, closed to this machine) | `internal/vm/lima/start.go` |
 | Lima on macOS: the sandbox of Lima's host process | `internal/vm/lima/confine.go` |
 | Lima on Linux: the QEMU wrapper (`_vm-qemu`) and the pipe to the proxy (`_vm-pipe`) | `internal/vm/lima/qemu.go` |
-| Images: keys, names, the build | `internal/vm/image.go` |
+| Images: one a block (`img-BLOCK-KEY`), its key (driver, template, build hosts), the build by one confined start, the block's former images removed | `internal/vm/image.go` |
 | Leases and the keeper (`_vm-keeper`) | `internal/vm/keeper.go` |
 | The proxy's config and policy; its child's macOS sandbox | `internal/vm/proxy.go`, `policy.go`, `seatbelt.go` |
-| The proxy itself: DevVM's, copied unedited by `scripts/sync-devvm-proxy.sh` | `internal/vmproxy/` |
+| The proxy itself (HTTP and SOCKS5 on one port): ateam's own code, first copied from DevVM | `internal/vmproxy/`, SOCKS in `proxy/socks.go` |
 | The VM of a launch and of a place: plan, grants, create, up | `cmd/vm_launch.go` |
 | `ateam vm ...` and the hidden commands | `cmd/vm.go` |
 
@@ -411,7 +411,7 @@ On disk:
   - `started`: the pid of Lima's host process as ateam started it. A VM whose `ha.pid` differs was started another way and is refused.
   - `docker/`: the Docker client config handed to a launch (`DOCKER_CONFIG`).
   - `leases/PID`, `keeper.pid`, `idle_stop`: who uses the VM, and what stops it.
-  - `mounts`: what the VM was made to see. `built`: an image whose build ended well.
+  - `mounts`: what the VM was made to see. `image`: the image it was cloned from; `image-told`: the newer image a launch last said it is not a clone of. `built`: an image whose build ended well.
 
 Rules that are easy to break:
 

@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/ateam/internal/vm"
 )
@@ -17,7 +18,12 @@ const HostInVM = "192.168.5.2"
 
 // proxyStandIn is written where the VM's proxy URL goes while limactl
 // edits a VM's config, and replaced by the URL in the file after.
-const proxyStandIn = "http://ateam:stand-in@proxy.invalid:3128"
+// socksStandIn is the same for the proxy as a SOCKS client names it: the
+// same port, which takes both.
+const (
+	proxyStandIn = "http://ateam:stand-in@proxy.invalid:3128"
+	socksStandIn = "socks5h://ateam:stand-in@proxy.invalid:3128"
+)
 
 // ignoreGuestPorts are Lima port-forward rules that forward no TCP or UDP
 // port of the guest, on any of its addresses.
@@ -90,6 +96,9 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 	env := map[string]string{
 		"HTTP_PROXY": proxyStandIn, "HTTPS_PROXY": proxyStandIn, "http_proxy": proxyStandIn, "https_proxy": proxyStandIn,
 		"NO_PROXY": "localhost,127.0.0.1", "no_proxy": "localhost,127.0.0.1",
+		// What is no HTTP (ssh, a database's client) through the same proxy,
+		// by SOCKS, the name resolved by the proxy.
+		"ALL_PROXY": socksStandIn, "all_proxy": socksStandIn,
 	}
 	envJSON, _ := json.Marshal(env)
 	if err := l.edit(ctx, name,
@@ -106,7 +115,11 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 	); err != nil {
 		return vm.Facts{}, err
 	}
-	if err := l.replaceInConfig(name, proxyStandIn, hold.URLFor(held.proxy)); err != nil {
+	url := hold.URLFor(held.proxy)
+	if err := l.replaceInConfig(name, proxyStandIn, url); err != nil {
+		return vm.Facts{}, err
+	}
+	if err := l.replaceInConfig(name, socksStandIn, "socks5h"+strings.TrimPrefix(url, "http")); err != nil {
 		return vm.Facts{}, err
 	}
 	timeout := startTimeout

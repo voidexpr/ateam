@@ -91,6 +91,6 @@ func (q *requests) take(w http.ResponseWriter) (release func(), ok bool) {
 	if q.said.allow(time.Now()) {
 		q.log.Printf("%s requests upstream at once, the VM's limit: refusing more until one ends", n)
 	}
-	http.Error(w, "devvm proxy: "+n+" requests upstream at once already; try again", http.StatusServiceUnavailable)
+	http.Error(w, "ateam proxy: "+n+" requests upstream at once already; try again", http.StatusServiceUnavailable)
 	return nil, false
 }

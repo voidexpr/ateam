@@ -267,7 +267,7 @@ func newBlocks(rs []numbered, count int, after string) string {
 			continue
 		}
 		if r.e.Refused {
-			fmt.Fprintf(&b, "devvm: refused %s %s%s (%s)%s\n", r.e.Method, r.e.Host, r.e.Path, r.e.Reason, viaSuffix(r.e))
+			fmt.Fprintf(&b, "ateam proxy: refused %s %s%s (%s)%s\n", r.e.Method, r.e.Host, r.e.Path, r.e.Reason, viaSuffix(r.e))
 			continue
 		}
 		rule := ruleFor(r.e.Host, r.e.Port)
@@ -276,10 +276,10 @@ func newBlocks(rs []numbered, count int, after string) string {
 		}
 		seen[rule] = true
 		rules = append(rules, rule)
-		fmt.Fprintf(&b, "devvm: blocked %s:%d (%s)%s\n", r.e.Host, r.e.Port, r.e.Reason, viaSuffix(r.e))
+		fmt.Fprintf(&b, "ateam proxy: blocked %s:%d (%s)%s\n", r.e.Host, r.e.Port, r.e.Reason, viaSuffix(r.e))
 	}
 	if len(rules) > 0 {
-		fmt.Fprintf(&b, "To allow, run this on the host:\ndevvm network allow %s\n", strings.Join(rules, " "))
+		fmt.Fprintf(&b, "To allow, add to the domains of the profile, or of its vm block:\n%s\n", strings.Join(rules, " "))
 	}
 	return b.String()
 }
@@ -442,6 +442,9 @@ type egress struct {
 	// connect connects to an address the policy allowed (dial): a net.Dialer's, which tests
 	// replace with one in memory.
 	connect func(ctx context.Context, network, address string) (net.Conn, error)
+	// namesToInternal carries a name to an internal address a rule names, which resolve refuses:
+	// the tests' own, whose far ends are on this machine's loopback, under names.
+	namesToInternal bool
 
 	abandons perMinute // the lookups abandoned, abandonedLogMax of them logged a minute (abandoned)
 }
@@ -512,13 +515,24 @@ func unresolvedReason(host string, err error) string {
 
 var errFloor = errors.New("resolves to an internal address")
 
+// reasonFloor is why a name that resolves to an internal address is refused, and what to write to
+// reach that address.
+const reasonFloor = "its name resolves to a local address (loopback, private or link-local), and a name is never carried there: " +
+	"whoever answers for the name could point it at this machine or its network. To reach it, list the address itself, with its port"
+
 // resolve host to the addresses that may be dialed for port. Callers dial these, not the name, so
 // a second DNS answer can't swap in an internal address.
+//
+// An internal address is reached by its own rule and as itself only: a name that resolves to one
+// is not carried there, whether or not a rule names the address. The list says which addresses of
+// this machine and its network are open, never which names may stand for them.
 func (e *egress) resolve(ctx context.Context, host string, port int) ([]netip.Addr, error) {
 	var addrs []netip.Addr
+	named := false
 	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		addrs = []netip.Addr{a.Unmap()}
 	} else {
+		named = true
 		ips, err := e.lookupName(ctx, host)
 		if err != nil {
 			return nil, err
@@ -529,7 +543,7 @@ func (e *egress) resolve(ctx context.Context, host string, port int) ([]netip.Ad
 	}
 	var ok []netip.Addr
 	for _, a := range addrs {
-		if e.addrOK(a, port) {
+		if e.addrOK(a, port) && !(named && !e.namesToInternal && e.own.internal(a)) {
 			ok = append(ok, a)
 		}
 	}
@@ -586,18 +600,18 @@ func (s *server) blocked(e Event) Event {
 // would lift it (Refused) or devvm leaves the host out on purpose (Quiet), the command that allows
 // it on the host. The transparent path's TLS page writes it too.
 func blockPage(w http.ResponseWriter, e Event) {
-	w.Header().Set("X-Devvm-Blocked", e.Host)
+	w.Header().Set("X-Proxy-Blocked", e.Host)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	switch {
 	case e.Refused: // no rule would allow it: no allow command
-		fmt.Fprintf(w, "devvm: %s:%d is refused (%s).\n", e.Host, e.Port, e.Reason)
+		fmt.Fprintf(w, "ateam proxy: %s:%d is refused (%s).\n", e.Host, e.Port, e.Reason)
 		return
 	case e.Quiet:
-		fmt.Fprintf(w, "devvm: %s:%d is blocked (%s): devvm leaves it out on purpose.\n", e.Host, e.Port, e.Reason)
+		fmt.Fprintf(w, "ateam proxy: %s:%d is blocked (%s): the proxy leaves it out on purpose.\n", e.Host, e.Port, e.Reason)
 		return
 	}
-	fmt.Fprintf(w, "devvm: %s:%d is blocked (%s). Allow it on the host with: devvm network allow %s\n",
+	fmt.Fprintf(w, "ateam proxy: %s:%d is blocked (%s). To allow it, add %s to the domains of the profile, or of its vm block\n",
 		e.Host, e.Port, e.Reason, ruleFor(e.Host, e.Port))
 }
 
@@ -659,7 +673,7 @@ func (e *egress) floorCheck(ctx context.Context, host string, port int, plain bo
 	case err == nil:
 		return "", false
 	case errors.Is(err, errFloor):
-		return "it " + err.Error() + "; allow the address itself to reach it", false
+		return reasonFloor, false
 	case errors.Is(err, errUnresolved):
 		return err.Error(), false
 	case ctx.Err() != nil:
@@ -674,12 +688,12 @@ func (e *egress) floorCheck(ctx context.Context, host string, port int, plain bo
 func (s *server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	host, port := splitHostPort(r.Host, 443)
 	if !HostOK(host) {
-		http.Error(w, "devvm proxy: not a host name", http.StatusBadRequest)
+		http.Error(w, "ateam proxy: not a host name", http.StatusBadRequest)
 		return
 	}
 	// The reserved target names its port: it's the port the connection is judged and dialed on.
 	if host == TransparentHost && !explicitPort(r.Host) {
-		http.Error(w, "devvm proxy: "+TransparentHost+" needs a port from 1 to 65535", http.StatusBadRequest)
+		http.Error(w, "ateam proxy: "+TransparentHost+" needs a port from 1 to 65535", http.StatusBadRequest)
 		return
 	}
 	select {
@@ -696,6 +710,9 @@ func (s *server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := Event{Host: host, Port: port, Method: "CONNECT", Agent: r.UserAgent()}
+	if r.Header.Get(viaHeader) == ViaSOCKS {
+		e.Via = ViaSOCKS
+	}
 	if why := reservedRefusal(host); why != "" {
 		e.Reason, e.Refused = why, true
 		s.block(w, e)
@@ -801,8 +818,8 @@ func (s *server) refuseConnect(w http.ResponseWriter, host string, port int) {
 		s.log.Printf("%s:%d: %d tunnels open at once, the VM's limit: refusing more until one ends", host, port, cap(s.connects))
 	}
 	s.events.record(e)
-	w.Header().Set("X-Devvm-Blocked", host)
-	http.Error(w, "devvm proxy: "+net.JoinHostPort(host, strconv.Itoa(port))+" is refused: "+e.Reason, http.StatusServiceUnavailable)
+	w.Header().Set("X-Proxy-Blocked", host)
+	http.Error(w, "ateam proxy: "+net.JoinHostPort(host, strconv.Itoa(port))+" is refused: "+e.Reason, http.StatusServiceUnavailable)
 }
 
 // tunnel carries a CONNECT to host:port that the policy allows, e its event: it dials the far end
@@ -919,7 +936,7 @@ func peekClientHello(ctx context.Context, r *bufio.Reader) ([]byte, string, bool
 // busybox wget) and the reserved http://devvm.proxy/ endpoints.
 func (s *server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Host == "" {
-		http.Error(w, "devvm proxy: not a proxy request", http.StatusBadRequest)
+		http.Error(w, "ateam proxy: not a proxy request", http.StatusBadRequest)
 		return
 	}
 	scheme := "http"
@@ -932,7 +949,7 @@ func (s *server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	host, port := splitHostPort(r.URL.Host, def)
 	if !HostOK(host) {
-		http.Error(w, "devvm proxy: not a host name", http.StatusBadRequest)
+		http.Error(w, "ateam proxy: not a host name", http.StatusBadRequest)
 		return
 	}
 	if host == ProxyDomain {
@@ -949,7 +966,7 @@ func (s *server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// CONNECT, so its TLS stays the client's: the proxy makes none of its own to a link.
 	if l, ok := s.links.find(host, port); ok {
 		if scheme == "https" {
-			http.Error(w, "devvm proxy: reach a link over HTTPS through CONNECT", http.StatusBadRequest)
+			http.Error(w, "ateam proxy: reach a link over HTTPS through CONNECT", http.StatusBadRequest)
 			return
 		}
 		s.links.forward(w, r, host, port, l)
@@ -1048,7 +1065,7 @@ func (w *heardWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // nothingBlocked is devvm-why's answer when the proxy blocked nothing: a
 // connection refused, or a DNS error, then comes from a tool that skipped
 // the proxy where devvm can't send it there.
-const nothingBlocked = "devvm: nothing blocked recently\n" +
+const nothingBlocked = "ateam proxy: nothing blocked recently\n" +
 	"A connection refused for a host the tier allows, or a DNS error, means the tool skipped the proxy on a port or in a way devvm can't send to it: turn on its own proxy setting, or give it $HTTPS_PROXY.\n" +
 	"https://devvm.dev/docs/using/troubleshooting/#a-tool-that-skips-the-proxy-fails\n"
 
@@ -1083,7 +1100,7 @@ func (s *server) serveReserved(w http.ResponseWriter, r *http.Request) {
 				fmt.Fprintf(&b, "%s  %s %s%s  refused: %s%s\n", e.Time, e.Method, e.Host, e.Path, e.Reason, viaSuffix(e))
 				continue
 			}
-			fmt.Fprintf(&b, "%s  %s:%d  %s%s\n    allow on the host: devvm network allow %s\n", e.Time, e.Host, e.Port, e.Reason, viaSuffix(e), ruleFor(e.Host, e.Port))
+			fmt.Fprintf(&b, "%s  %s:%d  %s%s\n    to allow: add %s to the domains of the profile, or of its vm block\n", e.Time, e.Host, e.Port, e.Reason, viaSuffix(e), ruleFor(e.Host, e.Port))
 		}
 		_, _ = w.Write(b.Bytes())
 	case "/transparent/ports":
@@ -1098,9 +1115,9 @@ func (s *server) serveReserved(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(p)
 			return
 		}
-		http.Error(w, "devvm proxy: no CA", http.StatusNotFound)
+		http.Error(w, "ateam proxy: no CA", http.StatusNotFound)
 	default:
-		http.Error(w, "devvm proxy: unknown endpoint", http.StatusNotFound)
+		http.Error(w, "ateam proxy: unknown endpoint", http.StatusNotFound)
 	}
 }
 
@@ -1108,14 +1125,14 @@ func (s *server) handler(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
 		// Closed after it: whatever lacks the password gets no connection kept open for more.
 		w.Header().Set("Connection", "close")
-		w.Header().Set("Proxy-Authenticate", `Basic realm="devvm"`)
-		http.Error(w, "devvm proxy: this proxy belongs to another VM", http.StatusProxyAuthRequired)
+		w.Header().Set("Proxy-Authenticate", `Basic realm="ateam"`)
+		http.Error(w, "ateam proxy: this proxy belongs to another VM", http.StatusProxyAuthRequired)
 		return
 	}
 	// The connection counts toward the VM's room from its first request with the password.
 	if c, ok := r.Context().Value(connKey{}).(net.Conn); ok && !s.conns.admit(c) {
 		w.Header().Set("Connection", "close")
-		http.Error(w, "devvm proxy: "+strconv.Itoa(s.conns.max)+" connections open already; try again", http.StatusServiceUnavailable)
+		http.Error(w, "ateam proxy: "+strconv.Itoa(s.conns.max)+" connections open already; try again", http.StatusServiceUnavailable)
 		return
 	}
 	if r.Method == http.MethodConnect {

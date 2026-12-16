@@ -262,7 +262,7 @@ vuln:
 # module. `-test` counts functions exercised only by the test suite (e.g.
 # runner.RunPool) as live, so test-only seams are not flagged. Install-or-skip
 # handling mirrors `vuln` so sandboxed/offline runs degrade gracefully.
-# internal/vmproxy is left out: DevVM's proxy, copied as it is, with functions
+# internal/vmproxy is left out: the proxy, first copied from DevVM, with functions
 # only DevVM calls (internal/vmproxy/README.md).
 deadcode:
 	@BIN=$$(command -v deadcode 2>/dev/null || true); \

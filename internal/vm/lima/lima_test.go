@@ -305,7 +305,8 @@ func TestStartHeld(t *testing.T) {
 		}
 	}
 	told, _ := os.ReadFile(filepath.Join(lima.Home, "build", "lima.yaml"))
-	if !strings.Contains(string(told), `"HTTPS_PROXY":"http://ateam:s3cret@192.168.5.2:54321"`) || strings.Contains(string(told), "stand-in") {
+	if !strings.Contains(string(told), `"HTTPS_PROXY":"http://ateam:s3cret@192.168.5.2:54321"`) ||
+		!strings.Contains(string(told), `"ALL_PROXY":"socks5h://ateam:s3cret@192.168.5.2:54321"`) || strings.Contains(string(told), "stand-in") {
 		t.Errorf("the VM's config does not hold its proxy:\n%s", told)
 	}
 	// The proxy's password is on no command line: other processes read

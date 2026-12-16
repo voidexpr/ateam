@@ -631,7 +631,7 @@ ateam profile gen --dry-run                              # the prompt, with what
 
 ### `ateam proxy`
 
-Every command under the ateam-fence sandbox and every VM has a network proxy of its own, the same program for both: it decides what is reached (the profile's `domains`) and logs each decision. See [VM_DOCKER_PROXY_DESIGN.md](VM_DOCKER_PROXY_DESIGN.md).
+Every command under the ateam-fence sandbox and every VM has a network proxy of its own, the same program for both: it decides what is reached (for a command the profile's `domains`, for a VM the hosts written for it) and logs each decision. See [VM_DOCKER_PROXY_DESIGN.md](VM_DOCKER_PROXY_DESIGN.md).
 
 ```bash
 ateam proxy logs --blocked     # what this folder's commands and VMs were refused
@@ -643,7 +643,7 @@ ateam proxy logs ~/projects/x  # another folder's, from anywhere
 
 | Flag | Description |
 |---|---|
-| `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
+| `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`, or for a VM to the `domains` of the profile's `vm` block. |
 | `-n`, `--last N` | Only the last N decisions. |
 | `-f`, `--follow` | Go on with the decisions made from now on, also by a command or a VM started after. |
 | `--json` | The logs' own JSON lines. |
@@ -652,74 +652,11 @@ ateam proxy logs ~/projects/x  # another folder's, from anywhere
 - One log file a proxy: `~/.ateam/state/proxy/FOLDER-ID-sandbox/WHEN-PID/logs/network.jsonl` for a sandboxed command (the last 30 of a folder are kept), `~/.ateam/state/vm/NAME/logs/network.jsonl` for a VM.
 - A launch with `domains = ["*"]` (every host), or under nono, is not decided by ateam's proxy and not logged here.
 
-### `ateam vm`
-
-The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one (`vm = "docker"`, the built-in `tools/docker-vm`); the commands below make, start and inspect VMs by hand.
-
-**A VM for a launch.** A profile with `vm` gives its command a VM named after the working folder and the block (`myproject-1a2b3c-docker`): a clone of the block's image, made at the first use and kept, with its Docker in `DOCKER_HOST`.
+**`ateam proxy run --domain HOST [--domain HOST]...`** runs the same proxy alone, in the foreground, until Ctrl-C: to try an allow list. It prints its URL (with its password) on stderr, then one JSON line per decision on stdout.
 
 ```bash
-ateam run --profile sandbox/ateam-fence/project,tools/docker-vm -- docker ps
-# or, for one command of a session, a place of its own (ateam.hcl):
-#   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"]
+ateam proxy run --domain example.com --domain '*.github.com'
 ```
-
-- The VM is made when the launch starts (the first time builds the image: minutes) and started before the command runs. A place's VM is started when one of its commands runs, each time it is found stopped.
-- Its network is the profile's `domains`; its mounts the profile's `mounts`. `ateam shell --dry-run ...` shows both on the `vm` line.
-- A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
-- After its command, a launch says in one line what its own proxy and its VM's refused, by host.
-- **Idle stop**: the VM is stopped once no launch that uses it still runs and its proxy let nothing through for the block's `idle_stop` (30 minutes). Nothing on disk is lost.
-- **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm`.
-
-```bash
-eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
-ateam vm build docker                                         # build the image ahead (minutes, once)
-ateam vm log build --blocked                                  # what the VM asked for and was refused
-ateam vm ls                                                   # the VMs, with what each takes on disk
-ateam vm stop build                                           # its disk is kept
-ateam vm rm build                                             # the VM and its disk
-ateam vm prune --dry-run                                      # the images a changed recipe left behind
-ateam vm proxy --domain example.com --domain '*.github.com'   # a filtering proxy alone, in the foreground
-```
-
-The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install lima`), in a Lima home of ateam's own, `~/.ateam/lima`: apart from your own Lima and Colima VMs. `LIMA_HOME=~/.ateam/lima limactl ...` reaches them directly. What ateam writes for a VM (its proxy's config and logs, its sandbox profile) is in `~/.ateam/state/vm/NAME/`.
-
-**`ateam vm up NAME`** returns once the VM runs, and prints on stdout what reaches its Docker daemon from this machine: `DOCKER_HOST`, and for a confined VM `DOCKER_CONFIG`, a Docker client config that hands the VM's proxy to the containers and builds `docker` starts.
-
-| Flag | Description |
-|---|---|
-| `--image VM` | The `vm` block (`ateam.hcl`; `base` and `docker` are built in) whose image is cloned when `NAME` does not exist. The image is built first when it is missing. |
-| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. |
-| `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
-| `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
-| `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
-| `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
-
-- **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
-- **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
-- A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
-- Given no `--domain`, a VM keeps the list it had, over a stop too.
-- **Transparent mode**: in a confined VM every name resolves to one stand-in address, and what connects to it is carried to the VM's proxy, which reads the host in the connection's first bytes (a TLS server name, an HTTP Host) and judges it like any request. So a container, a build step or a tool that is told no proxy works, held to the same list, and the `docker` command is given no proxy setting and no password. A connection to an address by number, or one that names no host, is refused. An image built before this (no `dnsmasq`, `socat`, `nft` in it) has no transparent mode: its containers are told the proxy by `DOCKER_CONFIG`, as before.
-- **Linux**: a VM runs on QEMU (`qemu-system-<arch>` must be installed); a VM on another Lima driver is started with `--open` only.
-- A VM that exists is started when stopped and otherwise left as it is: it keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
-- A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
-- `ateam vm ls` lists the VMs and the images (`KIND`), with what each takes on disk.
-
-**`ateam vm build VM`** builds the image of a `vm` block ([CONFIG.md](CONFIG.md#vm-images)) and prints its name. `up --image` does it when needed: this command builds ahead.
-
-- An image is a stopped VM named `img-VM-KEY`, never started again: the VMs that run are clones of it.
-- Each block of the chain (`from`) is an image of its own, so `docker` and another block built on `base` share `base`.
-- A layer is built in a VM whose network is held like any other, to the `build_domains` of the chain so far: Lima's template first, then the block's `provision` scripts, as root. Nothing is open while an image is built. A script refused a host fails: `ateam vm log img-VM-KEY --blocked` names it.
-- Lima fetches the template's disk image itself, on this machine, once (`~/Library/Caches/lima` or `~/.cache/lima`).
-- `KEY` follows the recipe: a script's content, the build hosts, the template, the block it is built on. A changed recipe builds a new image at the next use and leaves the old one, and the VMs cloned from it, as they are. `ateam vm rm img-VM-KEY` removes one.
-- A build that fails leaves its VM stopped, to look at; the next build makes that layer again.
-- `--verbose` shows the scripts' output.
-- A name is lowercase letters, digits and dashes, at most 40.
-- `ateam vm --verbose ...` shows limactl's own progress lines.
-
-**`ateam vm ls`** lists the VMs: status, CPUs, memory, what the VM really takes on disk, and the ceiling of its disk. On macOS a clone shares blocks with the VM it was cloned from, counted in both.
-
-**`ateam vm proxy`** runs the proxy a VM's network will go through, alone, until Ctrl-C. It prints its URL (with its password) on stderr, then one JSON line per decision on stdout.
 
 | Flag | Description |
 |---|---|
@@ -732,18 +669,118 @@ The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install
   curl -x "$URL" https://example.com/       # allowed when listed
   curl -x "$URL" https://www.google.com/    # 403
   ```
-- `localhost` entries are refused: this machine's localhost is not reachable through a VM's proxy yet.
+- `localhost` entries are refused: this machine's localhost is not reachable through this proxy yet.
 - The proxy never decrypts: it reads the host a client asks for, and for TLS checks that the connection names the same host.
 - It is two processes: a broker, and a child that reads the clients' traffic. On macOS the child starts under a sandbox with no network and no file access but its own; where `sandbox-exec` cannot start (inside another sandbox), the proxy says so on stderr and runs the child unconfined.
-- The proxy's code is DevVM's, copied as it is (`internal/vmproxy/README.md`): its own log lines begin with `devvm proxy`.
+- The proxy's code is ateam's own, first copied from DevVM (`internal/vmproxy/README.md`): some of its own log lines still begin with `devvm`.
 
-**`ateam vm prune`** removes the images that are no longer the image of a `vm` block of the configuration read in the current folder, nor one it is built on. The VMs cloned from them stay: a clone has its own disk. `--dry-run` lists them. A project that changes a `vm` block has images of its own, which a prune run from another folder takes for left behind.
+### `ateam vm`
 
-**`ateam vm log [NAME|FILE]`** prints what a proxy allowed and blocked, a line per decision. With no argument: the VM of the current folder, when it has one. `NAME` is a VM's name (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path.
+The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one by a block `vm "NAME" {}` (the built-in `capability/docker` gives Docker in one); the commands below look after the VMs there are, and make one by hand.
+
+**A VM for a launch.** A profile with a `vm "NAME" {}` block gives its command a VM named after the working folder and the block (`myproject-1a2b3c-docker`): a clone of the block's image, made at the first use and kept. When the block has `export_docker_socket = true`, as the built-in `docker` has, the command gets the VM's Docker in `DOCKER_HOST`.
+
+```bash
+ateam run --profile sandbox/ateam-fence/project,capability/docker -- docker ps
+# or, for one command of a session, a place of its own (ateam.hcl):
+#   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,capability/docker"]
+```
+
+- The VM is made when the launch starts (the first time builds the image: minutes) and started before the command runs. A place's VM is started when one of its commands runs, each time it is found stopped.
+- Its hosts and its mounts are those written for it: the `domains`, `deny_domains` and `mounts` of the `vm` block ([CONFIG.md](CONFIG.md#vms)), then those of the profile's block for it. The profile's own `domains` are the command's, not the VM's. `ateam shell --dry-run ...` shows both on the `vm` line.
+- `capability/docker` mounts nothing: enough for `docker build` and `docker run` of an image, not for `docker run -v "$PWD":...`. A profile of your own adds folders and hosts:
+  ```hcl
+  profile "my-docker" {
+    use = ["capability/docker"]
+    vm "docker" {
+      mounts  = ["./:w"]
+      domains = ["ghcr.io"]
+    }
+  }
+  ```
+- A launch gets one VM for now: a profile with two `vm` blocks is refused.
+- A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
+- A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image.
+- After its command, a launch says in one line what its own proxy and its VM's refused, by host.
+- **Idle stop**: none by default (`idle_stop`, default `"never"`). With `idle_stop = "30m"` in the `vm` block, the VM is stopped once no launch that uses it still runs and its proxy let nothing through for that long. Nothing on disk is lost.
+- **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm` block.
+
+```bash
+ateam vm ls                                    # the VMs and the images, this folder's first
+ateam vm up                                    # start this folder's VMs that are stopped
+eval "$(ateam vm up docker)" && docker ps      # this folder's VM of the block docker, and its Docker
+ateam vm log --blocked                         # what this folder's VM asked for and was refused
+ateam vm stop                                  # this folder's VMs; their disks are kept
+ateam vm rm docker                             # this folder's VM of the block docker, and its disk
+ateam vm stop --all                            # every folder's VMs
+ateam vm rebuild docker                        # build the image of the block docker again (minutes)
+# a VM by hand, outside any profile:
+eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
+```
+
+**Which VMs a command means.** `up`, `stop`, `rm`, `log` and `rebuild` take the same argument. The folder is the current one (the project's root inside a project).
+
+| Argument | Means |
+|---|---|
+| none | This folder's VMs. An error when it has none. |
+| A `vm` block's name (`docker`) | This folder's VM of that block. |
+| A VM's own name, as `ateam vm ls` shows it (`myproject-1a2b3c-docker`) | That VM, from any folder. |
+| `--all` (`up`, `stop`, `rm`), with no name | Every folder's VMs. |
+
+- An image is named only by its own name (`img-BLOCK-KEY`): no name and `--all` leave the images alone.
+- `log` prints one VM's log: in a folder with several VMs, name one.
+- `rebuild` takes a `vm` block's name, not a VM's. With no name: the blocks this folder has VMs of.
+
+The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install lima`), in a Lima home of ateam's own, `~/.ateam/lima`: apart from your own Lima and Colima VMs. `LIMA_HOME=~/.ateam/lima limactl ...` reaches them directly. What ateam writes for a VM (its proxy's config and logs, its sandbox profile) is in `~/.ateam/state/vm/NAME/`.
+
+**`ateam vm up [NAME] [--all]`** returns once the VMs it means run. With no name it starts this folder's VMs that are stopped, each as its last launch left it: the same folders, the same hosts. For one VM it prints on stdout what reaches its Docker daemon from this machine: `DOCKER_HOST`, and for a confined VM `DOCKER_CONFIG`, a Docker client config that hands the VM's proxy to the containers and builds `docker` starts.
+
+A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from` makes `NAME` as a clone when it does not exist. These two flags and `--mount` make one VM: they need a `NAME`, and refuse `--all`.
 
 | Flag | Description |
 |---|---|
-| `--blocked` | Only what was blocked: the hosts to add to a profile's `domains`. |
+| `--image BLOCK` | The `vm` block (`ateam.hcl`; `docker` is built in) whose image is cloned when `NAME` does not exist. The image is built first when it is missing. |
+| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. |
+| `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
+| `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
+| `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
+| `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
+| `--all` | Every folder's VMs, not this folder's. |
+
+- **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
+- **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
+- A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
+- Given no `--domain`, a VM keeps the list it had, over a stop too.
+- **Transparent mode**: in a confined VM every name resolves to one stand-in address, and what connects to it is carried to the VM's proxy, which reads the host in the connection's first bytes (a TLS server name, an HTTP Host) and judges it like any request. So a container, a build step or a tool that is told no proxy works, held to the same list, and the `docker` command is given no proxy setting and no password. A connection to an address by number, or one that names no host, is refused. An image with no `dnsmasq`, `socat` and `nft` in it has no transparent mode: its containers are told the proxy by `DOCKER_CONFIG`.
+- **Linux**: a VM runs on QEMU (`qemu-system-<arch>` must be installed); a VM on another Lima driver is started with `--open` only.
+- A VM that exists is started when stopped and otherwise left as it is: a VM made by hand keeps the mounts it was made with. `ateam vm rm` then `up` to change them.
+- A clone is instant on macOS (the disk is shared until written) and a full copy on Linux.
+- A VM's name is lowercase letters, digits and dashes, at most 40.
+- `ateam vm --verbose ...` shows limactl's own progress lines.
+
+**Images.** The image of a `vm` block ([CONFIG.md](CONFIG.md#vms)) is built by itself at the first use of the block: by a launch, or by `up --image`. No command is needed.
+
+- An image is a stopped VM named `img-BLOCK-KEY` (`KEY`: 8 characters), never started again: the VMs that run are clones of it. One image a block.
+- The build: the image is created from the block's `create_template`, started once with its network held to the block's `build_domains`, then stopped. Lima runs what the template's `provision:` installs during that one start. Nothing else is open while an image is built. A script refused a host fails the build: `ateam vm log img-BLOCK-KEY --blocked` names the host, to add to `build_domains`.
+- Lima fetches the template's disk image itself, on this machine, once (`~/Library/Caches/lima` or `~/.cache/lima`).
+- `KEY` follows `create_template` and `build_domains`. When one changes, the image is built again at the next use, and the block's former image is removed. The VMs cloned from it are kept: a clone has its own disk.
+- A build that fails leaves its VM stopped, to look at; the next build makes it again.
+- A block with `clone_image` has no image of ateam's: the VM it names is cloned as it is.
+- `ateam vm rm img-BLOCK-KEY` removes an image: it is built again at the next use.
+
+**`ateam vm rebuild [BLOCK]`** builds the image of a `vm` block again and prints its name: for a newer system or newer packages, the template being the same. It takes minutes. The VMs made from the image of before stay as they are: `ateam vm rm NAME` to have one made again from the new image. A block with `clone_image` is refused: ateam does not build that image.
+
+**`ateam vm ls`** lists the VMs and the images (`KIND`): status, CPUs, memory, what each really takes on disk, and the ceiling of its disk. This folder's VMs come first, marked `this one` in the last column, `FOLDER`. On macOS a clone shares blocks with the VM it was cloned from, counted in both.
+
+**`ateam vm stop [NAME] [--all]`** stops VMs. Their disks are kept.
+
+**`ateam vm rm [NAME] [--all]`** removes VMs, running or not, with their disks and what was installed and built in them. The next launch whose profile gives the folder a VM makes it again, from the image of its `vm` block.
+
+**`ateam vm log [NAME|FILE]`** prints what a VM's proxy allowed and blocked, a line per decision. With no argument: the VM of the current folder, when it has one VM. `NAME` is a `vm` block's name or a VM's own (its log is `~/.ateam/state/vm/NAME/logs/network.jsonl`); `FILE` is a log file by its path. [`ateam proxy logs`](#ateam-proxy) shows a folder's sandboxed commands and VMs together.
+
+| Flag | Description |
+|---|---|
+| `--blocked` | Only what was blocked: the hosts to add to the `domains` of the profile's `vm` block. |
 | `-f`, `--follow` | Go on with the decisions made after the end of the log. |
 | `--json` | The log's own JSON lines. |
 

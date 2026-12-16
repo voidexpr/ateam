@@ -76,6 +76,13 @@ else
   pass "no answer without the proxy"
 fi
 
+echo "===== 2b. SOCKS, through the same proxy (ALL_PROXY, as the VM was told it)"
+out=$(limactl shell --start=false "$VM" -- sh -c 'set -a; . /etc/environment; set +a
+  curl -s -m 15 -o /dev/null -w "listed %{http_code}\n" --noproxy "" -x "$ALL_PROXY" https://registry-1.docker.io/v2/
+  curl -s -m 15 -o /dev/null -w "other %{http_code}\n" --noproxy "" -x "$ALL_PROXY" https://example.com/ || echo "other refused"' 2>&1)
+case "$out" in *"listed 401"*) pass "a listed host answers by SOCKS (401 from the registry)" ;; *) fail "a listed host by SOCKS" "$out" ;; esac
+case "$out" in *"other 200"*) fail "a host on no list was reached by SOCKS" "$out" ;; *) pass "a host on no list is refused by SOCKS" ;; esac
+
 echo "===== 3. a container: a host of the VM's domains, then another"
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- sh -c '

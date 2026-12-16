@@ -22,7 +22,7 @@ linters:
   exclusions:
     presets:
       - std-error-handling
-    # DevVM's proxy, copied as it is and never edited here
+    # The proxy, first copied from DevVM, with its own style
     # (internal/vmproxy/README.md): it is linted upstream, by its own rules.
     paths:
       - internal/vmproxy

@@ -642,5 +642,5 @@ func (s *server) refuseCapture(w http.ResponseWriter, r *http.Request, host stri
 	s.log.Printf("%s:%d: login: %v", host, port, err)
 	const why = "devvm couldn't read the login's token request or reply, so it went no further"
 	s.events.record(Event{Event: "blocked", Host: host, Port: port, Method: r.Method, Path: r.URL.Path, Refused: true, Reason: why})
-	http.Error(w, "devvm proxy: "+why, http.StatusBadGateway)
+	http.Error(w, "ateam proxy: "+why, http.StatusBadGateway)
 }

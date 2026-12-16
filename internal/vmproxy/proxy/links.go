@@ -199,7 +199,7 @@ const reasonNotLink = "not one of this VM's links"
 func (k links) refuse(w http.ResponseWriter, e Event) {
 	e.Event, e.Reason, e.Refused = "blocked", reasonNotLink, true
 	k.events.record(e)
-	http.Error(w, "devvm proxy: "+net.JoinHostPort(e.Host, strconv.Itoa(e.Port))+" isn't one of this VM's links", http.StatusForbidden)
+	http.Error(w, "ateam proxy: "+net.JoinHostPort(e.Host, strconv.Itoa(e.Port))+" isn't one of this VM's links", http.StatusForbidden)
 }
 
 // linkDialTimeout bounds how long the proxy waits for a link's socket.
@@ -230,7 +230,7 @@ func dialLink(ctx context.Context, sock string) (net.Conn, error) {
 func (k links) gone(w http.ResponseWriter, host string, port int, e LinkEntry, err error) {
 	k.log.Printf("links: %s:%d: %v", host, port, err)
 	k.events.record(Event{Event: "link_refused", Host: host, Port: port, Target: e.Target, Reason: linkNotCarried})
-	http.Error(w, "devvm proxy: the link "+net.JoinHostPort(host, strconv.Itoa(port))+" isn't carried now", http.StatusBadGateway)
+	http.Error(w, "ateam proxy: the link "+net.JoinHostPort(host, strconv.Itoa(port))+" isn't carried now", http.StatusBadGateway)
 }
 
 // linkNotCarried is the reason of a refusal the proxy logs: the link's socket didn't answer.
@@ -285,7 +285,7 @@ func (k links) forward(w http.ResponseWriter, r *http.Request, host string, port
 				return
 			}
 			k.log.Printf("links: %s:%d: %v", host, port, err)
-			http.Error(w, "devvm proxy: the link "+net.JoinHostPort(host, strconv.Itoa(port))+" didn't answer", http.StatusBadGateway)
+			http.Error(w, "ateam proxy: the link "+net.JoinHostPort(host, strconv.Itoa(port))+" didn't answer", http.StatusBadGateway)
 		},
 	}
 	// The client's own context: a request it gave up on lets its link connection go, so a target

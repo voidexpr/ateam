@@ -32,6 +32,8 @@ func newServer(c Config, std IO, l *log.Logger, out io.Writer) (*server, error) 
 		return nil, err
 	}
 	s.egress.lookup, s.egress.connect = net.DefaultResolver.LookupNetIP, (&net.Dialer{Timeout: dialWait}).DialContext
+	// The tests' far ends are on the loopback, under names (TestNameToInternalAddress turns it off).
+	s.egress.namesToInternal = true
 	for _, u := range []*upstream{s.egress.up.https, s.egress.up.http} {
 		if u != nil {
 			u.dial = nil

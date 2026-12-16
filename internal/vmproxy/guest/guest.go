@@ -1,6 +1,6 @@
 // Package guest holds what DevVM runs inside a VM, as files.
 //
-// Written by scripts/sync-devvm-proxy.sh; transparent.sh is DevVM's
+// transparent.sh was DevVM's
 // assets/guest/transparent.sh, unedited.
 package guest
 

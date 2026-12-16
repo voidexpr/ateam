@@ -81,7 +81,7 @@ func (c *conns) handle(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if closing {
-			http.Error(w, "devvm proxy: "+errClosing.Error(), http.StatusServiceUnavailable)
+			http.Error(w, "ateam proxy: "+errClosing.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		defer c.wg.Done()

@@ -117,8 +117,8 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
-| `tools/docker-vm` | Docker in a VM of the project's own, not the machine's daemon: `vm = "docker"`, the working folder mounted, the VM's network held to the profile's `domains`. A container there mounts what the VM sees and reaches what the list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,tools/docker-vm"`. See [`ateam vm`](COMMANDS.md#ateam-vm). |
-| `tools/docker` | Docker's command line: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), and a Docker config folder of the sandbox's own (`DOCKER_CONFIG`), so that `~/.docker/config.json` stays closed and buildx works. One host, `auth.docker.io`. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,tools/docker"`. See [Unix sockets](#unix-sockets). |
+| `capability/docker` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. No folder of this machine is mounted, and the VM's network is held to the hosts written for the VM (Docker Hub's, by default), not to the profile's `domains`. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["./:w"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
+| `capability/docker-host-danger` | Docker's command line, on the machine's own daemon: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), and a Docker config folder of the sandbox's own (`DOCKER_CONFIG`), so that `~/.docker/config.json` stays closed and buildx works. One host, `auth.docker.io`. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,capability/docker-host-danger"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
 
@@ -402,7 +402,7 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 - `--dry-run` and the launch summary print a `socket` line per entry, with the profile it comes from. The socket of the command broker is listed there too: ateam adds it.
 - **Linux, ateam-fence**: it filters no socket. Any socket the command can see can be connected to, so an entry only makes the path visible. This is why `sandbox/secrets` closes the control sockets.
 - **What a socket gives is what its service gives.** The Docker socket starts containers that mount any folder of the machine the daemon reaches: it is a grant of the daemon's access, not of one file. Give it to a place of its own (an outside command `@ PROFILE`, [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#a-sandbox-of-its-own)), not to the whole session.
-- **Docker, the profile `tools/docker`.** It lists the sockets of the usual installs and sets `DOCKER_CONFIG` to `~/.cache/ateam/docker-config`, which ateam makes at the launch:
+- **Docker, the profile `capability/docker-host-danger`.** It lists the sockets of the usual installs and sets `DOCKER_CONFIG` to `~/.cache/ateam/docker-config`, which ateam makes at the launch:
   - `config.json` there holds the current context of your own `~/.docker/config.json` and nothing else of it. Yours stays closed: it can hold registry logins, and a credential helper it names (Docker Desktop's) cannot run in a sandbox, on which a build with buildx stops. A pull is anonymous.
   - `contexts` and `cli-plugins` there are links to yours, readable. The plugins hold buildx: without it `docker build` falls back on its legacy builder, slower and deprecated. buildx keeps its state in the folder's `buildx`, writable.
   - `auth.docker.io` is open: with buildx, `docker` itself asks Docker Hub for the token of a pull. Another registry needs its token host in `domains`.
@@ -411,20 +411,28 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 - Checked by unit tests (the rules sent to each backend, the exclude replaced, the config folder) and run on macOS (2026-12-08):
   - `docker ps` through Colima's socket with `--socket`, under nono and ateam-fence, also with a second, absent socket listed. Under ateam-fence it is refused with `--read` alone.
   - A sandboxed `make test-docker` served as an outside command in a place of its own, with the socket, a Docker config folder of its own and `auth.docker.io`: built with buildx, the tests pass, exit 0. That run set the variables through the entry (`=> env DOCKER_CONFIG=... make test-docker`), before the profile could.
-  - The same with `tools/docker` as it is now (`make test-docker @ sandbox/ateam-fence/project,tools/docker`), the folder made by ateam: exit 0.
+  - The same with the profile as it is now (`make test-docker @ sandbox/ateam-fence/project,capability/docker-host-danger`), the folder made by ateam: exit 0.
 
 ### What a VM sees of this machine
 
-A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **nothing of this machine by default**: not the home folder, not the working folder.
+A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `capability/docker`) sees **nothing of this machine by default**: not the home folder, not the working folder.
 
-- Lima's own default would mount the home folder read-only. ateam never uses it: an image is made with no mount at all, and a VM gets the profile's `mounts` and no other.
-- `mounts = ["PATH"]` is read-only, `"PATH:w"` writable, `"./"` the launch's working folder. A folder appears in the VM at the same path as here. The built-in `tools/docker-vm` has one mount: the working folder, writable.
-- The profile is where this is read and decided: a folder is in a VM only because a line of a profile says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
+- Lima's own default would mount the home folder read-only. ateam never uses it: an image is made with no mount at all, whatever its template mounts, and a VM gets the mounts written for it and no other.
+- The mounts written for a VM are the `mounts` of its `vm` block and those of the profile's block for it, `vm "NAME" { mounts = [...] }` ([CONFIG.md](CONFIG.md#vms)). `"PATH"` is read-only, `"PATH:w"` writable, `"./"` the launch's working folder. A folder appears in the VM at the same path as here.
+- The built-in `capability/docker` mounts nothing. To mount the working folder, write a profile of your own:
+  ```hcl
+  profile "my-docker" {
+    use = ["capability/docker"]
+    vm "docker" { mounts = ["./:w"] }
+  }
+  ```
+- The configuration is where this is read and decided: a folder is in a VM only because a line of a `vm` block says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
+- **A VM reaches only the hosts written for it**: the `domains` of its `vm` block and those of the profile's block for it. The profile's own `domains` are the command's, not the VM's. The rule is on this machine: root in the VM cannot change it.
 - **A mount is visible to whatever runs in the VM, and so to whoever uses the VM.** ateam makes, starts and stops a VM and decides what it sees; the command that is given the VM uses it, and cannot change what it is. Using it is enough to reach its mounts: a command that has the VM's Docker reads and writes what the VM sees through a container, also a folder its own sandbox does not open.
-  - A session whose profile has the VM (`--profile sandbox,tools/docker-vm`): the session's command uses the VM, and reaches its mounts.
-  - A place (`"make test-docker @ sandbox,tools/docker-vm"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
+  - A session whose profile has the VM (`--profile sandbox,my-docker`): the session's command uses the VM, and reaches its mounts.
+  - A place (`"make test-docker @ sandbox,my-docker"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
 
-**A VM opens again, inside a folder it mounts, what the sandbox closes there.** The rules of a launch's sandbox are for the command on this machine. What runs in the VM is not under them: it reads every file of a mount, and writes every file of a writable one. With the working folder mounted writable, as `tools/docker-vm` does, that means in particular:
+**What is mounted is open to the VM whole, including what the sandbox closes in it.** The rules of a launch's sandbox are for the command on this machine. What runs in the VM is not under them: it reads every file of a mount, and writes every file of a writable one. A VM that mounts the project folder mounts `.git` (its hooks, its config) and `.ateam` (ateam's own state: its database, the logs of other agents' runs) with it, so a command that uses the VM can change them. With the working folder mounted writable (`mounts = ["./:w"]`), that means in particular:
 
 | In the working folder | Under the sandbox | Through the VM (a container that mounts the folder) |
 |---|---|---|
@@ -432,9 +440,10 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **no
 | `.ateam` (the project's config, its database, the logs of every agent that ran there) | Closed, unless the profile says `ateam_files = "open"` | **Readable and writable**: other runs' logs can be read, the config and the profiles of the project can be changed |
 | A file the profile's `read_filter` excludes (a `.env`) | Not readable | **Readable** |
 
+- **This is accepted for now, and not protected**: ateam does not keep `.git` or `.ateam` out of a mount, and does not stop a write to them through the VM.
 - ateam compares `.git/config` and `.git/hooks` after every sandboxed command and says so when they changed, with a copy of what they were (exit code 3). That finds a change made through the VM while the command ran. It does not prevent it, and it does not see one made later by a container left running in the VM.
 - **`.ateam` is not compared today.**
-- To keep a folder out of the VM, do not mount it: mount the subfolders a container needs (`mounts = ["./src", "./dist:w"]`) and not `./`. Lima mounts whole folders: it cannot leave `.git` or `.ateam` out of a mount of the project. `docker build` and `docker cp` need no mount at all.
+- To keep a folder out of the VM, do not mount it: mount the subfolders a container needs (`vm "docker" { mounts = ["./src", "./dist:w"] }`) and not `./`. Lima mounts whole folders: it cannot leave `.git` or `.ateam` out of a mount of the project. `docker build` and `docker cp` need no mount at all.
 - For more isolation of `.ateam` with the project still mounted whole, it can live outside the project, with a link in its place:
 
   ```bash
@@ -445,7 +454,7 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `tools/docker-vm`) sees **no
 
 With Docker in the VM:
 
-- A container can bind-mount only what the VM sees. `docker run -v ~/other:/x` for a folder that is not in `mounts` does not fail: Docker makes an empty folder of that name inside the VM and mounts that. The container sees no file of yours, and what it writes stays in the VM. (`--mount type=bind,source=...` does fail: "bind source path does not exist".) To make it work, add the folder to the profile's `mounts`: the VM is stopped and started again with it at the next launch, its disk kept.
+- A container can bind-mount only what the VM sees. `docker run -v ~/other:/x` for a folder that is not in `mounts` does not fail: Docker makes an empty folder of that name inside the VM and mounts that. The container sees no file of yours, and what it writes stays in the VM. (`--mount type=bind,source=...` does fail: "bind source path does not exist".) To make it work, add the folder to the `mounts` of the profile's `vm` block: the VM is stopped and started again with it at the next launch, its disk kept.
 - A named volume (`docker volume create`, `volumes:` in a compose file) is in the VM's own disk. It lasts as long as the VM, over its stops, and goes with `ateam vm rm`. To keep data on this machine instead, bind-mount a folder that is in `mounts` (`- ./data:/var/lib/data`).
 - `docker build` and `docker cp` send and fetch files through the `docker` command, which runs in the launch's sandbox: they reach what that sandbox reaches, with no mount needed.
 

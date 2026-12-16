@@ -154,7 +154,7 @@ func runBroker(ctx context.Context, c Config, configPath string, std IO, tick ti
 	if err != nil {
 		return fmt.Errorf("devvm's own executable: %w", err)
 	}
-	l, err := proxyLogger(std, "devvm proxy: ", c.ProxyLog)
+	l, err := proxyLogger(std, "ateam proxy: ", c.ProxyLog)
 	if err != nil {
 		return err
 	}

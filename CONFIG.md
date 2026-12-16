@@ -663,42 +663,134 @@ The `precheck` field takes a command array. `{{CONTAINER_NAME}}` in args is repl
 
 For authentication setup inside containers, see [ISOLATION.md](ISOLATION.md).
 
-### VM images
+### VMs
 
-A `vm` block is the recipe of a VM image ([`ateam vm`](COMMANDS.md#ateam-vm)). A VM is not a container: a container wraps the agent or the command of a launch, a VM is a resource beside it, built once, cloned, started and stopped on its own.
+A `vm` block defines a VM ([`ateam vm`](COMMANDS.md#ateam-vm)): what its image is made of, and what every VM made from it sees and reaches. A VM is not a container: a container wraps the agent or the command of a launch, a VM is a resource beside it. Its image is built once; a VM is a clone of the image, one per folder a launch works in, started and stopped on its own.
+
+A profile gives a launch a VM by a block of its own, `vm "NAME" {}` ([below](#a-vm-in-a-profile)).
 
 ```hcl
-// Built in
-vm "base" {
-  template      = "ubuntu-lts"       // a Lima template
-  cpus          = 2
-  memory        = 4                  // GiB
-  disk          = 20                 // GiB, a ceiling: the disk grows as used
-  idle_stop     = "30m"
-  build_domains = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
-  provision     = ["vm/base.sh"]
-}
-
+// Built in (shortened: `ateam cat --defaults` prints it whole)
 vm "docker" {
-  from          = "base"             // built on base's image
-  build_domains = ["download.docker.com"]
-  provision     = ["vm/docker.sh"]
+  export_docker_socket = true
+  build_domains = [
+    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+    "download.docker.com",
+  ]
+  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  create_template = <<-EOF
+    minimumLimaVersion: 2.0.0
+    base:
+    - template:_images/ubuntu-lts
+    cpus: 2
+    memory: 4GiB
+    disk: 20GiB
+    provision:
+    - mode: system
+      script: |
+        #!/bin/sh
+        ...
+  EOF
 }
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `template` | The Lima template the image starts from (`limactl create template:NAME`). |
-| `from` | Another `vm`, whose image this one is built on. One of `template` and `from`. |
-| `provision` | Scripts run in the VM, as root, in order, while the image is built. Paths beside the file that names them (the built-in ones are embedded). |
-| `build_domains` | The hosts the VM reaches **while the image is built**, added to those of the blocks it is built on. Nothing else is reachable then. |
-| `cpus`, `memory`, `disk` | Sizes; the block's it is built on when unset. `disk` is the template's block's: a disk does not shrink or grow after. |
-| `idle_stop` | How long a VM a launch started stays up unused (no launch that uses it still runs, and its proxy let nothing through): a duration, `"0"` (stops with its last launch) or `"never"`. Default `"30m"`. Stopping loses nothing on disk; it ends running containers. |
+| `driver` | The VM technology. Default `"lima"`, the one there is. |
+| `create_template` | What the image is made of, in the driver's own format: for Lima, a Lima template, as text. Sizes (`cpus:`, `memory:`, `disk:`) and install scripts (`provision:`) are written there. |
+| `clone_image` | Instead of `create_template`: the name of a stopped VM of yours (`ateam vm ls`) to use as the image. ateam does not build it. One of `create_template` and `clone_image`. |
+| `build_domains` | The hosts the VM reaches **while the image is built**. Nothing else is reachable then. Not with `clone_image`. |
+| `idle_stop` | How long a VM a launch started stays up unused (no launch that uses it still runs, and its proxy let nothing through): a duration (`"30m"`), `"0"` (stops with its last launch) or `"never"`. Default `"never"`. Stopping loses nothing on disk; it ends running containers. |
+| `export_docker_socket` | `true`: a launch gets the Docker daemon of the VM (its socket, `DOCKER_HOST`, `DOCKER_CONFIG`). The template installs Docker; ateam adds the forward of the VM's `/var/run/docker.sock` to this machine. Default `false`. |
+| `mounts` | Folders of this machine every VM of the block sees, at the same path: `"PATH"` (read-only) or `"PATH:w"`. `"./"` is the launch's working folder. None by default. |
+| `domains` | The hosts every VM of the block reaches: `HOST`, `*.HOST`, or either with `:PORT`. No `localhost` entry. With none, no network. |
+| `deny_domains` | Hosts refused even when a `domains` entry covers them. |
 
-- A layer overrides a block attribute by attribute: `vm "base" { memory = 8 }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
+- A layer overrides a block attribute by attribute: `vm "docker" { idle_stop = "30m" }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
 - A name is lowercase letters, digits and dashes, at most 16.
-- Every image forwards the VM's `/var/run/docker.sock` to this machine, where `ateam vm up` points `DOCKER_HOST`. An image with no Docker has no such socket.
-- A `vm` block of a project's own `.ateam/ateam.hcl` is read like any other: its scripts run in a VM, never on this machine, and its `build_domains` open only that VM's network while it is built.
+- **The image** is built by itself at the first use: created from `create_template`, started once with `build_domains` as its only network, stopped. Lima runs the template's `provision:` scripts during that start. It is built again by itself when `create_template` or `build_domains` change; `ateam vm rebuild` builds it again with nothing changed. See [`ateam vm`](COMMANDS.md#ateam-vm), "Images".
+- **A `provision:` script must leave at once when its work is done.** Lima runs these scripts at every start of a VM, not only while the image is built, and a project's VM starts with the project's hosts, not the build's. The built-in template writes a marker file at the end and tests it first (`[ -e /var/lib/ateam/built ] && exit 0`).
+- What ateam changes in a Lima template: the folders it mounts are not mounted (a VM sees the `mounts` and no other), and Lima's own containerd is not installed.
+- Transparent mode ([`ateam vm`](COMMANDS.md#ateam-vm)) needs `dnsmasq-base`, `socat` and `nftables` in the image.
+- A `vm` block of a project's own `.ateam/ateam.hcl` is read like any other: its template's scripts run in a VM, never on this machine, and its `build_domains` open only that VM's network while it is built.
+
+#### A VM in a profile
+
+A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` block defined as above. The built-in `capability/docker` is `vm "docker" {}` and nothing else.
+
+| Attribute of the profile's block | Meaning |
+|---|---|
+| `mounts` | Folders added to the definition's `mounts`. |
+| `domains` | Hosts added to the definition's `domains`. |
+| `deny_domains` | Hosts added to the definition's `deny_domains`. |
+
+- The three lists add up across `use`, on top of the definition's.
+- A VM reaches the hosts written for it: the definition's, and those of the profile's block. It does **not** reach the profile's own `domains`: those are the command's.
+- A VM sees the folders written for it and no other. `capability/docker` mounts nothing: add `mounts = ["./:w"]` in a profile of your own to mount the working folder. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
+- A launch gets one VM for now: a profile with two `vm` blocks is refused.
+- A block that names no `vm` definition is refused.
+
+A complete example: a VM of your own with Docker from Ubuntu's archive, and a profile that uses it with the working folder mounted.
+
+```hcl
+vm "mydocker" {
+  export_docker_socket = true
+  build_domains        = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]
+  domains              = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  idle_stop            = "30m"
+  create_template = <<-EOF
+    base:
+    - template:_images/ubuntu-lts
+    cpus: 2
+    memory: 4GiB
+    disk: 20GiB
+    provision:
+    - mode: system
+      script: |
+        #!/bin/sh
+        set -eu
+        # Lima runs this at every start: leave when the work is done.
+        [ -e /var/lib/ateam/built ] && exit 0
+        # The VM's proxy, which Lima wrote there: the only way out.
+        set -a; . /etc/environment; set +a
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -q
+        apt-get install -y -q --no-install-recommends ca-certificates docker.io dnsmasq-base socat nftables
+        usermod -aG docker "{{.User}}"
+        systemctl enable --now docker
+        mkdir -p /var/lib/ateam
+        touch /var/lib/ateam/built
+  EOF
+}
+
+profile "my-docker" {
+  use = ["sandbox/ateam-fence/project"]
+  vm "mydocker" {
+    mounts  = ["./:w"]
+    domains = ["ghcr.io"]
+  }
+}
+```
+
+```bash
+ateam run --profile my-docker -- docker run --rm -v "$PWD":/src alpine ls /src
+```
+
+#### A config written before
+
+A `vm` attribute of before is refused, with an error that says what to write.
+
+| Before | Now |
+|---|---|
+| `vm = "docker"` in a profile | A block in the profile: `vm "docker" {}` |
+| `mounts = [...]` in a profile | Inside that block: `vm "docker" { mounts = [...] }` |
+| Profile `tools/docker-vm` | `capability/docker`, plus a block with `mounts = ["./:w"]` in a profile of your own (it mounted the working folder; `capability/docker` mounts nothing) |
+| Profile `tools/docker` | `capability/docker-host-danger` |
+| `template`, `from`, `provision`, `cpus`, `memory`, `disk` in a `vm` block | Written in `create_template`: `base:`, `provision:`, `cpus:`, `memory:`, `disk:`. A block is no longer built on another |
+| `vm "base"` | Gone: `vm "docker"` holds its whole template |
+| `ateam vm build` | Not needed: an image is built at the first use. `ateam vm rebuild` builds one again |
+| `ateam vm prune` | Not needed: a block's former image is removed when its new one is built |
+| `ateam vm proxy` | `ateam proxy run` |
 
 ### Profiles
 
@@ -767,8 +859,7 @@ profile "myproject" {
 | `mac_services` | macOS system services the command may reach, by group: `"clipboard"`, `"disks"`, `"authorization"`. A group no profile of the launch lists is closed. See [ISOLATION.md → System services](ISOLATION.md#system-services-macos). |
 | `mac_sysctls` | macOS system values (`sysctl`) the command may read besides the backend's own list: a name (`"kern.hostid"`), a prefix (`"net.inet.*"`) or `"*"`. For a tool that fails with "Operation not permitted" under ateam-fence and reads one. See [ISOLATION.md → System values](ISOLATION.md#system-values-macos). |
 | `sockets` | Unix sockets the command may connect to, by path: `"~/.colima/default/docker.sock"`. A path starts with `~` or `/`. Each is readable too, and replaces an exclude on that path. See [ISOLATION.md → Unix sockets](ISOLATION.md#unix-sockets). |
-| `vm` | A [`vm` block](#vm-images): the launch gets a VM of its own, a clone of that block's image, and reaches its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The VM's network is the profile's `domains` (no `localhost` entry), held by a rule root in the VM cannot change. See [`ateam vm`](COMMANDS.md#ateam-vm). |
-| `mounts` | With `vm`: folders of this machine the VM sees, at the same path: `"PATH"` (read-only) or `"PATH:w"`. `"./"` is the launch's working folder. None by default. Lists add up across `use`. |
+| `vm "NAME" { }` | A block, not an attribute: the launch gets a VM of its own, a clone of the image of the [`vm` block](#vms) `NAME`, and with `export_docker_socket` its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The block takes `mounts`, `domains` and `deny_domains`, added to the definition's. The VM reaches those hosts, not the profile's `domains`, by a rule root in the VM cannot change. See [A VM in a profile](#a-vm-in-a-profile). |
 | `env` | Variables set in the command's environment: `"NAME=VALUE"`. A value starting with `~/` is under the home. Across `use` the last entry of a name wins. Under a sandbox backend only, as every rule. |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`) or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |

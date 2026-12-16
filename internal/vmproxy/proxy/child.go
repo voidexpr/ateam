@@ -537,7 +537,7 @@ func runChildOn(fc *frameConn, ln net.Listener, std IO, exe, probe string, l *lo
 		_ = srv.Close()
 	}()
 	s.egress.pol.all()
-	err = srv.Serve(s.conns.track(ln))
+	err = srv.Serve(s.conns.track(s.withSOCKS(ln)))
 	s.closeConns()
 	_ = fc.close()
 	if readErr := <-ended; isRuleError(readErr) {

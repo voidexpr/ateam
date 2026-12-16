@@ -15,7 +15,7 @@ import (
 // a port names one port; a deny wins.
 func TestPolicyText(t *testing.T) {
 	text, err := PolicyText(
-		[]string{"example.com", "*.github.com", "git.example.org:22", " Example.COM "},
+		[]string{"example.com", "*.github.com", "git.example.org:22", " Example.COM ", "10.0.0.5:5432", "192.168.1.0/24", "127.0.0.1:8080", "10.9.0.0/16:22"},
 		[]string{"gist.github.com"},
 	)
 	if err != nil {
@@ -52,6 +52,15 @@ func TestPolicyText(t *testing.T) {
 		{"git.example.org", 22, true},
 		{"git.example.org", 443, false},
 		{"www.google.com", 443, false},
+		// An address, and a range of addresses, each with or without a port.
+		{"10.0.0.5", 5432, true},
+		{"10.0.0.5", 443, false},
+		{"10.0.0.6", 5432, false},
+		{"192.168.1.7", 443, true},
+		{"192.168.2.7", 443, false},
+		{"127.0.0.1", 8080, true},
+		{"10.9.3.4", 22, true},
+		{"10.9.3.4", 443, false},
 	} {
 		if got := list.Allows(c.host, c.port); got != c.want {
 			t.Errorf("%s:%d allowed = %v, want %v", c.host, c.port, got, c.want)
@@ -61,13 +70,17 @@ func TestPolicyText(t *testing.T) {
 
 // An entry the proxy cannot hold is refused by name, never dropped.
 func TestPolicyTextRefuses(t *testing.T) {
-	for _, bad := range []string{"localhost", "localhost:3000", "**", "example.com GET /x", "!example.com", "exa mple.com", "http://example.com", ""} {
+	for _, bad := range []string{"localhost", "localhost:3000", "**", "example.com GET /x", "!example.com", "exa mple.com", "http://example.com", "example.com/path", "10.0.0.0/40", ""} {
 		if _, err := PolicyText([]string{bad}, nil); err == nil || !strings.Contains(err.Error(), `"`+strings.TrimSpace(bad)+`"`) {
 			t.Errorf("allow %q: %v", bad, err)
 		}
 		if _, err := PolicyText(nil, []string{bad}); err == nil {
 			t.Errorf("deny %q was taken", bad)
 		}
+	}
+	// localhost is no entry, and the error says what to write.
+	if _, err := PolicyText([]string{"localhost:3000"}, nil); err == nil || !strings.Contains(err.Error(), "127.0.0.1:3000") || !strings.Contains(err.Error(), "never carried to a local address") {
+		t.Errorf("localhost:3000: %v", err)
 	}
 	if text, err := PolicyText(nil, nil); err != nil || len(proxy.ParsePolicy(text)) != 0 && strings.Contains(text, "\n\n") {
 		t.Errorf("no entries: %q, %v", text, err)

@@ -217,9 +217,9 @@ func TestTransparentBlockedPage(t *testing.T) {
 		must(t, err)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden || resp.Header.Get("X-Devvm-Blocked") != "blocked.test" ||
-			!strings.Contains(string(body), "devvm network allow blocked.test") {
-			t.Errorf("got %d %q %q", resp.StatusCode, resp.Header.Get("X-Devvm-Blocked"), body)
+		if resp.StatusCode != http.StatusForbidden || resp.Header.Get("X-Proxy-Blocked") != "blocked.test" ||
+			!strings.Contains(string(body), "add blocked.test to the domains of the profile") {
+			t.Errorf("got %d %q %q", resp.StatusCode, resp.Header.Get("X-Proxy-Blocked"), body)
 		}
 	}
 	tr := &http.Transport{ForceAttemptHTTP2: true, DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -726,7 +726,7 @@ func TestRouteFor(t *testing.T) {
 func TestBlockedVia(t *testing.T) {
 	t.Parallel()
 	rs := []numbered{{1, Event{Event: "blocked", Host: "a.test", Port: 443, Reason: "not on the allowlist", Via: ViaDNS}}}
-	if got := newBlocks(rs, 1, "0"); !strings.Contains(got, "devvm: blocked a.test:443 (not on the allowlist) (without proxy settings)\n") {
+	if got := newBlocks(rs, 1, "0"); !strings.Contains(got, "ateam proxy: blocked a.test:443 (not on the allowlist) (without proxy settings)\n") {
 		t.Errorf("newBlocks: %q", got)
 	}
 	b, _ := json.Marshal(Event{Event: "tunnel", Via: ViaDNS})

@@ -198,10 +198,10 @@ func TestRotateCopies(t *testing.T) {
 	if _, err := r.Write([]byte("failed upstream\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stderr.WriteString("devvm: the last error\n"); err != nil {
+	if _, err := stderr.WriteString("other: the last error\n"); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := readLog(t, path+".1"), readLog(t, path); a != "started 0123\nloaded\n" || b != "failed upstream\ndevvm: the last error\n" {
+	if a, b := readLog(t, path+".1"), readLog(t, path); a != "started 0123\nloaded\n" || b != "failed upstream\nother: the last error\n" {
 		t.Errorf(".1 %q, log %q", a, b)
 	}
 	for _, p := range []string{path, path + ".1"} {
@@ -214,7 +214,7 @@ func TestRotateCopies(t *testing.T) {
 	if _, err := r.Write([]byte("x\n")); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := readLog(t, path+".1"), readLog(t, path); a != "failed upstream\ndevvm: the last error\n" || b != "x\n" {
+	if a, b := readLog(t, path+".1"), readLog(t, path); a != "failed upstream\nother: the last error\n" || b != "x\n" {
 		t.Errorf("after stderr: .1 %q, log %q", a, b)
 	}
 }

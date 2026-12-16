@@ -260,26 +260,26 @@ func (t *transparent) handler(port int) http.Handler {
 	s := t.s
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
-			http.Error(w, "devvm proxy: not a proxy here", http.StatusBadRequest)
+			http.Error(w, "ateam proxy: not a proxy here", http.StatusBadRequest)
 			return
 		}
 		if r.Host == "" {
-			http.Error(w, "devvm proxy: no Host", http.StatusBadRequest)
+			http.Error(w, "ateam proxy: no Host", http.StatusBadRequest)
 			return
 		}
 		host, p := splitHostPort(r.Host, port)
 		if p != port {
-			http.Error(w, fmt.Sprintf("devvm proxy: Host names port %d, this connection is to port %d", p, port), http.StatusBadRequest)
+			http.Error(w, fmt.Sprintf("ateam proxy: Host names port %d, this connection is to port %d", p, port), http.StatusBadRequest)
 			return
 		}
 		if !HostOK(host) {
-			http.Error(w, "devvm proxy: not a host name", http.StatusBadRequest)
+			http.Error(w, "ateam proxy: not a host name", http.StatusBadRequest)
 			return
 		}
 		// This way in needs no password of its own (socat adds it), so a container that has none
 		// reaches devvm.proxy's /blocked alone, never the VM's CA, its ports or the Nix cache.
 		if host == ProxyDomain && r.URL.Path != "/blocked" {
-			http.Error(w, "devvm proxy: devvm.proxy's endpoints but /blocked need the proxy settings", http.StatusForbidden)
+			http.Error(w, "ateam proxy: devvm.proxy's endpoints but /blocked need the proxy settings", http.StatusForbidden)
 			return
 		}
 		if _, ok := s.links.find(host, port); ok || isLinkDomain(host) {

@@ -34,7 +34,7 @@ func output(t *testing.T, path, want string) string {
 // none of devvm's processes uses one, and a VM's is only its own
 // connections'.
 func TestDetach(t *testing.T) {
-	// Added by scripts/sync-devvm-proxy.sh: see that script.
+	// ateam's tests run in sandboxes, where macOS refuses ps.
 	if p, err := os.StartProcess("/bin/ps", []string{"ps"}, &os.ProcAttr{}); err != nil {
 		t.Skip("ps cannot run here (a macOS sandbox refuses it):", err)
 	} else {
