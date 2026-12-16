@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 // DefaultProfile supplies the agent and container of a profile that sets
@@ -173,6 +175,52 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 		delete(out.From, "model")
 	}
 	mergeComposed(&out, &extra, func(string) string { return "command line" })
+	return out, nil
+}
+
+// CurrentProfile, in the place of an outside command, stands for the
+// profile of the launch.
+const CurrentProfile = "current"
+
+// ComposePlace composes the profiles of an outside command's place, in
+// order, then its flags on top. CurrentProfile among names is the launch's
+// own composed profile, its flags included. Where a flag of the place and
+// one of the launch say the opposite of one path, the place's holds.
+// source names the place, for what its flags add. A place has no outside
+// commands.
+func (c *Config) ComposePlace(names []string, current *ProfileConfig, flags ProfileConfig, source string) (ProfileConfig, error) {
+	out := ProfileConfig{Name: strings.Join(names, "+"), Use: names, From: map[string]string{}}
+	for _, name := range names {
+		if name == CurrentProfile {
+			if _, ok := c.Profiles[name]; ok {
+				return ProfileConfig{}, fmt.Errorf("a profile is named %q, which stands for the profile of the launch here: rename it", name)
+			}
+			if current == nil {
+				return ProfileConfig{}, fmt.Errorf("%q: there is no launch to take the profile of", name)
+			}
+			own := *current
+			own.Extra = slices.DeleteFunc(slices.Clone(current.Extra), func(rule sandboxpolicy.LaunchRule) bool {
+				return slices.ContainsFunc(flags.Extra, func(flag sandboxpolicy.LaunchRule) bool {
+					return flag.Path == rule.Path && (flag.Kind == sandboxpolicy.LaunchExclude) != (rule.Kind == sandboxpolicy.LaunchExclude)
+				})
+			})
+			mergeComposed(&out, &own, func(key string) string { return own.From[key] })
+			continue
+		}
+		expanded, _, err := c.ExpandProfiles([]string{name})
+		if err != nil {
+			return ProfileConfig{}, err
+		}
+		for _, name := range expanded {
+			p, ok := c.Profiles[name]
+			if !ok {
+				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
+			}
+			mergeComposed(&out, &p, func(key string) string { return p.From[key] })
+		}
+	}
+	mergeComposed(&out, &flags, func(string) string { return source })
+	out.OutsideCommands = nil
 	return out, nil
 }
 

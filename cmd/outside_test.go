@@ -264,10 +264,10 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := planOutsideBroker(cfg, nil, list, home, "", proj, "p"); err == nil || !strings.Contains(err.Error(), "needs a project") {
+	if _, _, err := planOutsideBroker(cfg, nil, list, home, "", proj, "p", currentLaunch{}); err == nil || !strings.Contains(err.Error(), "needs a project") {
 		t.Errorf("a Docker place without a project: %v", err)
 	}
-	o, _, err := planOutsideBroker(cfg, env, list, home, env.ProjectDir, proj, "p")
+	o, _, err := planOutsideBroker(cfg, env, list, home, env.ProjectDir, proj, "p", currentLaunch{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	// folder is the launch's, the root, not where ateam was started.
 	below := *env
 	below.WorkDir = filepath.Join(proj, "web")
-	if o, _, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p"); err != nil {
+	if o, _, err = planOutsideBroker(cfg, &below, list, home, env.ProjectDir, proj, "p", currentLaunch{}); err != nil {
 		t.Fatal(err)
 	}
 	if cmd, err = o.command(entry, filepath.Join(proj, "web")); err != nil {
@@ -316,7 +316,7 @@ func TestOutsideCommandInADockerContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p"); err == nil {
+	if _, _, err := planOutsideBroker(cfg, env, ruled, home, env.ProjectDir, proj, "p", currentLaunch{}); err == nil {
 		t.Error("a Docker place with file rules must be refused")
 	}
 }
@@ -437,5 +437,78 @@ func TestBuiltinXcodeProfiles(t *testing.T) {
 	cache := filepath.Join(home, "Library/Caches/org.swift.swiftpm")
 	if !has(place.policy.Write, cache) || has(plan.policy.Write, cache) {
 		t.Errorf("SwiftPM's cache: written by its place %v, by the session %v", has(place.policy.Write, cache), has(plan.policy.Write, cache))
+	}
+}
+
+// `current` is the profile of the launch with its flags, and without what
+// ateam adds for the agent; the flags after it add to that place alone.
+func TestOutsideCommandWithTheCurrentProfile(t *testing.T) {
+	needFence(t)
+	work := launchFixture(t)
+	shortHome(t)
+	home := os.Getenv("HOME")
+	at := func(path string) string { return filepath.Join(home, path) }
+	const plain = "true one @ current"
+	const more = "true two @ current,dev/go --domain api.example.com --read ~/.config/gh --write ./out --read ~/closed"
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/project"}, ruleFlags: ruleFlags{
+		read: append(readOwnBinary(t), "~/notes"), exclude: []string{"~/closed"}, denied: []string{"bad.example.com"},
+		domains: []string{"one.example.com"}, outside: []string{plain, more, "true three @ sandbox/ateam-fence/project --domain two.example.com"}}}
+	plan, err := planLaunch(f, modeChat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := func(asked string) *outsidePlace {
+		t.Helper()
+		entry, ok := plan.outside.Match([]string{"true", asked})
+		if !ok || plan.broker.places[entry.Where] == nil {
+			t.Fatalf("no place for %q: %v", asked, plan.broker.places)
+		}
+		return plan.broker.places[entry.Where]
+	}
+
+	same := place("one").policy
+	if !slices.Equal(same.Domains, []string{"one.example.com"}) || !slices.Contains(rulePaths(same.Read), at("notes")) || !slices.Contains(rulePaths(same.Exclude), at("closed")) {
+		t.Errorf("current has the launch's flags: domains %v, read %v, exclude %v", same.Domains, same.Read, same.Exclude)
+	}
+	if !slices.Contains(same.DeniedDomains, "bad.example.com") {
+		t.Errorf("denied = %v", same.DeniedDomains)
+	}
+	if slices.Contains(rulePaths(same.Write), at(".claude")) || len(same.Services) != 0 || len(same.Sockets) != 0 {
+		t.Errorf("current is without the agent's files, the clipboard and a broker: write %v, services %v, sockets %v", same.Write, same.Services, same.Sockets)
+	}
+
+	extra := place("two")
+	for _, path := range []string{at("notes"), at(".config/gh"), at("closed")} {
+		if !slices.Contains(rulePaths(extra.policy.Read), path) || slices.Contains(rulePaths(extra.policy.Exclude), path) {
+			t.Errorf("%s is not open in the place", path)
+		}
+	}
+	for _, path := range []string{filepath.Join(work, "out"), at("go/pkg")} {
+		if !slices.Contains(rulePaths(extra.policy.Write), path) {
+			t.Errorf("%s is not writable in the place: %v", path, extra.policy.Write)
+		}
+	}
+	if !slices.Contains(extra.policy.Domains, "api.example.com") || !slices.Contains(extra.policy.Domains, "one.example.com") {
+		t.Errorf("domains = %v", extra.policy.Domains)
+	}
+	if lines := extra.replacing(); len(lines) != 1 || !strings.HasPrefix(lines[0], "--read ~/.config/gh replaces exclude ") {
+		t.Errorf("what the flags replaced: %q", lines)
+	}
+	// The session has none of it.
+	if slices.Contains(plan.policy.Domains, "api.example.com") || slices.Contains(rulePaths(plan.policy.Read), at(".config/gh")) {
+		t.Error("the flags of a place reached the session")
+	}
+	if got := place("three").policy.Domains; !slices.Equal(got, []string{"two.example.com"}) {
+		t.Errorf("flags without current: domains %v", got)
+	}
+
+	for _, bad := range []string{
+		"true @ current --no-such-flag x", "true @ current --domain", "true @ current --domain a.com b.com",
+		"true @ current --outside-command x", "true @ current,no-such-profile",
+	} {
+		f.outside = []string{bad}
+		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "outside command") {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }

@@ -697,7 +697,8 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if list, err = withVMCommands(list, machine); err != nil {
 		return nil, err
 	}
-	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
+	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name,
+		currentLaunch{prof: prof, configDir: composed.AgentConfigDir})
 	if err != nil {
 		return nil, err
 	}

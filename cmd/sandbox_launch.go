@@ -78,6 +78,10 @@ type ruleFlags struct {
 	listen  []string
 	sockets []string
 	outside []string
+	// base is the folder of a relative path, "" for the current one;
+	// source says where the flags are written, "" for the command line.
+	base   string
+	source string
 }
 
 func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
@@ -96,15 +100,19 @@ func addRuleFlags(cmd *cobra.Command, f *ruleFlags) {
 // filters, which use the profiles'.
 func (f *ruleFlags) profile() runtime.ProfileConfig {
 	prof := runtime.ProfileConfig{Domains: f.domains, DenyDomains: f.denied, Listen: f.listen, OutsideCommands: f.outside}
+	source := f.source
+	if source == "" {
+		source = "command line"
+	}
 	for _, path := range f.sockets {
-		prof.Sockets = append(prof.Sockets, flagPath(path))
+		prof.Sockets = append(prof.Sockets, flagPathIn(f.base, path))
 	}
 	for _, flag := range []struct {
 		kind  string
 		paths []string
 	}{{sandboxpolicy.LaunchRead, f.read}, {sandboxpolicy.LaunchWrite, f.write}, {sandboxpolicy.LaunchExclude, f.exclude}} {
 		for _, path := range flag.paths {
-			prof.Extra = append(prof.Extra, sandboxpolicy.LaunchRule{Kind: flag.kind, Path: flagPath(path), Source: "command line", Flag: "--" + flag.kind + " " + path})
+			prof.Extra = append(prof.Extra, sandboxpolicy.LaunchRule{Kind: flag.kind, Path: flagPathIn(f.base, path), Source: source, Flag: "--" + flag.kind + " " + path})
 		}
 	}
 	return prof
@@ -114,7 +122,11 @@ func (f *ruleFlags) profile() runtime.ProfileConfig {
 // relative path is under the current folder, as in a shell (in a profile's
 // filter "./x" is under the folder granted to the launch). The current
 // folder is taken where it really is, as the granted folder is.
-func flagPath(path string) string {
+func flagPath(path string) string { return flagPathIn("", path) }
+
+// flagPathIn is flagPath with a relative path under base, "" for the
+// current folder.
+func flagPathIn(base, path string) string {
 	if strings.HasPrefix(path, "~") {
 		if home, err := os.UserHomeDir(); err == nil {
 			if expanded, err := sandboxpolicy.ExpandPath(path, home); err == nil {
@@ -124,6 +136,9 @@ func flagPath(path string) string {
 	}
 	if path == "" || filepath.IsAbs(path) {
 		return path
+	}
+	if base != "" {
+		return filepath.Join(base, path)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -161,9 +176,12 @@ var launchModes = map[string]launchMode{"run": modeRun, "shell": modeShell, "cha
 
 // launchPlan is a resolved launch: what runs, where, under which rules.
 type launchPlan struct {
-	mode      launchMode
-	cfg       *runtime.Config
-	prof      *runtime.ProfileConfig
+	mode launchMode
+	cfg  *runtime.Config
+	prof *runtime.ProfileConfig
+	// current is prof before what ateam adds for the agent: what `current`
+	// is in the place of an outside command.
+	current   runtime.ProfileConfig
 	agentCfg  *runtime.AgentConfig
 	container *runtime.ContainerConfig
 	argv      []string // the command, before any sandbox wrapper
@@ -298,6 +316,10 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	if err != nil {
 		return nil, err
 	}
+	current := composed
+	if f.noClipboard {
+		current.Services = withoutClipboard(current.Services)
+	}
 	// Under a sandbox backend, an attended agent also needs its own files
 	// and API hosts: the agent/<type> profile.
 	if mode == modeChat && cc.EnforcesPolicy() {
@@ -312,9 +334,9 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		if goruntime.GOOS != "darwin" || !cc.EnforcesPolicy() {
 			return nil, fmt.Errorf("--no-clipboard closes a system service of macOS, under a sandbox backend: this launch has none to close")
 		}
-		prof.Services = slices.DeleteFunc(slices.Clone(prof.Services), func(group string) bool { return group == "clipboard" })
+		prof.Services = withoutClipboard(prof.Services)
 	}
-	plan := &launchPlan{cfg: cfg, mode: mode, prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
+	plan := &launchPlan{cfg: cfg, mode: mode, prof: prof, current: current, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
 	launchEnv, _ := lookupEnv()
@@ -343,6 +365,10 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	return plan, nil
 }
 
+func withoutClipboard(services []string) []string {
+	return slices.DeleteFunc(slices.Clone(services), func(group string) bool { return group == "clipboard" })
+}
+
 // planSandbox plans what a sandboxed launch gets besides its command: its
 // VM, its outside commands and the policy of its sandbox. name is the
 // profile's, as the broker logs it.
@@ -354,7 +380,8 @@ func (p *launchPlan) planSandbox(env *root.ResolvedEnv, name, projectDir string)
 	if p.outside, err = withVMCommands(p.outside, p.vm); err != nil {
 		return err
 	}
-	if p.broker, p.outside, err = planOutsideBroker(p.cfg, env, p.outside, p.ateamHome, projectDir, p.grantDir, name); err != nil {
+	current := currentLaunch{prof: &p.current, configDir: p.prof.AgentConfigDir, files: p.files}
+	if p.broker, p.outside, err = planOutsideBroker(p.cfg, env, p.outside, p.ateamHome, projectDir, p.grantDir, name, current); err != nil {
 		return err
 	}
 	p.policy, err = buildSandboxPolicy(p.cfg, p.prof, p.grantDir, projectDir, p.ateamHome, p.files, p.broker)
@@ -370,7 +397,7 @@ func planExec(cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.Agen
 	}
 	run := cfg.AgentForRun(prof, ac, runInsideContainer(cc), runtime.ModeUnattended)
 	composed := unattendedProfile(env, cfg, prof, &run)
-	plan := &launchPlan{cfg: cfg, mode: modeExec, prof: &composed, agentCfg: &run, container: cc, grantDir: env.WorkDir, ateamHome: env.HomeDir}
+	plan := &launchPlan{cfg: cfg, mode: modeExec, prof: &composed, current: *prof, agentCfg: &run, container: cc, grantDir: env.WorkDir, ateamHome: env.HomeDir}
 	dir, err := agentConfigDirPath(&run, env.StateDir())
 	if err != nil {
 		return nil, err
@@ -786,6 +813,9 @@ func (p *launchPlan) describe(w io.Writer) {
 			fmt.Fprintf(w, "outside in %s: its own %s sandbox; writable %s; network %s\n", where, place.container.Type,
 				strings.Join(pathsOfRules(place.policy.Write), ", "),
 				networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"))
+			for _, flag := range place.replacing() {
+				fmt.Fprintf(w, "outside in %s: %s\n", where, flag)
+			}
 			for _, warning := range place.policy.Warnings {
 				fmt.Fprintf(w, "WARNING    outside in %s: %s\n", where, warning)
 			}

@@ -42,22 +42,34 @@ type Entry struct {
 	// follow, and are added to Run.
 	Open bool
 	// Where the command runs: Unsandboxed, or the profiles of its own
-	// sandbox or container ("tools/gh", "sandbox/ateam-fence/open,dev/go").
+	// sandbox or container ("tools/gh", "sandbox/ateam-fence/open,dev/go"),
+	// with the flags that add to them ("current --domain api.github.com").
 	Where  string
 	Source string // the profile the entry comes from
 }
 
+// Place splits Where into the profiles and the flags after them.
+func (e Entry) Place() (profiles string, flags []string) {
+	words := strings.Fields(e.Where)
+	return words[0], words[1:]
+}
+
 // ParseEntry reads "ASKED @ WHERE" or "ASKED => RUN @ WHERE", split into
 // words on spaces. WHERE is required: a command runs with no sandbox only
-// when its entry says so.
+// when its entry says so. It is one word, then flags, which the caller
+// reads.
 func ParseEntry(text string) (Entry, error) {
 	words := strings.Fields(text)
 	at := slices.Index(words, whereWord)
-	if at < 0 || at != len(words)-2 {
+	if at < 0 || at == len(words)-1 || strings.HasPrefix(words[at+1], "--") || len(words) > at+2 && !strings.HasPrefix(words[at+2], "--") {
 		return Entry{}, fmt.Errorf("outside command %q: it must end with where it runs: %q for a sandbox or container of its own, or %q for none",
-			text, whereWord+" PROFILE", whereWord+" "+Unsandboxed)
+			text, whereWord+" PROFILE [--FLAG VALUE]...", whereWord+" "+Unsandboxed)
 	}
-	e := Entry{Text: text, Where: words[at+1]}
+	e := Entry{Text: text, Where: strings.Join(words[at+1:], " ")}
+	profiles, flags := e.Place()
+	if profiles == Unsandboxed && len(flags) > 0 {
+		return Entry{}, fmt.Errorf("outside command %q: %s has no rule to add to: flags follow a profile", text, Unsandboxed)
+	}
 	words = words[:at]
 	e.Asked, e.Run = words, words
 	remapped := false
@@ -80,7 +92,12 @@ func ParseEntry(text string) (Entry, error) {
 	}
 	// "*" is the last asked word and nothing else; "{{...}}" is reserved
 	// for a secret the broker fills in.
-	for _, word := range slices.Concat(e.Asked, e.Run, []string{e.Where}) {
+	for _, word := range flags {
+		if strings.Contains(word, "{{") || word == whereWord {
+			return Entry{}, fmt.Errorf("outside command %q: %q is not supported there", text, word)
+		}
+	}
+	for _, word := range slices.Concat(e.Asked, e.Run, []string{profiles}) {
 		if strings.Contains(word, openWord) || strings.Contains(word, "{{") || word == whereWord {
 			return Entry{}, fmt.Errorf("outside command %q: %q is not supported there: %s is the last word of what is asked, for any further arguments", text, word, openWord)
 		}

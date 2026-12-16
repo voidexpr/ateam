@@ -56,8 +56,11 @@ An entry is one string, split into words on spaces:
 ASKED [=> RUN] @ WHERE
 ```
 
+`WHERE` is `unsandboxed`, or `PROFILE[,PROFILE]... [--FLAG VALUE]...`.
+
 - **`@ WHERE` is required**, last: where the command runs. An entry without it is an error: no sandbox is never the silent default.
   - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/ateam-fence/open,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
+  - `@ current`: in a sandbox of its own, with the rules of this launch. See [The profile of the launch, and a little more](#the-profile-of-the-launch-and-a-little-more).
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
 - **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
@@ -174,6 +177,26 @@ A place's profile says what it reads and writes itself: nothing comes from the c
 - `--dry-run` and `profile show` print one line per such place: the backend, what it may write and its network.
 - The output still comes back to the session: a command that prints a credential hands it over.
 - Each call starts a sandbox: a fraction of a second, not measured.
+
+### The profile of the launch, and a little more
+
+To keep the session closed and give one command a few extra things:
+
+```hcl
+outside_commands = [
+  "make test-docker @ current,capability/docker",
+  "gh issue * @ current --domain api.github.com --read ~/.config/gh",
+  "make deploy-docs @ current --write ~/sites/docs",
+]
+```
+
+- **`current`** is the profile of the launch: every profile it uses and the flags of its command line, `--exclude` included. It composes with others by comma. It is the launch's, not the profile the entry is written in: one entry in a shared profile adapts to each project.
+- It is without what ateam adds for the agent of a chat or a run: its login, its `config_dir`, its API hosts, the clipboard, its `rw_paths` and `ro_paths`, the project's `sandbox_extra`. An `agent/claude` you listed yourself stays.
+- **Flags after the profile** are those of the command line: `--read`, `--write`, `--exclude`, `--domain`, `--deny-domain`, `--listen`, `--socket`. They work after any profile (`@ sandbox --domain example.com`), not after `unsandboxed`.
+- A path flag replaces the opposite rule on exactly that path, in a profile or in a flag of the launch. `--read ~/.config/gh` opens what `sandbox/secrets` closes; `profile show` says what each flag replaced.
+- A host the launch denies (`deny_domains`, `--deny-domain`) stays denied: `--domain` does not reopen it.
+- A relative path is under the working folder of the launch. An entry is split on spaces: a path with a space needs a profile.
+- **The extras are only as closed as the command.** If the session can change what runs (a Makefile, a test, a script), it can use them too. `gh issue *` gives that and no more; `make test-docker` avoids accidents, it does not stop an agent that edits the Makefile. This holds for every place.
 
 In a Docker container (`"npm test @ docker"`):
 

@@ -39,12 +39,19 @@ func TestParseEntry(t *testing.T) {
 	if err != nil || !e.Open || !slices.Equal(e.Asked, []string{"db"}) || !slices.Equal(e.Run, []string{"psql", "--port", "6543"}) {
 		t.Errorf("open remapped entry: %+v, %v", e, err)
 	}
+	e, err = ParseEntry("gh issue * @ current,dev/go  --domain *.github.com --read ~/.config/gh")
+	profiles, flags := e.Place()
+	if err != nil || profiles != "current,dev/go" || !slices.Equal(flags, []string{"--domain", "*.github.com", "--read", "~/.config/gh"}) {
+		t.Errorf("flags after the profile: %+v, %v", e, err)
+	}
 	for _, bad := range []string{
 		"", "   ", "@ unsandboxed", "=> make @ unsandboxed", "make => @ unsandboxed", "a => b => c @ unsandboxed",
 		// where it runs is required, last, and one word
 		"make test", "make test @", "make @ unsandboxed test", "make test @ a b", "make @ x @ unsandboxed",
 		// "*" is the last asked word only
 		"* @ unsandboxed", "go * test @ unsandboxed", "make te* @ unsandboxed", "a => b * @ unsandboxed", "make @ *",
+		// flags follow a profile, and only a profile
+		"make @ current x --read ~/a", "make @ unsandboxed --read ~/a", "make @ --read ~/a", "make @ current --read {{x}}",
 		"deploy --token {{secret.x}} @ unsandboxed",
 	} {
 		if _, err := ParseEntry(bad); err == nil {

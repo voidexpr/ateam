@@ -284,6 +284,9 @@ func (p *launchPlan) summarizePlace(s summaryWriter, where string) {
 		writes = append(writes, s.path(r.Path))
 	}
 	s.row("", "writes "+orNothing(strings.Join(writes, ", ")), "")
+	for _, flag := range place.replacing() {
+		s.row("", flag, "")
+	}
 	s.row("", "network "+networkSummary(place.policy, place.container.Type == runtime.ContainerTypeFence && goruntime.GOOS == "linux"), "")
 	if place.vm != nil {
 		s.row("", "VM "+place.vm.name, "")

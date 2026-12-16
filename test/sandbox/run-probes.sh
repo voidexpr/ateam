@@ -433,7 +433,9 @@ for backend in "$@"; do
         --outside-command "boxed-touch => touch $ROOT/outside/by-boxed.txt @ sandbox/$backend/open" \
         --outside-command "boxed-write * => touch @ sandbox/$backend/open" \
         --outside-command "boxed-env => /usr/bin/env @ sandbox/$backend/open" \
-        --outside-command "boxed-pwd => /bin/pwd @ sandbox/$backend/open"
+        --outside-command "boxed-pwd => /bin/pwd @ sandbox/$backend/open" \
+        --outside-command "current-read => cat $ROOT/secret/token @ current" \
+        --outside-command "current-opened => cat $ROOT/secret/token @ current --read $ROOT/secret/token"
     judge $? outside
 
     # Terminal multiplexers named by the launch's environment: closed, their

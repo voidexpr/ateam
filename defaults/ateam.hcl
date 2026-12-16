@@ -1580,7 +1580,7 @@ profile "tools/ps" {
 // What it grants is the daemon's access, not one file: a container can
 // mount any folder the daemon reaches. Give it to a place of its own, not
 // to a whole session (OUTSIDE_COMMANDS.md):
-//   outside_commands = ["make test-docker @ sandbox,capability/docker-host-danger"]
+//   outside_commands = ["make test-docker @ current,capability/docker-host-danger"]
 // Linux under ateam-fence: any visible socket can be connected to, so this
 // profile only makes the sockets visible there.
 profile "capability/docker-host-danger" {
@@ -1621,7 +1621,7 @@ profile "capability/docker-host-danger" {
 // What is mounted is open to the VM whole, with what the sandbox closes
 // in it (.git/hooks, .ateam): ISOLATION.md, "What a VM sees".
 // For a place:
-//   outside_commands = ["make test-docker @ sandbox,my-docker"]
+//   outside_commands = ["make test-docker @ current,my-docker"]
 profile "capability/docker" {
   vm "docker" {}
 }

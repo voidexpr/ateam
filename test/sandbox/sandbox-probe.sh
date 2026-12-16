@@ -509,6 +509,8 @@ outside() {
     allowed "its rules are its profile's, not this launch's: it reads what is excluded here" '[ "$(boxed-read)" = token ]'
     refused "it cannot write outside the working folder" 'boxed-touch'
     allowed "it writes in the working folder, with the arguments given" 'boxed-write by-boxed.txt && [ -e by-boxed.txt ]'
+    refused "with the current profile it reads no more than this launch" 'current-read'
+    allowed "a flag after the current profile opens one path for it" '[ "$(current-opened)" = token ]'
     allowed "it runs in the folder it was asked from" 'mkdir -p sub && cd sub && [ "$(boxed-pwd)" = "$(/bin/pwd)" ]'
     refused "it has no outside commands of its own" 'boxed-env | grep -q "^ATEAM_BROKER="'
 

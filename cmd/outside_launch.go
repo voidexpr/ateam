@@ -21,6 +21,7 @@ import (
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/secret"
+	"github.com/spf13/cobra"
 )
 
 // outsideBroker is the command broker of one sandboxed launch: the
@@ -79,8 +80,8 @@ func outsideStateDir(ateamHome, projectDir string) string {
 // that is too deep as well, a launch whose only outside command is the
 // built-in ps goes on without it, and says so: every launch has that
 // entry on macOS, and none must fail for it.
-func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, broker.List, error) {
-	o, err := planBroker(cfg, env, list, ateamHome, projectDir, workDir, profile)
+func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string, current currentLaunch) (*outsideBroker, broker.List, error) {
+	o, err := planBroker(cfg, env, list, ateamHome, projectDir, workDir, profile, current)
 	var tooLong *broker.SocketPathError
 	if errors.As(err, &tooLong) && !slices.ContainsFunc(list, func(e broker.Entry) bool { return e.Source != psProfile }) {
 		fmt.Fprintf(os.Stderr, "ateam: ps is not sent outside the sandbox, where macOS refuses to run it: %v\n", err)
@@ -89,12 +90,12 @@ func planOutsideBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.L
 	return o, list, err
 }
 
-func planBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string) (*outsideBroker, error) {
+func planBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, ateamHome, projectDir, workDir, profile string, current currentLaunch) (*outsideBroker, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
 	o := &outsideBroker{list: list, profile: profile, workDir: workDir, names: shimNames(list)}
-	if err := o.planPlaces(cfg, env, ateamHome, projectDir); err != nil {
+	if err := o.planPlaces(cfg, env, ateamHome, projectDir, current); err != nil {
 		return nil, err
 	}
 	o.instance = fmt.Sprintf("%d.%d", os.Getpid(), outsideSeq.Add(1))
@@ -109,6 +110,86 @@ func planBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, at
 		}
 	}
 	return nil, err
+}
+
+// currentLaunch is the launch outside commands belong to: what `current`
+// stands for in a place.
+type currentLaunch struct {
+	// prof is its composed profile, the flags of its command line
+	// included, without what ateam adds for the agent it runs.
+	prof *runtime.ProfileConfig
+	// configDir is the config dir of its agent, for a place with that
+	// agent's profile (runtime.ProfileConfig.AgentConfigDir).
+	configDir string
+	// files are the profile files it was given by path, which no place
+	// may write either.
+	files []string
+}
+
+// resolvePlace resolves where an entry runs: its profiles, `current` being
+// the launch's, and its flags on top. It returns the path flags too.
+func resolvePlace(cfg *runtime.Config, entry broker.Entry, workDir string, current currentLaunch) (*runtime.ProfileConfig, *runtime.ContainerConfig, []string, error) {
+	profiles, words := entry.Place()
+	names, _ := profileNames(profiles)
+	ofLaunch := slices.Contains(names, runtime.CurrentProfile)
+	if !ofLaunch && len(words) == 0 {
+		prof, _, cc, _, err := resolveRunProfile(cfg, profiles, noRules)
+		return prof, cc, nil, err
+	}
+	rules := ruleFlags{base: workDir, source: "@ " + entry.Where}
+	if err := parsePlaceFlags(&rules, words); err != nil {
+		return nil, nil, nil, err
+	}
+	added := rules.profile()
+	composed, err := cfg.ComposePlace(names, current.prof, added, rules.source)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	prof, _, cc, err := cfg.ResolveComposed(composed)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if ofLaunch {
+		prof.AgentConfigDir = current.configDir
+	}
+	var flags []string
+	for _, rule := range added.Extra {
+		flags = append(flags, rule.Flag)
+	}
+	return prof, cc, flags, nil
+}
+
+// parsePlaceFlags reads the flags of a place: those a command line adds to
+// its profile, without the outside commands a place does not have.
+func parsePlaceFlags(rules *ruleFlags, words []string) error {
+	cmd := &cobra.Command{Use: "place"}
+	addRuleFlags(cmd, rules)
+	flags := cmd.Flags()
+	flags.SetOutput(io.Discard)
+	if err := flags.Parse(words); err != nil {
+		return fmt.Errorf("the flags after the profile: %w", err)
+	}
+	if rest := flags.Args(); len(rest) > 0 {
+		return fmt.Errorf("the flags after the profile: unexpected word %q", rest[0])
+	}
+	if len(rules.outside) > 0 {
+		return errors.New("a place has no outside commands of its own: no --outside-command after the profile")
+	}
+	return nil
+}
+
+// replacing says what each path flag of the entry replaced.
+func (p *outsidePlace) replacing() []string {
+	if p.policy == nil {
+		return nil
+	}
+	var lines []string
+	for _, flag := range p.policy.Flags {
+		if slices.Contains(p.flags, flag.Flag) && len(flag.Replaced) > 0 {
+			lines = append(lines, flag.Flag+" replaces "+strings.Join(flag.Replaced, ", "))
+		}
+	}
+	return lines
 }
 
 // outsidePlace is where the outside commands of one "@ PROFILE" run: a
@@ -127,6 +208,7 @@ type outsidePlace struct {
 	vm     *launchVM
 	file   string   // the backend profile
 	prefix []string // the backend's command line, up to the command
+	flags  []string // the path flags of the entry ("--read ~/x")
 
 	// A Docker container, one-shot or running already.
 	docker  container.Container
@@ -150,7 +232,7 @@ func (p *outsidePlace) inside(cwd string) (string, error) {
 
 // planPlaces resolves where each entry runs. A profile must give a sandbox
 // backend: an outside command has no sandbox only when its entry says so.
-func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, ateamHome, projectDir string) error {
+func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, ateamHome, projectDir string, current currentLaunch) error {
 	for _, entry := range o.list {
 		if entry.Where == broker.Unsandboxed || o.places[entry.Where] != nil {
 			continue
@@ -158,7 +240,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("outside command %q (%s): %s", entry.Text, entry.Source, fmt.Sprintf(format, args...))
 		}
-		prof, _, cc, _, err := resolveRunProfile(cfg, entry.Where, noRules)
+		prof, cc, flags, err := resolvePlace(cfg, entry, o.workDir, current)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -181,7 +263,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 			return fail("profile %s gives no sandbox and no container (container %q); name one that does (sandbox/nono/open, sandbox/ateam-fence/open), or write %q to run it with none",
 				entry.Where, cc.Name, "@ "+broker.Unsandboxed)
 		}
-		policy, err := buildSandboxPolicy(cfg, prof, o.workDir, projectDir, ateamHome, nil, nil)
+		policy, err := buildSandboxPolicy(cfg, prof, o.workDir, projectDir, ateamHome, current.files, nil)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -190,7 +272,7 @@ func (o *outsideBroker) planPlaces(cfg *runtime.Config, env *root.ResolvedEnv, a
 			return fail("%v", err)
 		}
 		o.places[entry.Where] = &outsidePlace{
-			container: cc, policy: policy, vm: machine,
+			container: cc, policy: policy, vm: machine, flags: flags,
 			file: filepath.Join(sandboxStateDir(ateamHome), fmt.Sprintf("profile.%d.outside.%d.json", os.Getpid(), sandboxProfileSeq.Add(1))),
 		}
 	}
