@@ -7,7 +7,6 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/ateam/internal/vm"
 )
@@ -116,10 +115,7 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 		return vm.Facts{}, err
 	}
 	url := hold.URLFor(held.proxy)
-	if err := l.replaceInConfig(name, proxyStandIn, url); err != nil {
-		return vm.Facts{}, err
-	}
-	if err := l.replaceInConfig(name, socksStandIn, "socks5h"+strings.TrimPrefix(url, "http")); err != nil {
+	if err := l.replaceInConfig(name, proxyStandIn, url, socksStandIn, vm.SOCKSURL(url)); err != nil {
 		return vm.Facts{}, err
 	}
 	timeout := startTimeout

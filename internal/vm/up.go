@@ -33,9 +33,9 @@ type UpSpec struct {
 	Mounts []Mount
 }
 
-// ensure returns the VM of spec as it is now, made as a clone of spec.From
-// when it does not exist. created says a clone was made.
-func (m *Machines) ensure(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
+// Create returns the VM of spec as it is now, made as a clone of spec.From
+// when it does not exist, and not started. created says a clone was made.
+func (m *Machines) Create(ctx context.Context, spec UpSpec) (inst Instance, created bool, err error) {
 	if err := CheckName(spec.Name); err != nil {
 		return Instance{}, false, err
 	}

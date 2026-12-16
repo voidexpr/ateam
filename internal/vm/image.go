@@ -58,7 +58,7 @@ func imageOf(block string) *regexp.Regexp {
 
 // builtFile marks an image whose build ended well: a VM without it is a
 // build that failed, and is made again.
-func (m *Machines) builtFile(name string) string { return filepath.Join(m.dir(name), "built") }
+func (m *Machines) builtFile(name string) string { return filepath.Join(m.Dir(name), "built") }
 
 // BuildImage returns the name of the image of i, a stopped VM, building
 // it when it is missing: created from its template, started once with

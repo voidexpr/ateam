@@ -163,9 +163,12 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	list("env", p.Env)
 	for _, v := range p.VMs {
 		fmt.Fprintf(w, "  %-10s %s  (%s)\n", "vm", v.Name, p.Origin("vm."+v.Name))
-		for attr, entries := range map[string][]string{"mounts": v.Mounts, "domains": v.Domains, "deny_domains": v.DenyDomains} {
-			for _, entry := range entries {
-				fmt.Fprintf(w, "  %-10s   %s %s\n", "", attr, entry)
+		for _, attr := range []struct {
+			name    string
+			entries []string
+		}{{"mounts", v.Mounts}, {"domains", v.Domains}, {"deny_domains", v.DenyDomains}} {
+			for _, entry := range attr.entries {
+				fmt.Fprintf(w, "  %-10s   %s %s\n", "", attr.name, entry)
 			}
 		}
 	}

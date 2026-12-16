@@ -26,7 +26,7 @@ import (
 // KeeperCommand is the hidden ateam command that keeps a VM.
 const KeeperCommand = "_vm-keeper"
 
-func (m *Machines) leaseDir(name string) string { return filepath.Join(m.dir(name), "leases") }
+func (m *Machines) leaseDir(name string) string { return filepath.Join(m.Dir(name), "leases") }
 
 // Lease records that the process pid uses the VM, until it ends: a lease
 // is a file named by the pid, and the lease of a process that is gone
@@ -83,7 +83,7 @@ func (m *Machines) Keep(name string, idle time.Duration, ever bool) error {
 		_ = os.Remove(m.idleFile(name))
 		return nil
 	}
-	log, err := proxy.OpenLog(filepath.Join(LogDir(m.dir(name)), "keeper.log"))
+	log, err := proxy.OpenLog(filepath.Join(LogDir(m.Dir(name)), "keeper.log"))
 	if err != nil {
 		return err
 	}
@@ -103,10 +103,10 @@ func (m *Machines) Keep(name string, idle time.Duration, ever bool) error {
 	if err := WritePrivate(m.idleFile(name), []byte(idle.String()+"\n")); err != nil {
 		return err
 	}
-	return WritePrivate(filepath.Join(m.dir(name), "keeper.pid"), []byte(strconv.Itoa(pid)+"\n"))
+	return WritePrivate(filepath.Join(m.Dir(name), "keeper.pid"), []byte(strconv.Itoa(pid)+"\n"))
 }
 
-func (m *Machines) idleFile(name string) string { return filepath.Join(m.dir(name), "idle_stop") }
+func (m *Machines) idleFile(name string) string { return filepath.Join(m.Dir(name), "idle_stop") }
 
 // keepAgain starts the keeper of a VM that had one at its last start.
 func (m *Machines) keepAgain(name string) error {
@@ -122,7 +122,7 @@ func (m *Machines) keepAgain(name string) error {
 }
 
 func (m *Machines) stopKeeper(name string) {
-	path := filepath.Join(m.dir(name), "keeper.pid")
+	path := filepath.Join(m.Dir(name), "keeper.pid")
 	if pid, err := ReadPID(path); err == nil && pid != os.Getpid() && m.alive(pid) {
 		_ = daemon.Signal(pid, 15)
 	}
@@ -148,7 +148,7 @@ type Keeper struct {
 // stopped by the keeper after Idle with no lease and no request its
 // proxy let through, or stopped or started again by someone else.
 func (k *Keeper) Run(ctx context.Context) error {
-	m, dir := k.M, k.M.dir(k.Name)
+	m, dir := k.M, k.M.Dir(k.Name)
 	started, err := os.ReadFile(filepath.Join(dir, "started"))
 	if err != nil || !m.startedByUs(k.Name) {
 		return fmt.Errorf("the VM %s does not run as ateam started it", k.Name)

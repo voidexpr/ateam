@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -195,29 +196,32 @@ func (c *Config) mergeProfileVMs(p *ProfileConfig, blocks []hclProfileVM, label 
 // addProfileVMs adds the vm blocks of src to those of dst: a block of the
 // same name adds its lists to the one there.
 func addProfileVMs(dst, src []ProfileVM) []ProfileVM {
-	add := func(d *[]string, s []string) {
-		for _, entry := range s {
-			if !slices.Contains(*d, entry) {
-				*d = append(*d, entry)
-			}
-		}
-	}
 	for _, v := range src {
 		i := slices.IndexFunc(dst, func(d ProfileVM) bool { return d.Name == v.Name })
 		if i < 0 {
 			dst = append(dst, ProfileVM{Name: v.Name})
 			i = len(dst) - 1
 		}
-		merged := ProfileVM{Name: v.Name}
-		add(&merged.Mounts, dst[i].Mounts)
-		add(&merged.Mounts, v.Mounts)
-		add(&merged.Domains, dst[i].Domains)
-		add(&merged.Domains, v.Domains)
-		add(&merged.DenyDomains, dst[i].DenyDomains)
-		add(&merged.DenyDomains, v.DenyDomains)
-		dst[i] = merged
+		dst[i] = ProfileVM{
+			Name:        v.Name,
+			Mounts:      union(dst[i].Mounts, v.Mounts),
+			Domains:     union(dst[i].Domains, v.Domains),
+			DenyDomains: union(dst[i].DenyDomains, v.DenyDomains),
+		}
 	}
 	return dst
+}
+
+// union is the entries of a then those of b, each once, in a list of its
+// own.
+func union(a, b []string) []string {
+	var out []string
+	for _, entry := range slices.Concat(a, b) {
+		if !slices.Contains(out, entry) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // vmNameRE is a `vm` block's name: it is part of a VM's name, which is
@@ -250,13 +254,7 @@ func (c *Config) validateVMs() error {
 			src, _ := c.Source("vm." + name + "." + attr)
 			return c.Where(src, display.TildeHome)
 		}
-		for _, attr := range slices.Sorted(func(yield func(string) bool) {
-			for a := range vc.gone {
-				if !yield(a) {
-					return
-				}
-			}
-		}) {
+		for _, attr := range slices.Sorted(maps.Keys(vc.gone)) {
 			return fmt.Errorf("vm %q: %s (%s) is no longer read: %s (CONFIG.md, \"VMs\")", name, attr, vc.gone[attr], vmGone[attr])
 		}
 		switch {
@@ -279,12 +277,7 @@ func (c *Config) validateVMs() error {
 }
 
 func (c *Config) vmNames() []string {
-	names := make([]string, 0, len(c.VMs))
-	for n := range c.VMs {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
+	return slices.Sorted(maps.Keys(c.VMs))
 }
 
 // validateProfileVMs checks the vm blocks of a composed profile: each
@@ -311,27 +304,23 @@ func (c *Config) validateProfileVMs(p *ProfileConfig) error {
 	return nil
 }
 
-// LaunchVM is the VM a profile gives a launch: its definition, with the
+// LaunchVMs returns the VMs a composed profile gives a launch, in the
+// order its vm blocks were written: each its definition, with the
 // profile's mounts and hosts on top of the definition's.
-type LaunchVM struct {
-	VMConfig
-}
-
-// LaunchVMs returns the VMs of a composed profile, in the order its vm
-// blocks were written.
-func (c *Config) LaunchVMs(p *ProfileConfig) ([]LaunchVM, error) {
+func (c *Config) LaunchVMs(p *ProfileConfig) ([]VMConfig, error) {
 	if err := c.validateProfileVMs(p); err != nil {
 		return nil, err
 	}
-	out := make([]LaunchVM, 0, len(p.VMs))
+	out := make([]VMConfig, 0, len(p.VMs))
 	for _, v := range p.VMs {
 		def := c.VMs[v.Name]
-		both := addProfileVMs([]ProfileVM{{Name: v.Name, Mounts: def.Mounts, Domains: def.Domains, DenyDomains: def.DenyDomains}}, []ProfileVM{v})[0]
-		def.Mounts, def.Domains, def.DenyDomains = both.Mounts, both.Domains, both.DenyDomains
+		def.Mounts = union(def.Mounts, v.Mounts)
+		def.Domains = union(def.Domains, v.Domains)
+		def.DenyDomains = union(def.DenyDomains, v.DenyDomains)
 		if def.Driver == "" {
 			def.Driver = VMDefaultDriver
 		}
-		out = append(out, LaunchVM{VMConfig: def})
+		out = append(out, def)
 	}
 	return out, nil
 }

@@ -72,12 +72,20 @@ type Running struct {
 	DockerConfig string
 }
 
-func (m *Machines) dir(name string) string { return filepath.Join(m.State, name) }
+// Dir is ateam's folder for a VM.
+func (m *Machines) Dir(name string) string { return filepath.Join(m.State, name) }
 
-// Create returns the VM of spec as it is, made as a clone when it does
-// not exist, and not started.
-func (m *Machines) Create(ctx context.Context, spec UpSpec) (Instance, bool, error) {
-	return m.ensure(ctx, spec)
+// DockerConfig is the Docker client config folder ateam writes for a VM.
+func (m *Machines) DockerConfig(name string) string { return filepath.Join(m.Dir(name), "docker") }
+
+// startedFile records the host process a VM was started confined on.
+func (m *Machines) startedFile(name string) string { return filepath.Join(m.Dir(name), "started") }
+
+// stopProxy ends the proxy of a VM, when one runs.
+func (m *Machines) stopProxy(name string) {
+	if pid, err := ReadPID(filepath.Join(m.Dir(name), "proxy.pid")); err == nil {
+		StopProxy(pid)
+	}
 }
 
 // Up returns the VM of spec running, cloned when it does not exist and
@@ -85,7 +93,7 @@ func (m *Machines) Create(ctx context.Context, spec UpSpec) (Instance, bool, err
 // spec.Open. A confined VM that cannot be shown to be confined is stopped
 // and an error returned: it never runs with more network than asked.
 func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
-	inst, created, err := m.ensure(ctx, spec.UpSpec)
+	inst, created, err := m.Create(ctx, spec.UpSpec)
 	if err != nil {
 		return Running{}, err
 	}
@@ -100,14 +108,14 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 		if _, err := m.Driver.Start(ctx, inst, nil); err != nil {
 			return Running{}, err
 		}
-		_ = os.Remove(filepath.Join(m.dir(inst.Name), "started"))
+		_ = os.Remove(m.startedFile(inst.Name))
 		run.Instance, err = m.found(ctx, inst.Name)
 		return run, err
 	}
 	if err := m.Driver.CanHold(inst); err != nil {
 		return Running{}, err
 	}
-	run.Confined, run.DockerConfig = true, filepath.Join(m.dir(inst.Name), "docker")
+	run.Confined, run.DockerConfig = true, m.DockerConfig(inst.Name)
 	if inst.Running() {
 		return run, m.reuse(inst, spec)
 	}
@@ -144,7 +152,7 @@ func (m *Machines) found(ctx context.Context, name string) (Instance, error) {
 // started confined: what its pid file names now is what it named then.
 // A VM started another way (the driver's own command) runs unconfined.
 func (m *Machines) startedByUs(name string) bool {
-	then, err := os.ReadFile(filepath.Join(m.dir(name), "started"))
+	then, err := os.ReadFile(m.startedFile(name))
 	if err != nil || len(bytes.TrimSpace(then)) == 0 {
 		return false
 	}
@@ -156,7 +164,7 @@ func (m *Machines) startedByUs(name string) bool {
 // proxy alive, and gives it the hosts of spec when it names some: the
 // proxy reads its policy file again by itself.
 func (m *Machines) reuse(inst Instance, spec RunSpec) error {
-	dir := m.dir(inst.Name)
+	dir := m.Dir(inst.Name)
 	if !m.startedByUs(inst.Name) {
 		return fmt.Errorf("the VM %s runs, and not as ateam started it: its network is not confined. Stop it (ateam vm stop %s) and start it again, or use --open", inst.Name, inst.Name)
 	}
@@ -179,7 +187,7 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 // the VM reach that proxy alone and tells it where its proxy is, then the
 // setup in the guest, then the check that it holds.
 func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
-	name, dir := inst.Name, m.dir(inst.Name)
+	name, dir := inst.Name, m.Dir(inst.Name)
 	listen, err := FreeLoopbackPort()
 	if err != nil {
 		return err
@@ -191,7 +199,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(dir, "started"))
+	_ = os.Remove(m.startedFile(name))
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
@@ -217,7 +225,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err != nil {
 		return fail(fmt.Errorf("the VM %s started and its host process cannot be named: %w", name, err))
 	}
-	if err := WritePrivate(filepath.Join(dir, "started"), pid); err != nil {
+	if err := WritePrivate(m.startedFile(name), pid); err != nil {
 		return fail(err)
 	}
 	transparent, err := m.setupTransparent(ctx, name, guestURL)
@@ -442,7 +450,7 @@ func pingDocker(ctx context.Context, socket string) error {
 // it starts, so a Makefile or a Dockerfile needs no change. The user's
 // plugins (buildx) are linked in.
 func (m *Machines) writeDockerConfig(name, guestURL string, transparent bool) error {
-	dir := filepath.Join(m.dir(name), "docker")
+	dir := m.DockerConfig(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -539,11 +547,9 @@ func (m *Machines) Stop(ctx context.Context, name string) error {
 	if inst.Status != "Stopped" {
 		err = m.Driver.Stop(ctx, name)
 	}
-	if pid, perr := ReadPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
-		_ = daemon.Signal(pid, 15)
-	}
+	m.stopProxy(name)
 	m.stopKeeper(name)
-	_ = os.Remove(filepath.Join(m.dir(name), "started"))
+	_ = os.Remove(m.startedFile(name))
 	return err
 }
 
@@ -558,14 +564,12 @@ func (m *Machines) SetMounts(ctx context.Context, name string, mounts []Mount) e
 
 // Remove removes a VM, its disk and what ateam kept for it.
 func (m *Machines) Remove(ctx context.Context, name string) error {
-	if pid, perr := ReadPID(filepath.Join(m.dir(name), "proxy.pid")); perr == nil && daemon.Alive(pid) {
-		_ = daemon.Signal(pid, 15)
-	}
+	m.stopProxy(name)
 	m.stopKeeper(name)
 	if err := m.Driver.Delete(ctx, name); err != nil {
 		return err
 	}
-	return os.RemoveAll(m.dir(name))
+	return os.RemoveAll(m.Dir(name))
 }
 
 // ReadPID reads a file that holds a process's number.

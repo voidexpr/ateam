@@ -111,7 +111,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		return fail(err)
 	}
 	v := &launchVM{machines: machines, block: def.Name, name: launchVMName(workDir, def.Name),
-		image: vmImage(def.VMConfig), cloneImage: def.CloneImage, docker: def.ExportDockerSocket}
+		image: vmImage(def), cloneImage: def.CloneImage, docker: def.ExportDockerSocket}
 	if err := vm.CheckName(v.name); err != nil {
 		return fail(err)
 	}
@@ -119,22 +119,17 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		return fail(err)
 	}
 	home, _ := os.UserHomeDir()
-	for _, entry := range def.Mounts {
-		path, writable := strings.CutSuffix(entry, ":w")
+	inWorkDir := func(path string) (string, error) {
 		switch {
 		case path == "." || path == "./":
-			path = workDir
+			return workDir, nil
 		case strings.HasPrefix(path, "./"):
-			path = filepath.Join(workDir, path)
-		default:
-			if path, err = sandboxpolicy.ExpandPath(path, home); err != nil {
-				return fail(fmt.Errorf("mount %q: %w", entry, err))
-			}
+			return filepath.Join(workDir, path), nil
 		}
-		if writable {
-			path += ":w"
-		}
-		mount, err := vm.ParseMount(path)
+		return sandboxpolicy.ExpandPath(path, home)
+	}
+	for _, entry := range def.Mounts {
+		mount, err := parseVMMount(entry, inWorkDir)
 		if err != nil {
 			return fail(err)
 		}
@@ -149,8 +144,23 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 	return v, nil
 }
 
+// parseVMMount reads a mount as it is written, "PATH" or "PATH:w", its
+// path made absolute by resolve.
+func parseVMMount(entry string, resolve func(string) (string, error)) (vm.Mount, error) {
+	path, writable := strings.CutSuffix(entry, ":w")
+	path, err := resolve(path)
+	if err != nil {
+		return vm.Mount{}, fmt.Errorf("mount %q: %w", entry, err)
+	}
+	if writable {
+		path += ":w"
+	}
+	return vm.ParseMount(path)
+}
+
+func (v *launchVM) dir() string          { return v.machines.Dir(v.name) }
 func (v *launchVM) dockerSocket() string { return v.machines.Driver.DockerSocket(v.name) }
-func (v *launchVM) dockerConfig() string { return filepath.Join(v.machines.State, v.name, "docker") }
+func (v *launchVM) dockerConfig() string { return v.machines.DockerConfig(v.name) }
 func (v *launchVM) source() string       { return "vm " + v.block }
 
 func (v *launchVM) goos() string {
@@ -195,7 +205,7 @@ func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolic
 // logFile is the log of the VM's proxy, and logSize how long it is now:
 // what a launch reads after its command to say what the VM was refused.
 func (v *launchVM) logFile() string {
-	return filepath.Join(vm.LogDir(filepath.Join(v.machines.State, v.name)), "network.jsonl")
+	return filepath.Join(vm.LogDir(v.dir()), "network.jsonl")
 }
 
 func (v *launchVM) logSize() int64 {
@@ -210,17 +220,13 @@ func (v *launchVM) logSize() int64 {
 
 // mountsFile records what a VM was made to see of this machine.
 func (v *launchVM) mountsFile() string {
-	return filepath.Join(v.machines.State, v.name, "mounts")
+	return filepath.Join(v.dir(), "mounts")
 }
 
 func (v *launchVM) mountsText() string {
 	var lines []string
 	for _, m := range v.mounts {
-		line := m.Path
-		if m.Writable {
-			line += ":w"
-		}
-		lines = append(lines, line)
+		lines = append(lines, m.String())
 	}
 	slices.Sort(lines)
 	return strings.Join(lines, "\n") + "\n"
@@ -248,15 +254,14 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		_, err := v.syncMounts(ctx)
 		return err
 	}
-	say := func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) }
 	image := v.cloneImage
 	if image == "" {
 		var err error
-		if image, err = v.machines.BuildImage(ctx, v.image, false, say); err != nil {
+		if image, err = v.machines.BuildImage(ctx, v.image, false, sayAteam); err != nil {
 			return err
 		}
 	}
-	say(fmt.Sprintf("VM %s: cloning the image %s", v.name, image))
+	sayAteam(fmt.Sprintf("VM %s: cloning the image %s", v.name, image))
 	if _, _, err := v.machines.Create(ctx, vm.UpSpec{Name: v.name, From: image, Mounts: v.mounts}); err != nil {
 		return err
 	}
@@ -271,8 +276,8 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 
 // imageFile records the image a VM was cloned from, and staleFile the
 // image the user was last told the VM is not a clone of.
-func (v *launchVM) imageFile() string { return filepath.Join(v.machines.State, v.name, "image") }
-func (v *launchVM) staleFile() string { return filepath.Join(v.machines.State, v.name, "image-told") }
+func (v *launchVM) imageFile() string { return filepath.Join(v.dir(), "image") }
+func (v *launchVM) staleFile() string { return filepath.Join(v.dir(), "image-told") }
 
 // sayStale says, once for each new image, that the VM is a clone of
 // another image than its block's now: the VM is kept, with what was

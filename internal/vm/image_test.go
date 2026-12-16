@@ -65,7 +65,7 @@ func TestBuildImage(t *testing.T) {
 	if len(fake.holds) != 1 || !fake.holds[0].Build {
 		t.Errorf("the start of a build is not said to be one: %+v", fake.holds)
 	}
-	if policy, _ := os.ReadFile(m.dir(name) + "/policy"); !strings.HasSuffix(string(policy), "archive.ubuntu.com\ndownload.docker.com\n") {
+	if policy, _ := os.ReadFile(m.Dir(name) + "/policy"); !strings.HasSuffix(string(policy), "archive.ubuntu.com\ndownload.docker.com\n") {
 		t.Errorf("policy of the build: %q", policy)
 	}
 	if len(said) == 0 {

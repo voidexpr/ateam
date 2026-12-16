@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ateam/internal/vmproxy/proxy"
 	"github.com/ateam/internal/vmproxy/redact"
@@ -111,6 +112,10 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 	files.URL = "http://" + ProxyUser + ":" + password + "@" + spec.Listen
 	return files, nil
 }
+
+// SOCKSURL is a proxy's URL as a SOCKS client names it, from its HTTP
+// one: the same port takes both, and the proxy resolves the name.
+func SOCKSURL(httpURL string) string { return "socks5h" + strings.TrimPrefix(httpURL, "http") }
 
 // LogDir is where the proxy of the VM kept in dir writes its logs: a
 // folder of their own, the one folder the proxy's child reads and writes.

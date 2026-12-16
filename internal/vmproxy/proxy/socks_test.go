@@ -234,3 +234,29 @@ func TestNameToInternalAddress(t *testing.T) {
 		t.Errorf("the refusal's reason: %q", why)
 	}
 }
+
+// An accepted connection keeps its half-close: the HTTP server closes the writing side after an
+// answer that ends the connection (a 407), then waits for the client to read it. A connection
+// closed whole there may reset before the client has the answer.
+func TestSOCKSListenerHalfClose(t *testing.T) {
+	t.Parallel()
+	s := testServer(t, Config{}, "")
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	client, err := new(net.Dialer).DialContext(t.Context(), "tcp", ln.Addr().String())
+	must(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	accepted, err := s.conns.track(s.withSOCKS(ln)).Accept()
+	must(t, err)
+	t.Cleanup(func() { _ = accepted.Close() })
+	_ = accepted.SetDeadline(time.Now().Add(20 * time.Second))
+
+	closeWrite(accepted)
+	_, err = io.WriteString(client, "GET")
+	must(t, err)
+	b := make([]byte, 3)
+	if _, err := io.ReadFull(accepted, b); err != nil || string(b) != "GET" {
+		t.Errorf("reading after the writing side closed: %q, %v", b, err)
+	}
+}

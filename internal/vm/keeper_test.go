@@ -91,7 +91,7 @@ func TestKeeperAndLeases(t *testing.T) {
 // A request the proxy let through is a use; one it blocked is not.
 func TestKeeperAndRequests(t *testing.T) {
 	m, fake, _ := keptVM(t)
-	log := filepath.Join(LogDir(m.dir("build")), "network.jsonl")
+	log := filepath.Join(LogDir(m.Dir("build")), "network.jsonl")
 	add := func(line string) {
 		f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -149,7 +149,7 @@ func TestKeep(t *testing.T) {
 	if err := m.Stop(t.Context(), "build"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(m.dir("build"), "keeper.pid")); err == nil {
+	if _, err := os.Stat(filepath.Join(m.Dir("build"), "keeper.pid")); err == nil {
 		t.Error("the keeper's record outlives the VM's stop")
 	}
 	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err != nil {

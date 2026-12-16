@@ -27,8 +27,9 @@ session has no VM, and nothing below holds.
 - **Folders:** only the folders its profile mounts, at the same path as
   on this machine. When the working folder is mounted, a command starts
   in it. Otherwise it starts in the VM's home, and files must be passed
-  another way (for example on the command's input:
-  `ateam-vm-exec sh -c 'cat > /tmp/in.txt' < in.txt`).
+  another way. The command gets no input (`< file` and a pipe into
+  `ateam-vm-exec` pass nothing), so a small text file goes as an argument:
+  `ateam-vm-exec sh -c 'printf %s "$1" > /tmp/in.txt' sh "$(cat in.txt)"`.
 - **Network:** only the hosts its profile lists, through a proxy. A host
   that is not listed is refused (HTTP status 403 from the proxy, or a
   failed connection). Do not try to work around a refusal: tell the user

@@ -117,6 +117,16 @@ func (c *socksConn) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// CloseWrite closes the writing side of the connection underneath, or the connection when it has
+// none to close. The HTTP server needs it after an answer that ends the connection (a 407): it
+// then waits for the client to read the answer, where a whole close may reset the connection.
+func (c *socksConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
 // greet answers a SOCKS5 client up to its request, which it leaves in c.request as a CONNECT
 // request for the HTTP server. An error is a client that was answered no, or that isn't SOCKS5.
 func (c *socksConn) greet() error {

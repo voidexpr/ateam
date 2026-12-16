@@ -140,7 +140,7 @@ func vmMachines() (*vm.Machines, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &vm.Machines{Driver: vmDriver(self), State: filepath.Join(homeDirFlag(), "state", "vm"), Self: self}
+	m := &vm.Machines{Driver: vmDriver(self), State: vmStateRoot(), Self: self}
 	if home, err := os.UserHomeDir(); err == nil {
 		if plugins := filepath.Join(home, ".docker", "cli-plugins"); dirExists(plugins) {
 			m.UserDockerPlugins = plugins
@@ -188,67 +188,71 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	spec := vm.RunSpec{
+		Allow: vmUpDomains, Deny: vmUpDenied, Open: vmUpOpen,
+		SetHosts: cmd.Flags().Changed("domain") || cmd.Flags().Changed("deny-domain"),
+	}
+	if spec.Open && spec.SetHosts {
+		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
+	}
 	// A VM made by hand is named in full.
-	if byHand := vmUpImage != "" || vmUpFrom != "" || len(vmUpMounts) > 0; byHand {
+	if vmUpImage != "" || vmUpFrom != "" || len(vmUpMounts) > 0 {
 		if len(args) != 1 || vmAll {
 			return fmt.Errorf("--image, --from and --mount make one VM: name it")
 		}
-		return upVM(cmd, machines, args[0], true)
+		if spec.UpSpec, err = handMadeVM(cmd, machines, args[0]); err != nil {
+			return err
+		}
+		return upVM(cmd, machines, spec, true, true)
 	}
 	names, err := vmCommandTargets(cmd, machines, args)
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		if err := upVM(cmd, machines, name, len(names) == 1); err != nil {
+		spec.UpSpec = vm.UpSpec{Name: name}
+		if err := upVM(cmd, machines, spec, false, len(names) == 1); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// upVM has one VM running, and prints what reaches its Docker when
-// asked.
-func upVM(cmd *cobra.Command, machines *vm.Machines, name string, export bool) error {
-	var mounts []vm.Mount
+// handMadeVM is what --image, --from and --mount make the VM name of,
+// when it does not exist.
+func handMadeVM(cmd *cobra.Command, machines *vm.Machines, name string) (vm.UpSpec, error) {
+	spec := vm.UpSpec{Name: name, From: vmUpFrom}
 	for _, entry := range vmUpMounts {
-		path, writable := strings.CutSuffix(entry, ":w")
-		path = flagPath(path)
-		if writable {
-			path += ":w"
-		}
-		m, err := vm.ParseMount(path)
+		m, err := parseVMMount(entry, func(path string) (string, error) { return flagPath(path), nil })
 		if err != nil {
-			return err
+			return spec, err
 		}
-		mounts = append(mounts, m)
+		spec.Mounts = append(spec.Mounts, m)
 	}
-	setHosts := cmd.Flags().Changed("domain") || cmd.Flags().Changed("deny-domain")
-	if vmUpOpen && setHosts {
-		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
+	if vmUpImage == "" {
+		return spec, nil
 	}
-	if vmUpImage != "" {
-		if vmUpFrom != "" {
-			return fmt.Errorf("--image names a vm block and --from a VM: give one")
-		}
-		// The image is looked for, and built, only for a VM to make.
-		if _, found, err := machines.Find(cmd.Context(), name); err != nil {
-			return err
-		} else if !found {
-			if vmUpFrom, err = buildVMImage(cmd, machines, vmUpImage, false); err != nil {
-				return err
-			}
-		}
+	if vmUpFrom != "" {
+		return spec, fmt.Errorf("--image names a vm block and --from a VM: give one")
 	}
-	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", name)
-	run, err := machines.Up(cmd.Context(), vm.RunSpec{
-		UpSpec: vm.UpSpec{Name: name, From: vmUpFrom, Mounts: mounts},
-		Allow:  vmUpDomains, Deny: vmUpDenied, SetHosts: setHosts, Open: vmUpOpen,
-	})
+	// The image is looked for, and built, only for a VM to make.
+	_, found, err := machines.Find(cmd.Context(), name)
+	if err != nil || found {
+		return spec, err
+	}
+	spec.From, err = buildVMImage(cmd, machines, vmUpImage, false)
+	return spec, err
+}
+
+// upVM has one VM running, and prints what reaches its Docker when
+// asked. byHand says the flags that make a VM were given.
+func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, export bool) error {
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: cloning it if missing, starting it if stopped (a few seconds)...\n", spec.Name)
+	run, err := machines.Up(cmd.Context(), spec)
 	if err != nil {
 		return err
 	}
-	if !run.Created && (vmUpFrom != "" || vmUpImage != "" || len(mounts) > 0) {
+	if byHand && !run.Created {
 		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --image, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
 	}
 	if run.Confined {
@@ -289,8 +293,11 @@ func buildVMImage(cmd *cobra.Command, machines *vm.Machines, name string, again 
 		}
 		return def.CloneImage, nil
 	}
-	return machines.BuildImage(cmd.Context(), vmImage(def), again, func(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) })
+	return machines.BuildImage(cmd.Context(), vmImage(def), again, sayAteam)
 }
+
+// sayAteam says a line of ateam's own on standard error.
+func sayAteam(line string) { fmt.Fprintln(os.Stderr, "ateam: "+line) }
 
 var vmRebuildCmd = &cobra.Command{
 	Use:   "rebuild [BLOCK]",
@@ -525,6 +532,11 @@ A sandboxed session whose profile has a VM runs the same as
 		if !inst.Running() {
 			return fmt.Errorf("the VM %s is %s: start it first (ateam vm up %s; ateam-vm-up from a sandboxed session)", inst.Name, inst.Status, inst.Name)
 		}
+		// A lease while the command runs: a keeper does not stop the VM
+		// under a command that asks nothing of the network.
+		if err := machines.Lease(inst.Name, os.Getpid()); err != nil {
+			return err
+		}
 		dir, err := os.Getwd()
 		if err != nil {
 			return err
@@ -692,11 +704,9 @@ project), when it has one VM.
 	RunE: runVMLog,
 }
 
-// vmStateDir is where ateam keeps what it writes for a VM: its proxy's
-// config, policy and logs.
-func vmStateDir(name string) string {
-	return filepath.Join(homeDirFlag(), "state", "vm", name)
-}
+// vmStateRoot is where ateam keeps what it writes for the VMs, a folder a
+// VM: its proxy's config, policy and logs.
+func vmStateRoot() string { return filepath.Join(homeDirFlag(), "state", "vm") }
 
 func runVMLog(cmd *cobra.Command, args []string) error {
 	// A log's file is named as it is; else a VM, this folder's by default.
@@ -719,7 +729,7 @@ func runVMLog(cmd *cobra.Command, args []string) error {
 	}
 	path := args[0]
 	if filepath.Base(path) == path {
-		path = filepath.Join(vm.LogDir(vmStateDir(args[0])), "network.jsonl")
+		path = filepath.Join(vm.LogDir(filepath.Join(vmStateRoot(), args[0])), "network.jsonl")
 	}
 	f, err := os.Open(path)
 	if err != nil {

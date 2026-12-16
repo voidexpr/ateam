@@ -260,9 +260,10 @@ Differences from nono (the full table per operating system, with the network rul
 
 - A proxy is started with each sandboxed command and ends with it. fence holds the command to that proxy's port and runs no proxy of its own. The proxy decides by the profile's `domains` and `deny_domains` and logs every decision.
 - The command is told the proxy in its environment: `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, the same port for all three. The URL holds the proxy's user and password, made for that one command. A tool that ignores these variables reaches nothing; a tool that reads the address and drops the password gets a 407.
-- A host with no port is its ports 443 and 80. Another port is written: `example.com:8443`.
-- HTTP, HTTPS, and SOCKS5 for what is neither (`ALL_PROXY=socks5h://...`): the name is resolved by the proxy, and the port is written in `domains` (`git.example.org:22`). ssh does not read `ALL_PROXY` by itself: a recipe for it is future work.
-- An entry may be an address or a range of addresses (`10.0.0.5:5432`, `192.168.1.0/24`). A loopback, private or link-local address is reached only by an entry that is the address itself: a name that resolves to one is refused, listed or not, because whoever answers for the name could point it at this machine or its network. `localhost` is not an entry of the proxy's.
+- A host is its ports 443 and 80.
+- HTTP, HTTPS, and SOCKS5 (`ALL_PROXY=socks5h://...`): the name is resolved by the proxy.
+- **A sandboxed command reaches ports 443 and 80 only, by HTTP or by SOCKS.** A profile's `domains` do not take `HOST:PORT` or an address yet (only `localhost:PORT`): the entry is refused when the launch is planned. So SOCKS does not yet open ssh or a database for a sandboxed command. A VM's `domains` (its `vm` block) do take them.
+- A name that resolves to a loopback, private or link-local address is refused by the proxy, listed or not: whoever answers for the name could point it at this machine or its network. In a VM's `domains` such an address is reached by an entry that is the address itself (`10.0.0.5:5432`, `192.168.1.0/24`).
 - A command with no `domains` has no proxy of ateam's and no network: fence's own proxies run and refuse everything. `domains = ["*"]` is left to fence's own proxies too, with every host open and no log.
 - The `localhost` entries are fence's, as before.
 

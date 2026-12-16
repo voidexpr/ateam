@@ -53,7 +53,7 @@ type sandboxProxy struct {
 // loopback is not the proxy's to carry.
 func (p *sandboxProxy) env(addr string) []string {
 	http := p.url[:strings.LastIndex(p.url, "@")+1] + addr
-	socks := "socks5h" + strings.TrimPrefix(http, "http")
+	socks := vm.SOCKSURL(http)
 	const local = "localhost,127.0.0.1,::1"
 	return []string{
 		"HTTP_PROXY=" + http, "HTTPS_PROXY=" + http, "http_proxy=" + http, "https_proxy=" + http,
@@ -81,10 +81,12 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, workDir string) (
 		fmt.Fprintf(os.Stderr, "ateam: the network of this command is decided by fence's own proxy, and not logged: %v\n", err)
 		return nil, nil
 	}
-	machines, err := vmMachines()
+	// A proxy is a run of this executable: it needs nothing else of the VMs.
+	self, err := ownExecutable()
 	if err != nil {
 		return nil, err
 	}
+	machines := &vm.Machines{Self: self}
 	name := sandboxProxyName(workDir)
 	if err := vm.CheckName(name); err != nil {
 		return nil, err

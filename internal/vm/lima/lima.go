@@ -93,14 +93,23 @@ func (l *Driver) call(ctx context.Context, c limaCall) ([]byte, error) {
 	return runLimactl(ctx, l.Home, c)
 }
 
+// limactlPath finds limactl.
+func limactlPath() (string, error) {
+	path, err := exec.LookPath("limactl")
+	if err != nil {
+		return "", errors.New("limactl is not installed: the VMs of ateam run on Lima (https://lima-vm.io, `brew install lima`)")
+	}
+	return path, nil
+}
+
 // runLimactl runs limactl with home as its Lima home and returns what it
 // wrote to its output. What it writes to its error output (its progress)
 // goes to out, and to the error when it fails.
 func runLimactl(ctx context.Context, home string, c limaCall) ([]byte, error) {
 	args, out := c.args, c.out
-	path, err := exec.LookPath("limactl")
+	path, err := limactlPath()
 	if err != nil {
-		return nil, errors.New("limactl is not installed: the VMs of ateam run on Lima (https://lima-vm.io, `brew install lima`)")
+		return nil, err
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
@@ -132,7 +141,7 @@ func runLimactl(ctx context.Context, home string, c limaCall) ([]byte, error) {
 // one too old, or a Lima home too deep for the sockets Lima puts in a
 // VM's folder (name is the longest VM name to fit, "" for none yet).
 func (l *Driver) Check(ctx context.Context, name string) error {
-	if got := len(filepath.Join(l.Home, name, longestSocket)); got >= socketPathMax {
+	if got := len(filepath.Join(l.dir(name), longestSocket)); got >= socketPathMax {
 		return fmt.Errorf("the Lima home %s is too deep for a VM named %q: its sockets would have paths of %d bytes, and a socket path holds %d", l.Home, name, got, socketPathMax-1)
 	}
 	out, err := l.exec(ctx, nil, "--version")
@@ -232,7 +241,7 @@ func (l *Driver) Clone(ctx context.Context, from, to string, mounts []vm.Mount) 
 	}
 	// Lima (2.2.1, 2.3.1) leaves a clone's socket folder with no
 	// permission at all, and its Docker socket forward then fails.
-	if err := os.Chmod(filepath.Join(l.Home, to, "sock"), 0o750); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Chmod(filepath.Join(l.dir(to), "sock"), 0o750); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return l.edit(ctx, to, fmt.Sprintf(".ssh.localPort = %d", sshPort))
@@ -311,20 +320,23 @@ func (l *Driver) SetMounts(ctx context.Context, name string, mounts []vm.Mount) 
 	return err
 }
 
-// replaceInConfig replaces old by new in the config file of a stopped
-// VM, which must hold it: for a value that must not be written on a
-// command line.
-func (l *Driver) replaceInConfig(name, old, new string) error {
+// replaceInConfig replaces, in the config file of a stopped VM, each old
+// by the new that follows it; the file must hold every old. For values
+// that must not be written on a command line.
+func (l *Driver) replaceInConfig(name string, oldNew ...string) error {
 	path := filepath.Join(l.dir(name), "lima.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	if !bytes.Contains(data, []byte(old)) {
-		return fmt.Errorf("%s does not hold what limactl was told to write in it", path)
+	for i := 0; i < len(oldNew); i += 2 {
+		if !bytes.Contains(data, []byte(oldNew[i])) {
+			return fmt.Errorf("%s does not hold what limactl was told to write in it", path)
+		}
+		data = bytes.ReplaceAll(data, []byte(oldNew[i]), []byte(oldNew[i+1]))
 	}
 	tmp := path + ".ateam"
-	if err := os.WriteFile(tmp, bytes.ReplaceAll(data, []byte(old), []byte(new)), 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -342,9 +354,9 @@ func (l *Driver) Exec(ctx context.Context, name string, stdin io.Reader, command
 // command in the folder limactl itself runs in when the VM has it, and in
 // the user's home otherwise.
 func (l *Driver) Command(name, dir string, argv ...string) (*exec.Cmd, error) {
-	path, err := exec.LookPath("limactl")
+	path, err := limactlPath()
 	if err != nil {
-		return nil, errors.New("limactl is not installed: the VMs of ateam run on Lima (https://lima-vm.io, `brew install lima`)")
+		return nil, err
 	}
 	cmd := exec.Command(path, shellArgs(name, argv)...)
 	cmd.Env = append(os.Environ(), "LIMA_HOME="+l.Home)
@@ -384,5 +396,5 @@ func (l *Driver) Delete(ctx context.Context, name string) error {
 // DockerSocket is where the Docker daemon of a VM is reached on this
 // machine: Lima forwards the VM's /var/run/docker.sock there.
 func (l *Driver) DockerSocket(name string) string {
-	return filepath.Join(l.Home, name, "sock", "docker.sock")
+	return filepath.Join(l.dir(name), "sock", "docker.sock")
 }
