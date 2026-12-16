@@ -31,8 +31,9 @@ Built, run for real on macOS only:
 
 - **Single ports of localhost on macOS under ateam-fence**: a host no
   longer opens localhost; `localhost:PORT` and `listen` open that port
-  alone. Needs fence 454ed4e, which must be pushed and pinned before the
-  change to ateam is committed.
+  alone (26c6ed7).
+- **`config_dir` followed by the agent profiles** (42e807f) and **`@ current`
+  with flags for an outside command** (f011fcb).
 
 Built, and not run for real:
 
@@ -59,7 +60,8 @@ Not built, in no agreed order but the first:
 | ssh through the proxy (I3, item g) | put off. The proxy side works (`github.com:22` in `domains`); missing: a small command of ateam's as `ProxyCommand` |
 | `.ateam` protected from a VM that mounts the project (I1) | put off: the important state has to leave that folder first. Accepted and documented |
 | Plain "proxy" names in the code in place of "devvm" | planned: `plans/feature_vm_impl_plan.md`, "Later cleanup" |
-| Tests on a random localhost port, on macOS | `plans/feature_sandbox_tests_random_port.md` |
+| **The ways out an allowed host leaves** (registries, Google's storage, GitHub): finer filtering in the proxy, by package manager | listed and planned: `plans/feature_egress_escape_hatches.md`. Until then, more of the coding and testing moves to VMs (owner, 2026-12-16) |
+| Tests on a random localhost port, on macOS | not planned: a VM, or the tests alone with localhost. What macOS allows, and why the proxy cannot help: `plans/feature_sandbox_tests_random_port.md` |
 | Faster, more flexible VMs: folders shared read-only, a maintenance VM, overlay disks on Linux (item d) | not started |
 | Secrets put in by the proxy | last, by the owner's order |
 | The files of Lima's host processes (open issue 1) | not done, on purpose |

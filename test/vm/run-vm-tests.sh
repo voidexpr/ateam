@@ -13,6 +13,8 @@
 #   2. the VM reaches nothing without its proxy
 #   3. a container, told no proxy, reaches a host of the VM's domains,
 #      and no other (transparent mode)
+#      (and `docker build` pulls its base image: the token of the pull is
+#      asked for from inside the sandbox)
 #   4. a container sees the launch's folder, mounted
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
 #   6. a place's command starts it again by itself
@@ -43,6 +45,10 @@ vm "docker" {
   mounts    = ["./:w"]
 }
 profile "vmtest-idle" {
+}
+# What a Go project adds, for the build of test/Dockerfile.dind.
+profile "vmtest-go" {
+  vm "docker" { domains = ["storage.googleapis.com"] }
 }
 HCL
 export LIMA_HOME="$HOME/.ateam/lima"
@@ -95,6 +101,16 @@ case "$out" in *"other 200"*) fail "a host on no list was reached" "$out" ;; *) 
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm curlimages/curl sh -c "env | grep -i _proxy= || echo told-no-proxy"' 2>&1)
 case "$out" in *told-no-proxy*) pass "the container was told no proxy: transparent mode carried it" ;; *) fail "the container was told a proxy (an image from before transparent mode?)" "$out" ;; esac
+
+echo "===== 3b. docker build, whose base image is pulled from Docker Hub"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'printf "FROM alpine:3.20\nRUN echo built-in-the-vm\n" | docker build --no-cache --pull --progress plain -t ateam-vmtest-build - && echo "build ok"' 2>&1)
+case "$out" in *"build ok"*) pass "an image is built" ;; *) fail "docker build" "$out" ;; esac
+
+echo "===== 3c. a real build: test/Dockerfile.dind (apk, npm, Go modules), with the VM's own hosts and the one a Go project adds"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION --read "$ROOT" -- sh -c "docker build --progress plain -t ateam-vmtest-dind -f '$ROOT/test/Dockerfile.dind' '$ROOT' && echo 'build ok'" 2>&1)
+case "$out" in *"build ok"*) pass "the image is built" ;; *) fail "the build of Dockerfile.dind" "$out" ;; esac
 
 echo "===== 4. a container sees the launch's folder"
 # shellcheck disable=SC2086

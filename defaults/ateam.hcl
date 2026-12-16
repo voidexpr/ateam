@@ -1608,7 +1608,7 @@ profile "capability/docker-host-danger" {
 //
 // The VM sees no folder of this machine here: enough for `docker build`
 // and `docker run` of an image, not for `docker run -v "$PWD":...`. Give
-// it folders and hosts in a profile of your own, whose block adds to
+// it folders and more hosts in a profile of your own, whose block adds to
 // this one's and to the definition's (`ateam vm log --blocked` names
 // the hosts a build was refused):
 //   profile "my-docker" {
@@ -1622,7 +1622,13 @@ profile "capability/docker-host-danger" {
 // in it (.git/hooks, .ateam): ISOLATION.md, "What a VM sees".
 // For a place:
 //   outside_commands = ["make test-docker @ current,my-docker"]
+//
+// auth.docker.io, for the command itself and not only for the VM: with
+// buildx, `docker build` asks Docker Hub for the token of a pull from where
+// it is typed. Another registry needs its token host in `domains` of the
+// profile, beside its hosts in the vm block.
 profile "capability/docker" {
+  domains = ["auth.docker.io"]
   vm "docker" {}
 }
 
@@ -1987,9 +1993,25 @@ vm "docker" {
     "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
     "download.docker.com",
   ]
-  // What a pull from Docker Hub reaches: the registry, the token of an
-  // anonymous pull, and where the layers are.
-  domains = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]
+  // What an ordinary `docker build` reaches. Another registry or host of
+  // yours: `domains` in the vm block of a profile, which adds to these. To
+  // hold the VM to fewer, redeclare this list.
+  domains = [
+    // Docker Hub: the registry, the token of an anonymous pull, the layers
+    "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com",
+    // packages of Alpine, Debian and Ubuntu
+    "cdn.alpinelinux.org", "dl-cdn.alpinelinux.org",
+    "deb.debian.org", "security.debian.org",
+    "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+    // npm, Python, Go, Rust. Not storage.googleapis.com, from which the Go
+    // proxy sends large modules: it serves everyone's buckets, a way out
+    // for data. A Go project that needs it adds it in its own profile:
+    //   vm "docker" { domains = ["storage.googleapis.com"] }
+    "registry.npmjs.org",
+    "pypi.org", "files.pythonhosted.org",
+    "proxy.golang.org", "sum.golang.org",
+    "index.crates.io", "static.crates.io",
+  ]
   create_template = <<-EOF
     minimumLimaVersion: 2.0.0
     base:

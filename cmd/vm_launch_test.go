@@ -55,7 +55,7 @@ func TestLaunchWithAVM(t *testing.T) {
 	}
 	// The hosts written for the VM, in its definition and in the
 	// profile's block: not the hosts of the launch's command.
-	if !slices.Contains(v.allow, "ghcr.io") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.Contains(v.allow, "example.com") || len(v.allow) != 4 {
+	if !slices.Contains(v.allow, "ghcr.io") || !slices.Contains(v.allow, "registry-1.docker.io") || slices.Contains(v.allow, "example.com") {
 		t.Errorf("hosts: %v", v.allow)
 	}
 	if !v.idleEver || v.idle.Minutes() != 30 {
@@ -139,8 +139,12 @@ func TestLaunchWithCapabilityDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := plan.vm
-	if v == nil || !v.docker || len(v.mounts) != 0 || v.idleEver || len(v.allow) != 3 {
+	if v == nil || !v.docker || len(v.mounts) != 0 || v.idleEver || !slices.Contains(v.allow, "cdn.alpinelinux.org") {
 		t.Fatalf("vm: %+v", v)
+	}
+	// buildx asks for the token of a pull from inside the sandbox.
+	if !slices.Equal(plan.policy.Domains, []string{"auth.docker.io"}) {
+		t.Errorf("the command reaches %v", plan.policy.Domains)
 	}
 	// A VM whose block exports no Docker socket gives the launch none.
 	v.docker = false

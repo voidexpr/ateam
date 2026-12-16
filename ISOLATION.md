@@ -117,7 +117,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `capability/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
-| `capability/docker` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. No folder of this machine is mounted, and the VM's network is held to the hosts written for the VM (Docker Hub's, by default), not to the profile's `domains`. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["./:w"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
+| `capability/docker` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. No folder of this machine is mounted, and the VM's network is held to the hosts written for the VM (by default Docker Hub's, and the package hosts of Alpine, Debian, Ubuntu, npm, Python, Go and Rust), not to the profile's `domains`. The command itself reaches `auth.docker.io`: `docker build` asks for the token of a pull from where it is typed. Another registry needs its token host in the profile's `domains`, and its hosts in the `vm` block. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["./:w"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
 | `capability/docker-host-danger` | Docker's command line, on the machine's own daemon: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), and a Docker config folder of the sandbox's own (`DOCKER_CONFIG`), so that `~/.docker/config.json` stays closed and buildx works. One host, `auth.docker.io`. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,capability/docker-host-danger"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
@@ -507,6 +507,29 @@ Limits:
 - `codex-tmux` is not affected: it runs on the host, with a socket of its own that it names itself.
 - Checked with stand-in files at those places (`make test-sandbox`, suite `multiplexers`), not with a running tmux, Herdr or Rex.
 
+### What an allowed host still lets out
+
+**A list of hosts stops accidents, and code that calls a server of its own. It does not stop code that sends data to an account of its author on a host you allowed.** ateam's proxy sees the host of a connection, not the path or the account: the rest is encrypted.
+
+Hosts the built-in profiles open, where anyone with an account can upload:
+
+| Host | Opened by | Why it is open | What it also allows |
+|---|---|---|---|
+| `storage.googleapis.com` | `dev/go`. Not the VM of `capability/docker`: a Go project adds it with `vm "docker" { domains = ["storage.googleapis.com"] }` | Go downloads large modules from it | An upload to anyone's Google Cloud bucket |
+| `registry.npmjs.org`, `crates.io`, `jsr.io` | `dev/node`, `dev/rust`, `dev/deno`; npm also in the VM | Packages | Publishing a package, with the attacker's token |
+| `registry-1.docker.io` | the VM of `capability/docker` | Images | Pushing an image |
+| `github.com` and its subdomains | `dev/github`, and what uses it (`dev/go`) | Clones, releases | Pushing to a repository, a gist or an issue |
+| The agent's API, `claude.ai`, `chatgpt.com` | `agent/claude`, `agent/codex` | The agent | Calls with another account's key |
+| `http-intake.logs.us5.datadoghq.com` | `agent/claude` | Claude's telemetry | Logs sent to another Datadog customer |
+
+What helps today:
+
+- **Give less to read.** What a command cannot read, it cannot send. Use `sandbox/BACKEND/project`, which closes the home, rather than `open`.
+- **Run code and tests in a VM** (`capability/docker`, `ateam-vm-exec`). It holds no login and no home of yours: only the folders you mount, and what is sent to it (a `docker build` sends its folder). The VM has ways out too. There is less in it to take.
+- **Leave out what a project does not use.** `deny_domains` closes a host a profile opens.
+
+Finer filtering (downloads only, by package manager) is planned: `plans/feature_egress_escape_hatches.md`.
+
 ### Limits
 
 - ateam-fence on Linux is experimental (checked by the probes on a desktop as a plain user and in a Debian container, 2026-11-23; an interactive shell only through a pseudo-terminal in the container; not yet with an agent run):
@@ -519,7 +542,7 @@ Limits:
 - macOS only. On Linux nono refuses a deny inside a grant; the launch is refused until ateam lists the home around the excluded paths.
 - The read-only rules use a nono profile key (`unsafe_macos_seatbelt_rules`) that nono's profile guide does not document.
 - Same kernel as the host: a process sandbox, not a container or a VM.
-- Network rules name hosts, not methods or paths. An allowed host is reachable for anything.
+- Network rules name hosts, not methods or paths. An allowed host is reachable for anything: see [What an allowed host still lets out](#what-an-allowed-host-still-lets-out).
 - Secrets are not brokered: a token the agent needs is in its environment or its config directory.
 
 ## Separate config directory for the coding agent

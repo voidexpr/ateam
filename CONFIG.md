@@ -716,7 +716,7 @@ vm "docker" {
 
 #### A VM in a profile
 
-A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` block defined as above. The built-in `capability/docker` is `vm "docker" {}` and nothing else.
+A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` block defined as above. The built-in `capability/docker` is `vm "docker" {}` and `domains = ["auth.docker.io"]`, which `docker build` asks for the token of a pull.
 
 | Attribute of the profile's block | Meaning |
 |---|---|

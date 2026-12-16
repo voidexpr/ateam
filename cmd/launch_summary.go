@@ -261,7 +261,17 @@ func (p *launchPlan) summarizeVM(s summaryWriter) {
 	}
 	s.row("docker", docker, "")
 	s.rows("mounts", values(mounts), summaryWrites, "folders", "nothing of this machine")
-	s.rows("reach", values(v.allow), summaryWrites, "hosts", "nothing")
+	// The hosts of the vm block apart from those the profiles add: the
+	// first are many and may be counted, the second are always worth a look.
+	var reach []sourced
+	for _, host := range v.allow {
+		source := "profile"
+		if slices.Contains(p.cfg.VMs[v.block].Domains, host) {
+			source = fmt.Sprintf("vm %q", v.block)
+		}
+		reach = append(reach, sourced{host, source})
+	}
+	s.rows("reach", reach, summaryWrites, "hosts", "nothing")
 	s.rows("deny", values(v.deny), summaryWrites, "hosts", "nothing")
 	idle := "never"
 	if v.idleEver {
