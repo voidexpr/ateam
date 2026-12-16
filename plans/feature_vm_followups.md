@@ -10,6 +10,60 @@ issues, and the design ideas discussed with the owner and not built.
   `plans/feature_vm_docker_capability.md`.
 - Where the code is: DEV.md, "VMs: where the pieces are".
 
+## Status, 2026-12-16: read this first
+
+**This section says what is built and what is not.** The sections below
+keep the discussions and the decisions as they were written; where they
+say "not built", "today" or "open", this section wins.
+
+Built, and run for real on macOS and on Linux (`meerdog`):
+
+| What | Commit | Where it is described |
+|---|---|---|
+| The VM design made simpler (I4): a `Driver` interface with Lima behind it, `create_template` or `clone_image`, one image a block, `vm "NAME" {}` in a profile, names optional, VMs kept running | 0dd1119, 782bc07 | CONFIG.md "VMs", COMMANDS.md "`ateam vm`" |
+| One proxy for the sandbox and for VMs, HTTP and SOCKS5 on one port (I2). Its code is ateam's own | 49ec2d9 | `VM_DOCKER_PROXY_DESIGN.md`, section 13 |
+| fence starts no proxy of its own when ateam's runs | 8035752, fence 33bd3e2 | the same |
+| A command in the VM: `ateam vm exec`, `ateam-vm-exec` from a session; a skill file that tells the agent (Claude Code, Codex) | b0e60dc | COMMANDS.md |
+| `ateam vm prune`; a port, an address or a range in a command's `domains` (ateam-fence); a deny covers every port | cc6f57e | CONFIG.md "Network rules" |
+| `profile show` and `--dry-run` by sections, `--launch`, `--full`; `chat --no-clipboard`; `capability/clipboard` (macOS; on Linux by the sandbox probes in a container) | eeaca86, a784541 | COMMANDS.md "`ateam profile`" |
+
+Built, run for real on macOS only:
+
+- **Single ports of localhost on macOS under ateam-fence**: a host no
+  longer opens localhost; `localhost:PORT` and `listen` open that port
+  alone. Needs fence 454ed4e, which must be pushed and pinned before the
+  change to ateam is committed.
+
+Built, and not run for real:
+
+- `clone_image`, `ateam vm rebuild`, and `ateam vm prune` beyond its
+  `--dry-run`: unit tests only.
+- Whether Codex reads the skill in `.agents/skills`.
+
+Limits of what is built:
+
+- One VM a launch. A profile with two `vm` blocks is refused; the
+  configuration already holds a list.
+- fence's own proxies still run for a command with no host (they refuse
+  everything) and for `domains = ["*"]` (every host, no log).
+- nono: names only in `domains`, all of localhost with any host.
+- On Linux a name found only in `/etc/hosts` is not reached through the
+  proxy.
+- The proxy cannot tell a SOCKS client why it was refused: the log does.
+
+Not built, in no agreed order but the first:
+
+| What | State |
+|---|---|
+| **Profiles for the owner's projects**, with Playwright (item f) | next; the owner is testing the minimon one |
+| ssh through the proxy (I3, item g) | put off. The proxy side works (`github.com:22` in `domains`); missing: a small command of ateam's as `ProxyCommand` |
+| `.ateam` protected from a VM that mounts the project (I1) | put off: the important state has to leave that folder first. Accepted and documented |
+| Plain "proxy" names in the code in place of "devvm" | planned: `plans/feature_vm_impl_plan.md`, "Later cleanup" |
+| Tests on a random localhost port, on macOS | `plans/feature_sandbox_tests_random_port.md` |
+| Faster, more flexible VMs: folders shared read-only, a maintenance VM, overlay disks on Linux (item d) | not started |
+| Secrets put in by the proxy | last, by the owner's order |
+| The files of Lima's host processes (open issue 1) | not done, on purpose |
+
 ## 0. Priorities and order (owner, 2026-12-11)
 
 **"What is next" is answered here.** A critical review of the same day
@@ -18,7 +72,7 @@ review goes against the plan" must be settled before the order below is
 taken as it is. Decided already from it: **SOCKS comes back**, in
 ateam's proxy.
 
-### Decided, to implement (not built)
+### Decided, to implement (built but for I1 and I3: see "Status")
 
 **How it is built: `plans/feature_vm_impl_plan.md`** (the steps, their
 order, what "done" is for each).
@@ -34,7 +88,7 @@ Decided and done as documentation only: what a VM opens again inside a
 mount (ISOLATION.md). Optional, not planned: `.ateam` outside the
 project behind a link; file rules around Lima with reverse-sshfs.
 
-### The simpler VM design (decided with the owner, 2026-12-14; not built)
+### The simpler VM design (decided 2026-12-14; built, 782bc07)
 
 The answer to "can the VM design be made simpler, as `container {}`
 was". It replaces ateam's own recipe language (`from`, `provision`, the
@@ -345,7 +399,7 @@ Run for real since the proxy takeover (44f2a3b, 1d9be60):
   build-all ..." --profile ../minimon_sandbox.hcl --model sonnet` in
   minimon: the agent ran, the VM was started for it, both CPUs built.
 
-## 1. State
+## 1. State (as of 2026-12-10: see "Status" above for today)
 
 **Goal 1, Docker for a launch through a Lima VM: built, and run for real
 on macOS and Linux.**
@@ -387,7 +441,15 @@ Done beside the VM work, same day:
   (f15beb7).
 - `ateam init` lowercases the name taken from the folder (38ed68d).
 
-## 2. Open issues
+## 2. Open issues (written 2026-12-10, marked 2026-12-16)
+
+Settled since: 2 (the password goes into the VM's config by a file
+write), 4 (a VM has its own list), 5 (changed mounts are applied), 6
+(names are optional; a launch says what was refused), 10 (snapd
+removed), 11 (a VM is kept unless its block sets `idle_stop`), 16
+(`export_docker_socket`), 17 (the template sets the disk), 18 (a way
+into the launch's VM in place of `limactl`). Still open: 1, 3, 7, 8, 9,
+12 to 15, 19 to 22.
 
 Safety:
 

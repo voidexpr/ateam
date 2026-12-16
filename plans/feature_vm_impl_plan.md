@@ -1,5 +1,24 @@
 # Implementation plan: the simpler VM design and one proxy
 
+**Done, 2026-12-16, but for ssh (I3) and the later cleanup of names.**
+Steps A1 (0dd1119), A2 to A5 (782bc07), A6 and B1, B3 (49ec2d9), B2
+(8035752), D (b0e60dc) are built and pass on macOS and Linux. What is
+left, and the limits of what is built, are in
+`plans/feature_vm_followups.md`, "Status". Where the build left this
+plan:
+
+- One VM a launch, not several.
+- `vm build` and `vm prune` went; `vm prune` came back for the images
+  nothing uses, because two folders may define one block differently.
+- SOCKS is in the proxy itself, on the HTTP port: no separate listener,
+  no second port for a VM.
+- The proxy's code is edited directly: the rule below that forbids it is
+  void, and `scripts/sync-devvm-proxy.sh` is deleted.
+- A name that resolves to a local address is refused; the refusal does
+  not name the address it resolved to.
+- `make test-sandbox` and `make test-vm` can be run by the agent on the
+  owner's Mac.
+
 Written 2026-12-14 at commit 991074c. **What to build, in what order,
 and how to know each step is done.** The decisions and their reasons
 are in `plans/feature_vm_followups.md` (section 0: "Decided, to
@@ -15,8 +34,8 @@ Where the code is today: DEV.md, "VMs: where the pieces are".
 - The agent's own sandbox cannot start a VM or a nested sandbox. Real
   runs are the owner's: give ONE command. `make test-vm` is the real
   test (macOS, and Linux on `meerdog` after a push).
-- `internal/vmproxy/` is DevVM's code, copied by
-  `scripts/sync-devvm-proxy.sh`: never edited by hand.
+- ~~`internal/vmproxy/` is DevVM's code, never edited by hand.~~ Void
+  since 2026-12-14: it is ateam's own.
 - No secret on a command line, ever. No secret in a file another
   project's sandbox can read.
 - Each step below leaves the tree building, `make run-ci` passing, and

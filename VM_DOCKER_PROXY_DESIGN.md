@@ -3,9 +3,10 @@
 The reference design of ateam's network proxies: how they work today,
 what each piece protects against, the direction decided with the owner,
 and the future work. Started 2026-12-10, after the VM work was built.
-**Section 2 describes the first state (two proxies), section 11 what
-was built after from this design. In between, nothing is built unless it
-says so.**
+**What runs today is in section 13** (one proxy for the sandbox and for
+VMs, HTTP and SOCKS on one port), with sections 11 and 12 for how it
+came to be. Section 2 is the first state, with two proxies, kept for the
+reasons. What is left to build: section 10 (ssh).
 
 Related: `plans/feature_vm_followups.md` (state of the VM work, open
 issues, other ideas), `plans/feature_vm_lima_build_spec.md` (what was
@@ -25,7 +26,7 @@ built, with every real run).
   host, inside the launch's sandbox. **Docker daemon**: inside the VM.
   They talk through a Unix socket.
 
-## 2. Today (built)
+## 2. The first state (2026-12-10, replaced: section 13)
 
 ### Two proxies
 
@@ -123,7 +124,7 @@ project's sandbox**:
    `~/.ateam/state` is closed by default, and a launch is shown its own
    VM's Docker config only.
 
-## 4. Direction (decided with the owner, not built)
+## 4. Direction (decided with the owner; built: sections 11 to 13)
 
 1. **One proxy implementation: ours** (the one taken from DevVM). fence's
    own proxy is left behind.
@@ -187,7 +188,7 @@ proxy and that path needs no password:
 - macOS does not: the VM reaches a loopback port of the host, which is
   not private. A different transport would be needed; not looked into.
 
-## 6. Taking over from fence (found, not built)
+## 6. Taking over from fence (built: sections 11 and 13)
 
 - fence can hand its traffic to another proxy as it is:
   `network.upstreamProxy` with `defaultAction = "proxy"` sends what its
@@ -204,7 +205,7 @@ proxy and that path needs no password:
   Lima's host process). The sandbox's proxy must live as long as the
   launch.
 
-## 7. Logs and commands (to design)
+## 7. Logs and commands (built: `ateam proxy logs`, section 11)
 
 - Today: `~/.ateam/state/vm/NAME/logs/network.jsonl` (decisions) and
   `proxy.log` (the proxy's own messages); `ateam vm log NAME
@@ -224,7 +225,7 @@ proxy and that path needs no password:
    seeded with the profile's `domains`.
 2. **SOCKS: given up for now** (owner, 2026-12-10). **Reversed on
    2026-12-11: ateam's proxy gets SOCKS** (`plans/feature_vm_followups.md`,
-   section 4, row 4 and R3.7). Not built. What follows is the first
+   section 4, row 4 and R3.7). Built 2026-12-15 (section 13). What follows is the first
    decision. ateam's proxy is
    an HTTP proxy; the command gets no SOCKS proxy once ateam's takes
    over from fence's. What this costs: traffic that is not HTTP, from a
@@ -481,6 +482,10 @@ command (fence's, then ateam's) is one now.
 - **A host with a port, an address, a range** in a sandboxed command's
   `domains`: fence's file holds names alone, so ateam gives these to its
   proxy when the command starts (`ateam fence-exec --reach`).
+- **localhost is the sandbox's rule, not the proxy's**: it holds for any
+  protocol. On macOS one port at a time or all (2026-12-16); it limits
+  what a sandbox reaches and hides no service from the others, which
+  share the same localhost (ISOLATION.md).
 - **A VM** is told `ALL_PROXY` beside `HTTP_PROXY`, the same port.
 - **Not built:** ssh through the proxy (section 10). ssh does not read
   `ALL_PROXY`, and `nc -X 5` has no SOCKS password: it needs a small

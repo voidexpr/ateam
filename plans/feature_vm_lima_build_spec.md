@@ -1,5 +1,9 @@
 # Build spec: a Lima VM per project, with Docker and a filtering proxy
 
+**Kept for its record of the experiments and the first build. The design
+changed since: `plans/feature_vm_followups.md`, "Status", says what is
+built today.**
+
 Status, 2026-12-10: **built, steps 1 to 8 of "Order of work"** (see
 "Build log" at the end, which records each step, what differs from this
 spec, and the owner's real runs). `make test-vm` passes on macOS and on
