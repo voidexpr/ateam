@@ -22,6 +22,7 @@ import (
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/display"
+	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
@@ -152,10 +153,15 @@ const (
 	modeRun   launchMode = iota // the profile's command, or the one given
 	modeShell                   // the user's shell
 	modeChat                    // the profile's agent, attended
+	modeExec                    // the profile's agent, unattended: planned here to be shown, run by the runner
 )
+
+// launchModes are the kinds of launch by the command that makes one.
+var launchModes = map[string]launchMode{"run": modeRun, "shell": modeShell, "chat": modeChat, "exec": modeExec}
 
 // launchPlan is a resolved launch: what runs, where, under which rules.
 type launchPlan struct {
+	mode      launchMode
 	cfg       *runtime.Config
 	prof      *runtime.ProfileConfig
 	agentCfg  *runtime.AgentConfig
@@ -299,13 +305,16 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 			return nil, err
 		}
 	}
+	if mode == modeExec {
+		return planExec(cfg, prof, ac, cc)
+	}
 	if f.noClipboard {
 		if goruntime.GOOS != "darwin" || !cc.EnforcesPolicy() {
 			return nil, fmt.Errorf("--no-clipboard closes a system service of macOS, under a sandbox backend: this launch has none to close")
 		}
 		prof.Services = slices.DeleteFunc(slices.Clone(prof.Services), func(group string) bool { return group == "clipboard" })
 	}
-	plan := &launchPlan{cfg: cfg, prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
+	plan := &launchPlan{cfg: cfg, mode: mode, prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
 	launchEnv, _ := lookupEnv()
@@ -320,16 +329,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	}
 	switch sandboxType(cc) {
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
-		if plan.vm, err = planLaunchVM(cfg, prof, grantDir); err != nil {
-			return nil, err
-		}
-		if plan.outside, err = withVMCommands(plan.outside, plan.vm); err != nil {
-			return nil, err
-		}
-		if plan.broker, plan.outside, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
-			return nil, err
-		}
-		if plan.policy, err = buildSandboxPolicy(cfg, prof, grantDir, projectDir, plan.ateamHome, files, plan.broker); err != nil {
+		if err := plan.planSandbox(launchEnv, prof.Name, projectDir); err != nil {
 			return nil, err
 		}
 	case "inside":
@@ -341,6 +341,53 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, ateam-fence or none container", cc.Type, cc.Name)
 	}
 	return plan, nil
+}
+
+// planSandbox plans what a sandboxed launch gets besides its command: its
+// VM, its outside commands and the policy of its sandbox. name is the
+// profile's, as the broker logs it.
+func (p *launchPlan) planSandbox(env *root.ResolvedEnv, name, projectDir string) error {
+	var err error
+	if p.vm, err = planLaunchVM(p.cfg, p.prof, p.grantDir); err != nil {
+		return err
+	}
+	if p.outside, err = withVMCommands(p.outside, p.vm); err != nil {
+		return err
+	}
+	if p.broker, p.outside, err = planOutsideBroker(p.cfg, env, p.outside, p.ateamHome, projectDir, p.grantDir, name); err != nil {
+		return err
+	}
+	p.policy, err = buildSandboxPolicy(p.cfg, p.prof, p.grantDir, projectDir, p.ateamHome, p.files, p.broker)
+	return err
+}
+
+// planExec plans an unattended run of the profile's agent, as the runner
+// starts one (buildSandboxContainer), for profile show: nothing is made.
+func planExec(cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig) (*launchPlan, error) {
+	env, err := lookupEnv()
+	if err != nil {
+		return nil, err
+	}
+	run := cfg.AgentForRun(prof, ac, runInsideContainer(cc), runtime.ModeUnattended)
+	composed := unattendedProfile(env, cfg, prof, &run)
+	plan := &launchPlan{cfg: cfg, mode: modeExec, prof: &composed, agentCfg: &run, container: cc, grantDir: env.WorkDir, ateamHome: env.HomeDir}
+	dir, err := agentConfigDirPath(&run, env.StateDir())
+	if err != nil {
+		return nil, err
+	}
+	if dir != "" {
+		plan.env = append(plan.env, agent.ConfigDirEnv(run.TypeName())+"="+dir)
+	}
+	if !cc.EnforcesPolicy() {
+		if cc.Type != "" && cc.Type != "none" {
+			return nil, fmt.Errorf("an unattended run under the container %q gets what that container has, not the rules of a sandbox (ISOLATION.md)", cc.Name)
+		}
+		return plan, nil
+	}
+	if plan.outside, err = outsideCommands(&composed); err != nil {
+		return nil, err
+	}
+	return plan, plan.planSandbox(env, prof.Name, env.ProjectDir)
 }
 
 // planAttended applies the agent's attended block to the launch: its

@@ -151,7 +151,7 @@ func (p *launchPlan) summarize(out io.Writer) {
 	s.section("NETWORK", "closed unless listed")
 	reach := entriesOf(p.prof, "domains", slices.DeleteFunc(slices.Clone(p.prof.Domains), func(d string) bool { return !slices.Contains(policy.Domains, d) }))
 	if !privateLocalhost && policy.LocalhostOpen() {
-		reach = append(reach, sourced{"localhost, every port", "macOS opens all of it or none"})
+		reach = append(reach, sourced{"localhost, every port", "ateam, on macOS, with any host"})
 	} else {
 		if policy.HostLocalhost {
 			reach = append(reach, sourced{"localhost, every port", ""})
@@ -217,7 +217,11 @@ func (p *launchPlan) summarize(out io.Writer) {
 		env = append(env, sourced{v.Name + "=" + display.TildeHome(v.Value), v.Source})
 	}
 	for _, v := range p.env {
-		env = append(env, sourced{v, "attended launch"})
+		source := "attended launch"
+		if p.mode == modeExec {
+			source = "unattended run"
+		}
+		env = append(env, sourced{v, source})
 	}
 	s.rows("set", env, summaryWrites, "variables", "nothing")
 	if len(policy.DropEnv) > 0 {
@@ -357,6 +361,6 @@ func (p *launchPlan) summarizeByLaunch(out io.Writer, extraDomains []string) {
 			hosts = append(hosts, d)
 		}
 	}
-	row("unattended", hosts, agentProfile)
+	row("exec", hosts, agentProfile)
 	s.row("", "the run's output folder", "ateam")
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ateam/internal/sandboxpolicy"
 )
 
 // sectionOf is the text of one section of a summary.
@@ -112,5 +114,38 @@ func TestNoClipboard(t *testing.T) {
 	}
 	if _, err := planLaunch(&launchFlags{noClipboard: true}, modeChat, nil); err == nil {
 		t.Error("--no-clipboard without a sandbox was taken")
+	}
+}
+
+// --launch: each kind of launch has what it adds in the sections. exec is
+// planned by the steps of an unattended run.
+func TestPlanPerLaunch(t *testing.T) {
+	launchFixture(t)
+	for name, mode := range launchModes {
+		var args []string
+		if mode == modeRun {
+			args = []string{"true"}
+		}
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox"}}, mode, args)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		withAgent := mode == modeChat || mode == modeExec
+		if got := slices.Contains(plan.policy.Domains, "api.anthropic.com"); got != withAgent {
+			t.Errorf("%s: the agent's hosts: %v", name, got)
+		}
+		if got := slices.Contains(plan.policy.Services, "clipboard"); got != (mode == modeChat) {
+			t.Errorf("%s: the clipboard: %v", name, got)
+		}
+		output := slices.ContainsFunc(plan.policy.Write, func(r sandboxpolicy.Rule) bool { return r.Source == "the run's output folder" })
+		if output != (mode == modeExec) {
+			t.Errorf("%s: the run's output folder: %v", name, output)
+		}
+		var out bytes.Buffer
+		plan.print(&out, false)
+		if strings.Contains(out.String(), "attended launch") == (mode == modeExec) {
+			t.Errorf("%s: the environment:\n%s", name, out.String())
+		}
 	}
 }

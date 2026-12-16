@@ -20,6 +20,7 @@ import (
 
 var (
 	profileShowFlags   launchFlags
+	profileShowLaunch  string
 	profileSaveFlags   launchFlags
 	profileExportFlags launchFlags
 	profileSaveProject bool
@@ -81,6 +82,11 @@ profiles used, files, network, VM, outside commands, sockets and system
 services, environment, what each kind of launch adds (chat, an unattended
 run), and the warnings. More than a few paths of one profile are counted.
 
+--launch run|shell|chat|exec shows exactly what that command gets, with
+what it adds in its place in the sections: chat adds the agent's files
+and hosts and the clipboard, exec (and every unattended run) the agent's
+files and hosts and the run's output folder.
+
 --full lists every rule instead: the read and the write filter combined
 from every profile used (each rule as written), then the rules as the
 sandbox backend gets them. The rules that describe what the sandbox does
@@ -91,6 +97,7 @@ warning names both versions.
 Example:
   ateam profile show sandbox/nono/open dev/go
   ateam profile show myproject --write ~/tmp/scratch
+  ateam profile show myproject --launch chat
   ateam profile show myproject --full`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		profileShowFlags.profiles = append(args, profileShowFlags.profiles...)
@@ -110,14 +117,30 @@ Example:
 		// reads the wildcard rules against the same listings.
 		profileShowFlags.walks = cfg.Walks()
 		// The backend view needs a command; the shell stands in for one.
-		plan, err := planLaunch(&profileShowFlags, modeShell, nil)
+		mode := modeShell
+		if profileShowLaunch != "" {
+			var ok bool
+			if mode, ok = launchModes[profileShowLaunch]; !ok {
+				return fmt.Errorf("--launch %q: want run, shell, chat or exec", profileShowLaunch)
+			}
+		}
+		var command []string
+		if mode == modeRun {
+			command = []string{"true"}
+		}
+		plan, err := planLaunch(&profileShowFlags, mode, command)
+		if err == nil {
+			prof = plan.prof // with what this kind of launch adds
+		}
 		if err == nil && plan.policy != nil && !profileShowFlags.full {
 			plan.summarize(os.Stdout)
-			var extra []string
-			if env, _ := lookupEnv(); env != nil && env.Config != nil {
-				extra = env.Config.SandboxExtra.AllowDomains
+			if profileShowLaunch == "" {
+				var extra []string
+				if env, _ := lookupEnv(); env != nil && env.Config != nil {
+					extra = env.Config.SandboxExtra.AllowDomains
+				}
+				plan.summarizeByLaunch(os.Stdout, extra)
 			}
-			plan.summarizeByLaunch(os.Stdout, extra)
 			plan.summarizeWarnings(os.Stdout)
 			fmt.Println("\n--full lists every rule, as written and as the sandbox gets it.")
 			return nil
@@ -529,6 +552,7 @@ func exportProfile(f *launchFlags, out string) error {
 func init() {
 	addLaunchFlags(profileShowCmd, &profileShowFlags)
 	addFullFlag(profileShowCmd, &profileShowFlags, "")
+	profileShowCmd.Flags().StringVar(&profileShowLaunch, "launch", "", "show exactly what one kind of launch gets: run, shell, chat or exec (an unattended run)")
 	addLaunchFlags(profileSaveCmd, &profileSaveFlags)
 	profileSaveCmd.Flags().StringVar(&profileSaveFlags.command, "command", "", "command the profile saves for `ateam run` (split on spaces)")
 	profileSaveCmd.Flags().BoolVar(&profileSaveProject, "in-project", false, "save into the project's .ateam/profiles/ instead of the user's")
