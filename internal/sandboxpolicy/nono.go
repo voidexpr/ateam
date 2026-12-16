@@ -163,8 +163,11 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		AllowParentOfProtected: slices.ContainsFunc(grants, func(g Rule) bool { return wide(g.Path) }),
 	}
 	prof.UnsafeSeatbelt = append(readOnlyRules(p), closedServiceRules(p)...)
-	if err := p.checkListenWithoutPrivateNetwork("nono on macOS"); err != nil {
+	if err := p.checkListenIsLocal("nono on macOS"); err != nil {
 		return nil, err
+	}
+	if len(p.Listen) > 0 && !p.HostLocalhost && len(p.Domains) == 0 {
+		return nil, fmt.Errorf("the nono backend opens all of localhost or none of it, not one served port (listen %d): add localhost to domains", p.Listen[0].Port)
 	}
 	switch {
 	case len(p.ProxyOnly()) > 0:

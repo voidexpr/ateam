@@ -118,7 +118,7 @@ Source: `nono profile show default --json` (the groups of the default profile) a
 - A path nono sets per launch (`$TMPDIR`) is not a rule there.
 - ateam lifts a block for a path its own rules make readable (`bypass_protection`): under `sandbox/nono/open` the shell startup files are readable.
 
-### fence (the fork ateam builds with, `v0.0.0-20261216014833-33bd3e2581e1`)
+### fence (the fork ateam builds with, `v0.0.0-20261216142959-454ed4e22f46`)
 
 Source: the code of the fork in the module cache, `internal/sandbox/dangerous.go`, `macos.go`, `linux.go`.
 
@@ -220,9 +220,9 @@ All three filter hosts with a proxy outside the sandbox and refuse direct connec
 | Host with a port | `example.com:8443` | ? | ? | ? | ? | Yes, doc | Yes, doc |
 | Method and path on a host | `GET api.github.com/repos/*` | Yes, doc (`--allow-endpoint`) | Yes, doc | No | No | No | No |
 | All of the host's localhost | `localhost` | Yes, doc (`open_port` 0) | No, doc | Yes, src (`allowLocalOutbound`) | No, **run**: ateam refuses the rule there | Yes, doc (`allowLocalBinding`) | No, doc |
-| One port of the host's localhost | `localhost:5432` | Yes, doc (`open_port`) | Yes, doc | No: all or nothing | Yes, **run** (`allowLocalOutboundPorts`): the listed port answers, another does not |
+| One port of the host's localhost | `localhost:5432` | Yes, doc (`open_port`) | Yes, doc | Yes, **run** (ateam's fork, `allowLocalOutboundPorts`): the listed port answers, another does not. Upstream: all or nothing | Yes, **run** (`allowLocalOutboundPorts`): the listed port answers, another does not |
 | The sandbox talks to what it starts, over localhost | a test that opens its own server | Only by opening all of localhost | ? | Only by opening all of localhost | Yes, **run**: a localhost of its own | No: all or nothing, doc | No, doc: the sandbox's localhost is not the host's |
-| A port the sandbox listens on, reached from the host | a dev server on `:3000` | Yes, doc: with all of localhost | Yes, doc | Yes, src: with all of localhost | Yes, **run** (a bridge per port, `listen`) | Yes, doc (`allowLocalBinding`) | Not documented |
+| A port the sandbox listens on, reached from the host | a dev server on `:3000` | Yes, doc: with all of localhost | Yes, doc | Yes, **run** (ateam's fork, `allowLocalBindingPorts`): that port alone | Yes, **run** (a bridge per port, `listen`) | Yes, doc (`allowLocalBinding`) | Not documented |
 | The same, reached from other machines | `0.0.0.0:3000` | ateam refuses it | ? | No, src: only localhost can be bound | Yes, src (not run) | ? | ? |
 | Unix socket by path | `/var/run/docker.sock` | Yes, **run** (`filesystem.unix_socket`): the named socket answers, another is refused | Yes, doc (`af_unix_mediation`) | Yes, **run** (`allowUnixSockets`); refused without it | **No rule, run**: any socket whose file is visible can be connected to. ateam hides the control sockets (`sandbox/secrets`) | Yes, doc (`allowUnixSockets`) | No, doc: all or none |
 | Network rules hold when a private network cannot be created | Docker without `NET_ADMIN`, CI | not applicable | ? | not applicable | No, doc: fence continues with the proxy variables only. ateam makes fence's own probe first and refuses, **run** | not applicable | ? |
@@ -231,8 +231,8 @@ Notes:
 
 - **TLS trust on macOS differs between the backends** (**run**, 2026-11-25). Under fence, Apple's `curl` (`/usr/bin/curl`) verified `https://example.com` against the file `/etc/ssl/cert.pem` only and failed with "unable to get local issuer certificate". Under nono, and outside a sandbox, the same command passed. The host had renewed its certificate the day before (issuer "Cloudflare TLS Issuing ECC CA 3", SSL Corporation), and the file of that macOS version holds no 2022 SSL.com root. So outside the file, trust comes from the system's trust service, which fence does not let a command reach and nono does. That last step is an inference: which service is refused was not looked at. Tools that carry their own CA bundle are not affected. The probe's host checks use `curl -k` since then, so they test reachability only; an unjudged line reports whether the certificate verifies. To investigate: which service fence refuses, and whether Go programs, which verify through the system framework on macOS, are affected.
 
-- ateam writes: hosts, denied hosts (fence), `localhost` and `localhost:PORT` (the profile lists `domains` and `deny_domains`, see CONFIG.md). On macOS "all of localhost" is also opened whenever there is at least one host, so a command can talk to what it starts. Without any rule the network is closed, localhost included.
-- "All of localhost" exists on macOS only, in every tool. "One port" exists on Linux in nono and fence, and on macOS in nono only. No tool has both forms on both systems.
+- ateam writes: hosts, denied hosts (fence), `localhost` and `localhost:PORT` (the profile lists `domains` and `deny_domains`, see CONFIG.md). On macOS nono also opens all of localhost whenever there is at least one host; ateam-fence does not (since 2026-12-16). Without any rule the network is closed, localhost included.
+- "All of localhost" exists on macOS only, in every tool. "One port" exists on both systems in nono, and in ateam's fork of fence.
 - Claude sandbox: listing `localhost` in `allowedDomains` only affects connections that go through the proxy; `localhost` is in `NO_PROXY`, so a plain `curl localhost` is a direct connection and is not covered by it.
 - nono's method and path rules and its key injection are not used by ateam yet (phase 3).
 
@@ -270,9 +270,9 @@ fence: its tracker was not searched. The carve-out limit is documented behaviour
 
 ## What ateam's network rules do with this (built 2026-11-23)
 
-- `localhost` (all ports) and `localhost:PORT` (a server on the host) are separate forms. Each backend maps the forms it has and refuses the others by name: `localhost` under fence on Linux; `localhost:PORT` under fence on macOS unless all of localhost is open already.
+- `localhost` (all ports) and `localhost:PORT` (a server on the host) are separate forms. Each backend maps the forms it has and refuses the others by name: `localhost` under fence on Linux.
 - nono: localhost without any host, and a denied host, are refused: what nono does with them was not checked.
-- `listen` (2026-11-24): a port the command serves on. Linux under fence bridges it; macOS backends need all of localhost open and refuse it otherwise.
+- `listen` (2026-11-24): a port the command serves on. Linux under fence bridges it; fence on macOS opens that port alone; nono needs all of localhost open and refuses it otherwise.
 - Unix sockets (2026-11-30): ateam writes one socket rule, for the command broker of a launch with `outside_commands` ([OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md)). A profile has no attribute for sockets.
 - Terminal multiplexers (2026-11-29): their places are excluded and their variables removed, both backends, both systems ([ISOLATION.md](ISOLATION.md#terminal-multiplexers)). A multiplexer the profile reopens gets a socket rule for the socket its variable names: needed on macOS, where no socket connects without one; on Linux fence has no socket rule and the visible file is enough.
 - Not built: a port on a host; method and path rules; an open network with denies.

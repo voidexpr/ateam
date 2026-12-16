@@ -560,7 +560,7 @@ profile "withdb" {
 	if got, want := networkSummary(p, true), "db.example.com, example.com, localhost:5432; refused: telemetry.example.com, ads.example.com"; got != want {
 		t.Errorf("with a private localhost: %q, want %q", got, want)
 	}
-	if got, want := networkSummary(p, false), "db.example.com, example.com, localhost; refused: telemetry.example.com, ads.example.com"; got != want {
+	if got, want := networkSummary(p, false), "db.example.com, example.com, localhost:5432; refused: telemetry.example.com, ads.example.com"; got != want {
 		t.Errorf("without one: %q, want %q", got, want)
 	}
 }

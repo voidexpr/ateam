@@ -35,6 +35,9 @@ type fenceNetwork struct {
 	AllowLocalBinding       bool     `json:"allowLocalBinding"`
 	AllowLocalOutbound      bool     `json:"allowLocalOutbound"`
 	AllowLocalOutboundPorts []int    `json:"allowLocalOutboundPorts,omitempty"`
+	// AllowLocalBindingPorts are the ports of localhost the command serves
+	// on macOS, where it has no localhost of its own.
+	AllowLocalBindingPorts []int `json:"allowLocalBindingPorts,omitempty"`
 	// AllowUnixSockets lists the socket paths the command may connect to.
 	// Enforced on macOS; on Linux fence has no rule on sockets.
 	AllowUnixSockets []string `json:"allowUnixSockets,omitempty"`
@@ -133,8 +136,9 @@ func sealedEntries(p *Policy, dir string) []Rule {
 //     created in it, which a mount per name cannot do for a name that does
 //     not exist yet.
 //
-// Localhost: macOS has all of it or none; Linux gives the sandbox one of
-// its own and reaches the host's one listed port at a time. A form the
+// Localhost: on macOS the sandbox shares this machine's, opened one port
+// at a time or whole; Linux gives the sandbox one of its own and reaches
+// the host's one listed port at a time. A form the
 // system does not have is refused. See FenceGaps for what Linux does not
 // enforce.
 func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
@@ -203,16 +207,21 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		// (FenceExposures, given to fence when the command starts).
 		cfg.Network.AllowLocalOutbound = len(p.HostPorts) > 0
 		cfg.Network.AllowLocalOutboundPorts = slices.Clone(p.HostPorts)
-	case p.LocalhostOpen():
-		// macOS has all of localhost or none of it: with at least one
-		// host, as under nono, or when asked for.
+	case p.HostLocalhost:
 		cfg.Network.AllowLocalBinding = true
 		cfg.Network.AllowLocalOutbound = true
-	case len(p.HostPorts) > 0:
-		return nil, fmt.Errorf("ateam-fence on macOS opens all of localhost or none of it, not single ports (localhost:%d): write localhost", p.HostPorts[0])
+	default:
+		// The sandbox shares this machine's localhost: the ports listed
+		// and the ones it serves, and no other. A command that talks to a
+		// server of its own on a port it picks needs all of localhost.
+		cfg.Network.AllowLocalOutbound = len(p.HostPorts) > 0
+		cfg.Network.AllowLocalOutboundPorts = slices.Clone(p.HostPorts)
+		for _, l := range p.Listen {
+			cfg.Network.AllowLocalBindingPorts = append(cfg.Network.AllowLocalBindingPorts, l.Port)
+		}
 	}
 	if goos == "darwin" {
-		if err := p.checkListenWithoutPrivateNetwork("ateam-fence on macOS"); err != nil {
+		if err := p.checkListenIsLocal("ateam-fence on macOS"); err != nil {
 			return nil, err
 		}
 	}

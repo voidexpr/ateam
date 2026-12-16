@@ -71,13 +71,14 @@ func TestFenceSeatbeltRulesOfRenderedConfig(t *testing.T) {
 		rule("deny file-write*", filepath.Join(work, ".git", "config")),
 		// the folder above a read-only path cannot be renamed away
 		"(deny file-write-unlink\n  (literal \"" + filepath.Join(work, ".git") + "\")",
-		// localhost is open by its remote end: a rule on the local end
-		// would also match a direct connection to any host.
-		`(allow network-outbound (remote ip "localhost:*"))`,
 	} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("the Seatbelt profile lacks:\n%s", want)
 		}
+	}
+	// A host opens no port of localhost.
+	if strings.Contains(profile, `"localhost:*"`) {
+		t.Error("the Seatbelt profile opens all of localhost for a host")
 	}
 	// The carve-out: the file inside the excluded folder is allowed after
 	// the folder's deny, and Seatbelt applies the last matching rule.

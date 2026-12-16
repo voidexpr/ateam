@@ -112,11 +112,8 @@ type Policy struct {
 	// paths by name needs nothing more; one that needs a path to exist
 	// (mounts) seals the folder instead.
 	Sealed []Rule
-	// Domains lists the hosts reachable; none closes the network. With at
-	// least one host the command can also use localhost for itself: on
-	// macOS that is the host's localhost, every port (a sandbox there
-	// cannot tell its own from the host's); on Linux a private one. An
-	// entry is a host, for its ports 443 and 80, or what only ateam's own
+	// Domains lists the hosts reachable; none closes the network. Under
+	// nono at least one host also opens localhost, every port. An entry is a host, for its ports 443 and 80, or what only ateam's own
 	// proxy holds (ProxyOnly): a host with a port, an address, a range.
 	Domains []string
 	// DeniedDomains are refused even when a Domains entry covers them.
@@ -836,27 +833,23 @@ func (p *Policy) addListen(entries []string) error {
 	return nil
 }
 
-// checkListenWithoutPrivateNetwork is the rule of every backend that
-// shares this machine's localhost with the sandbox (macOS): a served port
-// is reachable when all of localhost is open, which such a backend cannot
-// narrow to one port, and never from other machines.
-func (p *Policy) checkListenWithoutPrivateNetwork(backend string) error {
+// checkListenIsLocal is the rule of every backend that shares this
+// machine's localhost with the sandbox (macOS): a served port is never
+// reachable from other machines.
+func (p *Policy) checkListenIsLocal(backend string) error {
 	for _, l := range p.Listen {
 		if l.Public {
 			return fmt.Errorf("%s cannot let other machines reach a port (listen %s): only 127.0.0.1", backend, l.Addr())
 		}
 	}
-	if len(p.Listen) > 0 && !p.LocalhostOpen() {
-		return fmt.Errorf("%s opens all of localhost or none of it, not one served port (listen %d): add localhost to domains", backend, p.Listen[0].Port)
-	}
 	return nil
 }
 
-// LocalhostOpen reports whether a backend without a private network
-// (macOS) must open all of localhost: asked for, or needed by a command
-// that reaches hosts and talks to what it starts.
+// LocalhostOpen reports whether every port of this machine's localhost is
+// open on macOS: asked for, or, under nono, with any host (single ports
+// under nono were not checked).
 func (p *Policy) LocalhostOpen() bool {
-	return p.HostLocalhost || len(p.Domains) > 0
+	return p.HostLocalhost || p.Backend == backendNono && len(p.Domains) > 0
 }
 
 // NetworkClosed reports whether the policy allows no network at all.

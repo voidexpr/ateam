@@ -151,7 +151,11 @@ func (p *launchPlan) summarize(out io.Writer) {
 	s.section("NETWORK", "closed unless listed")
 	reach := entriesOf(p.prof, "domains", slices.DeleteFunc(slices.Clone(p.prof.Domains), func(d string) bool { return !slices.Contains(policy.Domains, d) }))
 	if !privateLocalhost && policy.LocalhostOpen() {
-		reach = append(reach, sourced{"localhost, every port", "ateam, on macOS, with any host"})
+		source := ""
+		if !policy.HostLocalhost {
+			source = "nono, with any host"
+		}
+		reach = append(reach, sourced{"localhost, every port", source})
 	} else {
 		if policy.HostLocalhost {
 			reach = append(reach, sourced{"localhost, every port", ""})

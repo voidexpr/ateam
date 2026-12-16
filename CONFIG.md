@@ -905,11 +905,11 @@ Localhost differs per system, so a rule may be refused on one of them:
 
 | Rule | macOS (nono, ateam-fence) | Linux (ateam-fence) |
 |---|---|---|
-| At least one host | The command can also use localhost: this machine's, every port. A sandbox there cannot tell its own from the machine's | The sandbox has a localhost of its own. The machine's is closed |
-| `localhost` | This machine's localhost, every port. Under nono only together with at least one host | Refused: write each port |
-| `localhost:PORT` | ateam-fence: refused unless all of localhost is open already (a host, or `localhost`). nono: needs at least one host, and then all of localhost is open | That port of this machine's localhost |
+| At least one host | ateam-fence: nothing of localhost. nono: also this machine's localhost, every port | The sandbox has a localhost of its own. The machine's is closed |
+| `localhost` | This machine's localhost, every port. Needed by a command that talks to a server it starts on a port it picks (tests). Under nono only together with at least one host | Refused: write each port. The sandbox's own localhost is always open to it |
+| `localhost:PORT` | ateam-fence: that port, and no other. nono: needs at least one host, and then all of localhost is open | That port of this machine's localhost |
 | `deny_domains` | ateam-fence only; nono refuses the launch | ateam-fence |
-| `listen = ["3000"]` | Reachable whenever localhost is open (a host, or `localhost`); refused otherwise, since one port cannot be opened alone | That port is bridged from this machine's localhost into the sandbox. Needed: without it a server in the sandbox is invisible from outside |
+| `listen = ["3000"]` | ateam-fence: the command serves on that port, and reaches it itself. nono: only when localhost is open (a host, or `localhost`) | That port is bridged from this machine's localhost into the sandbox. Needed: without it a server in the sandbox is invisible from outside |
 | `listen = ["0.0.0.0:3000"]` | Refused | Reachable from other machines too |
 
 ##### Filters

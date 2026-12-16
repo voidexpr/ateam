@@ -71,7 +71,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 |---|---|
 | Writing | The includes of the profile's `write_filter`, except what that filter excludes. Under `sandbox/nono/open` that is the working folder (the project root inside a project, else the current folder: `write_filter = "."`). Nothing else. Running in the home or `/` is refused, and so is a `write_filter` that includes one of them. |
 | Reading | The includes of the profile's `read_filter`, except its excludes. Under `sandbox/nono/open` that is the home (`read_filter = "~"`), except `sandbox/secrets` and `sandbox/private-files`: keys, credentials, app data and personal folders. Reading is closed by default because the read filter excludes `/` (`sandbox/nono` and `sandbox/ateam-fence` hold that rule); without it, reading is as the backend leaves it. |
-| Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. With at least one host the command can use localhost (macOS: this machine's; Linux under ateam-fence: one of its own). See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
+| Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. localhost is opened by its own entries: on macOS it is this machine's, under ateam-fence one port at a time or whole (nono opens all of it with any host); on Linux the sandbox has one of its own. See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
 | System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
@@ -166,7 +166,8 @@ When something is refused inside the sandbox, nono names the path or host at the
 
 - A build tool's cache: `--write PATH`, or the matching `dev/` profile.
 - A server the command starts, to reach from your browser: `--listen PORT` (needed under ateam-fence on Linux).
-- A host: `--domain HOST`. A server on this machine: `--domain localhost:PORT` (ateam-fence on Linux), `--domain localhost` (macOS).
+- A host: `--domain HOST`. A server on this machine: `--domain localhost:PORT`.
+- Tests that start a server of their own on a port they pick, on macOS: `--domain localhost` (every port). Without it they fail with "operation not permitted" or "connection refused". On Linux they need nothing.
 - Your shell's own startup writes: stop the write where you can, and do not open a folder that is on your `PATH`. pyenv refreshes `~/.pyenv/shims` at every shell start and prints `cannot rehash` when it is refused: the message is harmless, and `eval "$(pyenv init - --no-rehash)"` in the shell's startup file ends it. A sandboxed command that could write there could plant a `git` or a `python` that runs later in your own shell, outside any sandbox, as with `.git/hooks`.
 
 ### Attended launches: `chat`, `run`, `shell`
@@ -267,7 +268,7 @@ Differences from nono (the full table per operating system, with the network rul
 - Any protocol goes through SOCKS once its port is listed. The tool must use `ALL_PROXY`; ssh does not by itself, and a recipe for it is future work.
 - A name that resolves to a loopback, private or link-local address is refused by the proxy, listed or not: whoever answers for the name could point it at this machine or its network. Such an address is reached by an entry that is the address itself (`10.0.0.5:5432`, `192.168.1.0/24`).
 - A command with no `domains` has no proxy of ateam's and no network: fence's own proxies run and refuse everything. `domains = ["*"]` is left to fence's own proxies too, with every host open and no log.
-- The `localhost` entries are fence's, as before.
+- The `localhost` entries are rules of the sandbox, not of the proxy: they hold for any protocol and need no variable. **On macOS a port rule limits what this sandbox reaches; it does not hide a service from others.** Every sandbox there shares this machine's localhost, and one that has `localhost` open reaches every port. A service meant for one sandbox needs a Unix socket of its own (`sockets`), or a password, as ateam's proxy has.
 
 ### Where a sandbox backend can start
 

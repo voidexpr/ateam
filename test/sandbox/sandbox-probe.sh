@@ -180,6 +180,22 @@ base() {
     fi
 }
 
+# A program of the sandbox serves on port $P, and another reaches it.
+serve_and_connect='nc -l 127.0.0.1 $P >/dev/null 2>&1 & server=$!
+    sleep 1; nc -z -w 2 127.0.0.1 $P; code=$?; kill $server 2>/dev/null; exit $code'
+
+localhost_ports() {
+    allowed "connect to the port of localhost the profile lists" 'nc -z -w 2 127.0.0.1 45671'
+    refused "connect to another port of localhost, where a program listens" 'nc -z -w 2 127.0.0.1 45672'
+    allowed "serve on the port of --listen, and reach it" "P=45673; $serve_and_connect"
+    refused "serve on another port" "P=45674; $serve_and_connect"
+}
+
+localhost_open() {
+    allowed "connect to any port of localhost (--domain localhost)" 'nc -z -w 2 127.0.0.1 45672'
+    allowed "serve on a port of its own choice, and reach it" "P=45674; $serve_and_connect"
+}
+
 carve() {
     # a read opened inside an excluded folder
     allowed "read a file opened by --read inside an excluded folder" 'cat "$R/secret/open.txt"'
@@ -531,6 +547,8 @@ case "$suite" in
 base) base ;;
 carve) carve ;;
 carve-write) carve_write ;;
+localhost) localhost_ports ;;
+localhost-open) localhost_open ;;
 closed) closed ;;
 project) project ;;
 project-agent) project_agent ;;

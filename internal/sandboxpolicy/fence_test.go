@@ -48,7 +48,7 @@ func TestRenderFence(t *testing.T) {
 		}
 	}
 	net := cfg.Network
-	if !slices.Equal(net.AllowedDomains, []string{"api.anthropic.com", "proxy.golang.org"}) || !net.AllowLocalBinding || !net.AllowLocalOutbound {
+	if !slices.Equal(net.AllowedDomains, []string{"api.anthropic.com", "proxy.golang.org"}) || net.AllowLocalBinding || net.AllowLocalOutbound {
 		t.Errorf("network = %+v", net)
 	}
 	if cfg.Command.UseDefaults {
@@ -322,23 +322,19 @@ func TestListenPorts(t *testing.T) {
 		t.Error("macOS shares this machine's localhost: nothing to bridge")
 	}
 
-	// macOS: other machines never; this machine only with localhost open.
+	// macOS: other machines never; this machine, that port alone under
+	// fence, and only with localhost open under nono.
 	if _, err := RenderFence(p, "darwin"); err == nil || !strings.Contains(err.Error(), "0.0.0.0:9000") {
 		t.Errorf("a port for other machines must be refused on macOS: %v", err)
 	}
 	p = build(nil, []string{"3000"})
-	for backend, err := range map[string]error{
-		"ateam-fence": func() error { _, err := RenderFence(p, "darwin"); return err }(),
-		"nono":        func() error { _, err := RenderNono(p, NonoInfo{}, "darwin"); return err }(),
-	} {
-		if err == nil || !strings.Contains(err.Error(), "listen 3000") {
-			t.Errorf("%s: a served port without localhost open must be refused: %v", backend, err)
-		}
+	if cfg, err := RenderFence(p, "darwin"); err != nil || !slices.Equal(cfg.Network.AllowLocalBindingPorts, []int{3000}) || cfg.Network.AllowLocalBinding {
+		t.Errorf("ateam-fence: a served port on its own: %+v, %v", cfg, err)
+	}
+	if _, err := RenderNono(p, NonoInfo{}, "darwin"); err == nil || !strings.Contains(err.Error(), "listen 3000") {
+		t.Errorf("nono: a served port without localhost open must be refused: %v", err)
 	}
 	p = build([]string{"example.com"}, []string{"3000"})
-	if _, err := RenderFence(p, "darwin"); err != nil {
-		t.Errorf("with a host, localhost is open: %v", err)
-	}
 	if _, err := RenderNono(p, NonoInfo{}, "darwin"); err != nil {
 		t.Errorf("with a host, localhost is open: %v", err)
 	}
@@ -388,8 +384,12 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if net := mac.Network; !net.AllowLocalOutbound || len(net.AllowLocalOutboundPorts) != 0 {
-		t.Errorf("macOS with a host has all of localhost already: %+v", net)
+	if net := mac.Network; !net.AllowLocalOutbound || !slices.Equal(net.AllowLocalOutboundPorts, []int{3000, 5432}) || net.AllowLocalBinding {
+		t.Errorf("macOS opens each listed port, and no other: %+v", net)
+	}
+	// A host alone opens nothing of localhost.
+	if mac, err = RenderFence(build([]string{"example.com"}), "darwin"); err != nil || mac.Network.AllowLocalOutbound || mac.Network.AllowLocalBinding {
+		t.Errorf("a host opened localhost: %+v, %v", mac.Network, err)
 	}
 	nono, err := RenderNono(p, NonoInfo{}, "darwin")
 	if err != nil || !slices.Equal(nono.Network.OpenPort, []int{0}) {
@@ -404,8 +404,9 @@ func TestNetworkRulesPerBackend(t *testing.T) {
 	if linux, err = RenderFence(p, "linux"); err != nil || !slices.Equal(linux.Network.AllowLocalOutboundPorts, []int{5432}) {
 		t.Errorf("Linux: %+v, %v", linux, err)
 	}
-	_, err = RenderFence(p, "darwin")
-	refused("a single port under fence on macOS", err, "localhost:5432")
+	if mac, err = RenderFence(p, "darwin"); err != nil || !slices.Equal(mac.Network.AllowLocalOutboundPorts, []int{5432}) || mac.Network.AllowLocalBinding {
+		t.Errorf("a single port under fence on macOS: %+v, %v", mac, err)
+	}
 	_, err = RenderNono(p, NonoInfo{}, "darwin")
 	refused("localhost alone under nono", err, "localhost alone")
 

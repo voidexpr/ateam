@@ -403,6 +403,21 @@ for backend in "$@"; do
         --exclude "$ROOT/proj/private" --read "$ROOT/proj/private/readme.txt"
     judge $? carve
 
+    # macOS, where the sandbox shares this machine's localhost: the ports a
+    # profile lists and the ones it serves, and no other. Two listeners
+    # outside, one of them listed.
+    if [ "$backend" = ateam-fence ] && [ "$(uname -s)" = Darwin ]; then
+        nc -lk 127.0.0.1 45671 >/dev/null 2>&1 &
+        listed=$!
+        nc -lk 127.0.0.1 45672 >/dev/null 2>&1 &
+        unlisted=$!
+        launch "$backend" localhost --domain example.com --domain localhost:45671 --listen 45673
+        judge $? localhost
+        launch "$backend" localhost-open --domain localhost
+        judge $? localhost-open
+        kill "$listed" "$unlisted" 2>/dev/null
+    fi
+
     launch "$backend" carve-write \
         --exclude "$ROOT/secret" --write "$ROOT/secret/rw"
     judge $? carve-write
