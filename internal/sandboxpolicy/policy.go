@@ -328,6 +328,9 @@ func Build(in Input) (*Policy, error) {
 			return nil, fmt.Errorf("sockets entry %q (%s): %w", entry.Path, entry.Source, err)
 		}
 		extra = append(extra, LaunchRule{Kind: LaunchRead, Path: path, Source: entry.Source + ", sockets"})
+		if real, ok := varRunPath(path); ok {
+			extra = append(extra, LaunchRule{Kind: LaunchRead, Path: real, Source: entry.Source + ", sockets"})
+		}
 		connect = append(connect, Rule{Path: RealPath(path), Source: entry.Source, Reason: "a socket the command may connect to"})
 	}
 	filters, err := in.Filters.Resolve(Launch{Profiles: in.Profiles, Agent: in.Agent, AddAgent: in.AddAgent, Extra: extra,
@@ -684,6 +687,21 @@ func (p *Policy) warnOpenReading(goos string) {
 	if len(open) > 0 {
 		p.Warnings = append(p.Warnings, fmt.Sprintf("the control sockets are not closed (%s): ateam-fence on Linux filters no Unix socket, so a command can reach the Docker socket or the session bus and act outside the sandbox; the profile sandbox/secrets closes them", strings.Join(open, ", ")))
 	}
+}
+
+// varRunPath is a path under /var/run by its name under /run, where the
+// system makes the first a link to the second (Linux). Both names are the
+// system's for one place, and sandbox/secrets closes both: a socket entry
+// that names one opens it under the two. Any other link is left alone: a
+// command may have planted it, and an excluded path is not opened through
+// one.
+func varRunPath(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, "/var/run/")
+	if !ok {
+		return "", false
+	}
+	real := filepath.Join("/run", rest)
+	return real, RealPath("/var/run") == "/run" && RealPath(path) == real
 }
 
 // addNetwork sorts network entries into hosts, the host's localhost and
