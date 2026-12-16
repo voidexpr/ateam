@@ -804,7 +804,7 @@ func TestDockerProfile(t *testing.T) {
 }
 
 // The clipboard is a system service an attended agent gets and nothing
-// else does: `chat` adds desktop/clipboard, `run` and `shell` do not.
+// else does: `chat` adds capability/clipboard, `run` and `shell` do not.
 func TestChatGetsTheClipboard(t *testing.T) {
 	launchFixture(t)
 	for _, backend := range []string{"nono", "ateam-fence"} {

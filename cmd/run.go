@@ -21,8 +21,9 @@ appended, or, when the profile saves none, the command given after --.
 
 --read, --write and --exclude add a path to the profile's filters for this
 launch, replacing the opposite rule on exactly that path. A relative path
-is under the current folder. --dry-run prints the absolute path each one
-resolved to, the rules it replaced and the warnings of the filters.
+is under the current folder. --dry-run prints what the launch gets, by
+sections; with --full, every rule, the absolute path each flag resolved
+to and the rules it replaced.
 
 Four sandbox profiles per backend (BACKEND is nono or ateam-fence):
   sandbox/BACKEND/native   the sandbox as it comes, no file rule of ateam's
@@ -76,6 +77,7 @@ agent.
 
 Under a sandbox backend the agent/<type> profile is added (the agent's own
 files and API hosts), and Claude's own sandbox is turned off for the launch.
+On macOS the clipboard is open too (--no-clipboard closes it).
 
 Example:
   ateam chat --profile sandbox/nono/open,dev/go
@@ -90,10 +92,12 @@ Example:
 func init() {
 	for cmd, flags := range map[*cobra.Command]*launchFlags{runCmd: &runFlags, shellCmd: &shellFlags, chatCmd: &chatFlags} {
 		addLaunchFlags(cmd, flags)
-		cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the rules and the command line, run nothing")
+		cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what the launch gets and its command line, run nothing")
+		addFullFlag(cmd, flags, "with --dry-run, ")
 		// Everything after the first argument belongs to the command.
 		cmd.Flags().SetInterspersed(false)
 		rootCmd.AddCommand(cmd)
 	}
+	chatCmd.Flags().BoolVar(&chatFlags.noClipboard, "no-clipboard", false, "macOS: keep the clipboard closed, which a chat opens by default")
 	runCmd.Flags().StringVar(&runFlags.command, "command", "", "command to run instead of the profile's saved one (split on spaces)")
 }

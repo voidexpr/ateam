@@ -163,3 +163,24 @@ func TestParseIdleStop(t *testing.T) {
 		}
 	}
 }
+
+// A built-in profile that was renamed: its old name is an error that gives
+// the new one, also where a file redeclares it to close the clipboard.
+func TestRenamedProfiles(t *testing.T) {
+	for text, want := range map[string]string{
+		`profile "desktop/clipboard" { mac_services = [] }`: `it is "capability/clipboard" now: rename it`,
+		`profile "p" { use = ["tools/docker"] }`:            `it is "capability/docker-host-danger" now`,
+		`profile "p" { use = ["desktop/clipboard"] }`:       `it is "capability/clipboard" now`,
+	} {
+		if _, err := loadText(t, text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	cfg, err := Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.ComposeProfiles([]string{"tools/docker-vm"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), `it is "capability/docker" now`) {
+		t.Errorf("an old name on the command line: %v", err)
+	}
+}

@@ -362,6 +362,12 @@ func (v *launchVM) up(ctx context.Context) error {
 	return v.machines.Keep(v.name, v.idle, v.idleEver)
 }
 
+// isVMExec reports whether an outside command is the one withVMCommands
+// adds: a profile's own entry of that name has the profile as its source.
+func isVMExec(entry broker.Entry) bool {
+	return strings.HasPrefix(entry.Source, "vm ") && slices.Equal(entry.Asked, []string{vmExecCommand})
+}
+
 // tellAgent installs, in the folder the launch works in, the skill that
 // tells an agent it has a VM and how to reach it. A folder that cannot be
 // written is said, and the launch goes on: the VM is there all the same.

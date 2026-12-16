@@ -1525,9 +1525,10 @@ profile "sandbox/ateam-fence/open" {
 // The clipboard holds what you copied last, a password included: it is
 // open for an attended agent only. `ateam chat` adds this profile on its
 // own (to paste an image, to copy an answer); run, shell and the
-// unattended commands do not. Redeclare it empty in ~/.ateam/ateam.hcl to
-// keep the clipboard closed in chat too.
-profile "desktop/clipboard" {
+// unattended commands do not. `ateam chat --no-clipboard` keeps it closed
+// for one chat; redeclared empty in ~/.ateam/ateam.hcl
+// (profile "capability/clipboard" { mac_services = [] }), for every chat.
+profile "capability/clipboard" {
   mac_services = ["clipboard"]
 }
 

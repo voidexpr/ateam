@@ -697,6 +697,12 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.composeProfiles(); err != nil {
 		return nil, err
 	}
+	// A file that still closes the clipboard of a chat by the name the
+	// profile had would close nothing, and not say so.
+	if _, ok := cfg.Profiles["desktop/clipboard"]; ok {
+		src, _ := cfg.Source("profile.desktop/clipboard.name")
+		return nil, fmt.Errorf("profile \"desktop/clipboard\" (%s:%d)%s: rename it", src.File, src.Line, renamedHint("desktop/clipboard"))
+	}
 	for _, name := range sortedKeys(cfg.Profiles) {
 		p := cfg.Profiles[name]
 		if err := cfg.validateProfileVMs(&p); err != nil {
@@ -1558,7 +1564,7 @@ func ResolvePrecheckCmd(cc *ContainerConfig, layerDirs []string, roleID string) 
 func (c *Config) ResolveProfile(name string) (*ProfileConfig, *AgentConfig, *ContainerConfig, error) {
 	prof, ok := c.Profiles[name]
 	if !ok {
-		return nil, nil, nil, fmt.Errorf("unknown profile %q", name)
+		return nil, nil, nil, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
 	}
 	return c.resolveBlocks(prof)
 }

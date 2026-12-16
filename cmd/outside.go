@@ -56,7 +56,9 @@ func outsideWarnings(list broker.List, policy *sandboxpolicy.Policy) []string {
 		// Not said for the built-in ps: every launch has it, and the broker
 		// refuses the arguments that would give more than a process list.
 		builtinPs := entry.Source == psProfile && entry.Guarded()
-		if entry.Open && entry.Where == broker.Unsandboxed && !builtinPs {
+		// Nor for the one ateam adds for a launch's VM: what follows it runs
+		// in the VM, not with the user's access.
+		if entry.Open && entry.Where == broker.Unsandboxed && !builtinPs && !isVMExec(entry) {
 			warnings = append(warnings, fmt.Sprintf(
 				"outside command %q runs %s with any arguments and no sandbox:\n"+
 					"  the sandboxed command has all of that program, with your access.\n"+

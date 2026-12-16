@@ -41,6 +41,11 @@ type launchFlags struct {
 	// agent_extra_args: `ateam profile save NAME -- ARG...`.
 	agentArgs []string
 	dryRun    bool
+	// full lists every rule where a summary is printed (--dry-run,
+	// profile show).
+	full bool
+	// noClipboard closes the clipboard of a chat (chat alone has it).
+	noClipboard bool
 	// backend replaces the profile's container with a sandbox backend, by
 	// its container name: `ateam profile export --backend`.
 	backend string
@@ -55,6 +60,10 @@ func addLaunchFlags(cmd *cobra.Command, f *launchFlags) {
 	cmd.Flags().StringVar(&f.agent, "agent", "", "agent name from ateam.hcl, replacing the profile's")
 	cmd.Flags().StringVar(&f.model, "model", "", "model of the agent, replacing the profile's")
 	addRuleFlags(cmd, &f.ruleFlags)
+}
+
+func addFullFlag(cmd *cobra.Command, f *launchFlags, when string) {
+	cmd.Flags().BoolVar(&f.full, "full", false, when+"every rule in place of the summary: each path, the filters' wildcards and overrides, what the sandbox does on its own")
 }
 
 // ruleFlags are the file and network rules a command line adds to its
@@ -147,6 +156,7 @@ const (
 
 // launchPlan is a resolved launch: what runs, where, under which rules.
 type launchPlan struct {
+	cfg       *runtime.Config
 	prof      *runtime.ProfileConfig
 	agentCfg  *runtime.AgentConfig
 	container *runtime.ContainerConfig
@@ -289,7 +299,13 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 			return nil, err
 		}
 	}
-	plan := &launchPlan{prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
+	if f.noClipboard {
+		if goruntime.GOOS != "darwin" || !cc.EnforcesPolicy() {
+			return nil, fmt.Errorf("--no-clipboard closes a system service of macOS, under a sandbox backend: this launch has none to close")
+		}
+		prof.Services = slices.DeleteFunc(slices.Clone(prof.Services), func(group string) bool { return group == "clipboard" })
+	}
+	plan := &launchPlan{cfg: cfg, prof: prof, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
 	launchEnv, _ := lookupEnv()
@@ -619,7 +635,19 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 	return append(sandboxpolicy.NonoPrefix(nono, profileFile, policy.WorkDir, silent, policy.WorkDirAccess() != "none"), env...), nil
 }
 
-// describe prints the plan: the profile, its rules and what they leave open.
+// print prints the plan by sections, or with full every rule of it.
+func (p *launchPlan) print(w io.Writer, full bool) {
+	if full {
+		p.showPaths = true
+		p.describe(w)
+		return
+	}
+	p.summarize(w)
+	p.summarizeWarnings(w)
+}
+
+// describe prints every rule of the plan, as the backend gets it, with
+// where it comes from, and what the rules leave open.
 func (p *launchPlan) describe(w io.Writer) {
 	fmt.Fprintf(w, "profile    %s\n", p.prof.Name)
 	fmt.Fprintf(w, "container  %s (%s)\n", p.container.Name, p.container.Type)
@@ -647,7 +675,7 @@ func (p *launchPlan) describe(w io.Writer) {
 		fmt.Fprintf(w, "reading    left to %s: the read filter has no rule on /\n", p.container.Type)
 	}
 	if len(p.policy.Stamps) > 0 {
-		fmt.Fprintf(w, "backend    %s: what it opens and closes on its own is no rule sent to it (`ateam profile show` lists it)\n", stampsText(p.policy.Stamps))
+		fmt.Fprintf(w, "backend    %s: what it opens and closes on its own is no rule sent to it (`ateam profile show --full` lists it)\n", stampsText(p.policy.Stamps))
 	}
 	printWildcards(w, p.policy.Expansions, p.policy.Walk, p.showPaths)
 	printFilterNotes(w, p.policy.Flags, p.policy.Replaced, p.policy.Warnings)
@@ -895,7 +923,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 		return err
 	}
 	if f.dryRun {
-		plan.describe(os.Stdout)
+		plan.print(os.Stdout, f.full)
 		fmt.Println()
 		fmt.Println(shellJoin(argv))
 		return nil

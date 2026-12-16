@@ -114,7 +114,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `dev/go`, `dev/rust`, `dev/python`, `dev/node`, `dev/deno`, `dev/all` | Each toolchain's caches (writable) and registries (reachable) |
 | `dev/github` | github.com hosts |
 | `dev/macos`, `dev/ios` | macOS: Xcode. `xcodebuild` runs outside the sandbox, and with `dev/ios` `xcrun simctl`, `xcrun devicectl` and `open -a Simulator`. SwiftPM runs in a sandbox of its own (`tools/swiftpm`). Xcode's build products, the crash reports and the simulators' devices are readable. See [Xcode](#xcode-devmacos-and-devios) |
-| `desktop/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
+| `capability/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
 | `capability/docker` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. No folder of this machine is mounted, and the VM's network is held to the hosts written for the VM (Docker Hub's, by default), not to the profile's `domains`. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["./:w"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
@@ -142,8 +142,9 @@ ateam chat --profile ../myproject.hcl
 ### Seeing what a profile does
 
 ```bash
-ateam profile show myproject            # every value and the profile it comes from, then the rules
-ateam run --profile myproject --dry-run -- make test    # the rules and the nono command line
+ateam profile show myproject            # what it gives, by sections, and what each kind of launch adds
+ateam profile show myproject --full     # every rule, as written and as the sandbox gets it
+ateam run --profile myproject --dry-run -- make test    # the same sections for one launch, and its command line
 ateam profile export myproject --out ~/sandboxes/myproject
 ```
 
@@ -348,7 +349,7 @@ profile "mine" {
 | `authorization` | `com.apple.authd` | `networksetup` asks it even to list; a command also asks it to act as an administrator, and macOS then prompts you |
 
 - **A group no profile of the launch lists is closed**, under both backends.
-- **`ateam chat` opens the clipboard**: it adds the profile `desktop/clipboard`. `run`, `shell` and the unattended commands do not. To keep it closed in chat, declare `profile "desktop/clipboard" {}` in `~/.ateam/ateam.hcl`.
+- **`ateam chat` opens the clipboard**: it adds the profile `capability/clipboard`. `run`, `shell` and the unattended commands do not. `ateam chat --no-clipboard` keeps it closed for one chat. For every chat, write `profile "capability/clipboard" { mac_services = [] }` in `~/.ateam/ateam.hcl`: an empty block changes nothing, a layer replaces only what it writes. For one `run`, `--profile capability/clipboard` opens it. The terminal's own paste (Cmd-V) types text and needs none of this.
 - Typing and pasting text into an attended session needs none of this: your terminal does the paste.
 - `--dry-run` and the launch summary print a `mac_services` line.
 - How each backend does it:
@@ -379,7 +380,7 @@ profile "mine" {
 - To find the name a tool needs: run it with `mac_sysctls = ["*"]`. If it works, the cause is a system value; narrow the list by prefix (`"kern.*"`, `"security.*"`), then by name (`sysctl -a` lists them).
 - No built-in profile uses it. Not run with a real tool yet: the plan of the launch and what fence makes of it are unit tests.
 - Run on macOS, 2026-12-07, with `ateam run`:
-  - The clipboard, both backends: `pbpaste` is refused without `desktop/clipboard` (exit 1) and prints the clipboard with it.
+  - The clipboard, both backends: `pbpaste` is refused without `capability/clipboard` (exit 1) and prints the clipboard with it.
   - `diskutil list` with `desktop/system-info`: lists the disks under both backends. Under ateam-fence it first printed nothing, with exit 0, until `com.apple.storagekitd` joined the group. A device access both backends refuse (`iokit-open-user-client CoreStorageUserClient`) does not stop it.
   - `networksetup` and `system_profiler` were not run again with the groups open.
   - Not run: `ateam chat` itself, pasting an image into an agent.

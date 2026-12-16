@@ -59,9 +59,9 @@ func composeProfile(raw, done map[string]ProfileConfig, name string, stack []str
 	}
 	if !ok {
 		if len(stack) == 0 {
-			return ProfileConfig{}, fmt.Errorf("unknown profile %q", name)
+			return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
 		}
-		return ProfileConfig{}, fmt.Errorf("profile %q uses unknown profile %q", stack[len(stack)-1], name)
+		return ProfileConfig{}, fmt.Errorf("profile %q uses unknown profile %q%s", stack[len(stack)-1], name, renamedHint(name))
 	}
 	out := ProfileConfig{Name: name, Use: own.Use, From: map[string]string{}}
 	for _, used := range own.Use {
@@ -156,6 +156,9 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 	for _, name := range names {
 		p, ok := c.Profiles[name]
 		if !ok {
+			if hint := renamedHint(name); hint != "" {
+				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, hint)
+			}
 			return ProfileConfig{}, fmt.Errorf("unknown profile %q (known: %s)", name, strings.Join(sortedKeys(c.Profiles), ", "))
 		}
 		mergeComposed(&out, &p, func(key string) string { return p.From[key] })
@@ -273,7 +276,7 @@ func (c *Config) profileLayers(name string) []string {
 // ChatProfile names the profile an attended agent gets on top of its own:
 // what a person at the terminal uses and an unattended run does not (the
 // clipboard, to paste an image or copy an answer).
-const ChatProfile = "desktop/clipboard"
+const ChatProfile = "capability/clipboard"
 
 // WithChatProfile returns prof with the services of ChatProfile added,
 // when that profile exists.
@@ -291,6 +294,41 @@ func (c *Config) WithChatProfile(prof ProfileConfig) ProfileConfig {
 		}
 	}
 	return prof
+}
+
+// renamedProfiles are built-in profiles that have another name now.
+var renamedProfiles = map[string]string{
+	"desktop/clipboard": ChatProfile,
+	"tools/docker":      "capability/docker-host-danger",
+	"tools/docker-vm":   "capability/docker",
+}
+
+func renamedHint(name string) string {
+	if now, ok := renamedProfiles[name]; ok {
+		return fmt.Sprintf(": it is %q now", now)
+	}
+	return ""
+}
+
+// UseTree is the profiles of a composition as they include each other,
+// one a line, indented under the profile that uses it. A profile used
+// twice is listed where it comes first.
+func (c *Config) UseTree(names []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	var walk func(names []string, depth int)
+	walk = func(names []string, depth int) {
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, strings.Repeat("  ", depth)+name)
+			walk(c.Profiles[name].Use, depth+1)
+		}
+	}
+	walk(names, 0)
+	return out
 }
 
 // AgentProfilePrefix names the profiles holding what an agent type needs

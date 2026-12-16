@@ -91,7 +91,7 @@ func genContext(in genContextInput) string {
 // use: those with file or network rules, macOS services or outside
 // commands. Not the sandbox ones (the base is chosen on the command line
 // and shown composed), not the agent ones (ateam adds them to every
-// launch), not desktop/clipboard (`ateam chat` adds it on its own, and the
+// launch), not capability/clipboard (`ateam chat` adds it on its own, and the
 // clipboard may hold a password: not for commands and shells), not the
 // generator's own.
 func profileCatalog(cfg *runtime.Config, genProfile string) string {
@@ -99,7 +99,7 @@ func profileCatalog(cfg *runtime.Config, genProfile string) string {
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		p := cfg.Profiles[name]
 		switch {
-		case strings.HasPrefix(name, "sandbox/"), strings.HasPrefix(name, "agent/"), name == "desktop/clipboard",
+		case strings.HasPrefix(name, "sandbox/"), strings.HasPrefix(name, "agent/"), name == "capability/clipboard",
 			name == genProfile, name == genProfileDefault, strings.HasPrefix(name, genProfileDefault+"/"):
 			continue
 		}

@@ -75,21 +75,23 @@ var profileListCmd = &cobra.Command{
 var profileShowCmd = &cobra.Command{
 	Use:   "show [NAME|FILE]...",
 	Short: "Show a composed profile and where each value comes from",
-	Long: `Show what a launch with the same profiles and flags would use: every
-value with the profile it comes from, the read and the write filter
-combined from every profile used (each rule as written, with the profile
-it is written in), then the rules as the sandbox backend gets them, and
-the warnings of the filters.
+	Long: `Show what a launch with the same profiles and flags gets, in the same
+sections every time, each value with the profile it comes from: the
+profiles used, files, network, VM, outside commands, sockets and system
+services, environment, what each kind of launch adds (chat, an unattended
+run), and the warnings. More than a few paths of one profile are counted.
 
-The rule on / comes first: 'exclude /' closes reading by default. The
-rules that describe what the sandbox does on its own (the native
-profiles) are listed apart: they are not sent to it. When the installed
-backend is not the version they were taken from, a warning names both
-versions.
+--full lists every rule instead: the read and the write filter combined
+from every profile used (each rule as written), then the rules as the
+sandbox backend gets them. The rules that describe what the sandbox does
+on its own (the native profiles) are listed apart: they are not sent to
+it. When the installed backend is not the version they were taken from, a
+warning names both versions.
 
 Example:
   ateam profile show sandbox/nono/open dev/go
-  ateam profile show myproject --write ~/tmp/scratch`,
+  ateam profile show myproject --write ~/tmp/scratch
+  ateam profile show myproject --full`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		profileShowFlags.profiles = append(args, profileShowFlags.profiles...)
 		grantDir, _, layers, err := launchPlaces()
@@ -104,13 +106,24 @@ Example:
 		if err != nil {
 			return err
 		}
-		printComposedProfile(os.Stdout, prof)
 		// The launch planned below loads the configuration again: it
 		// reads the wildcard rules against the same listings.
 		profileShowFlags.walks = cfg.Walks()
-		filters := printCombinedFilters(os.Stdout, cfg, prof, grantDir)
-		// The backend view needs a command; `true` stands in for one.
+		// The backend view needs a command; the shell stands in for one.
 		plan, err := planLaunch(&profileShowFlags, modeShell, nil)
+		if err == nil && plan.policy != nil && !profileShowFlags.full {
+			plan.summarize(os.Stdout)
+			var extra []string
+			if env, _ := lookupEnv(); env != nil && env.Config != nil {
+				extra = env.Config.SandboxExtra.AllowDomains
+			}
+			plan.summarizeByLaunch(os.Stdout, extra)
+			plan.summarizeWarnings(os.Stdout)
+			fmt.Println("\n--full lists every rule, as written and as the sandbox gets it.")
+			return nil
+		}
+		printComposedProfile(os.Stdout, prof)
+		filters := printCombinedFilters(os.Stdout, cfg, prof, grantDir)
 		if err != nil || plan.policy == nil {
 			// The launch summary, which lists them, is not printed.
 			if filters != nil && len(filters.Flags)+len(filters.Replaced)+len(filters.Warnings)+len(filters.Expansions) > 0 {
@@ -124,8 +137,7 @@ Example:
 			return nil
 		}
 		fmt.Println()
-		plan.showPaths = true
-		plan.describe(os.Stdout)
+		plan.print(os.Stdout, true)
 		return nil
 	},
 }
@@ -516,6 +528,7 @@ func exportProfile(f *launchFlags, out string) error {
 
 func init() {
 	addLaunchFlags(profileShowCmd, &profileShowFlags)
+	addFullFlag(profileShowCmd, &profileShowFlags, "")
 	addLaunchFlags(profileSaveCmd, &profileSaveFlags)
 	profileSaveCmd.Flags().StringVar(&profileSaveFlags.command, "command", "", "command the profile saves for `ateam run` (split on spaces)")
 	profileSaveCmd.Flags().BoolVar(&profileSaveProject, "in-project", false, "save into the project's .ateam/profiles/ instead of the user's")
