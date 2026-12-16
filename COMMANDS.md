@@ -704,6 +704,8 @@ ateam run --profile sandbox/ateam-fence/project,capability/docker -- docker ps
 - After its command, a launch says in one line what its own proxy and its VM's refused, by host.
 - **Idle stop**: none by default (`idle_stop`, default `"never"`). With `idle_stop = "30m"` in the `vm` block, the VM is stopped once no launch that uses it still runs and its proxy let nothing through for that long. Nothing on disk is lost.
 - **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm` block.
+- **A command in the VM, from the session**: `ateam-vm-exec CMD ARGS...`, the other outside command ateam adds to such a launch. It runs `ateam vm exec` for the launch's VM: as the VM's user, `sudo` for root, in the launch's folder when the VM mounts it.
+- **The agent is told by a skill file**: at each such launch ateam writes `.claude/skills/ateam-vm/SKILL.md` (Claude Code) and `.agents/skills/ateam-vm/SKILL.md` (Codex) in the launch's folder, the same file. It says what the VM is, the two commands, and what the VM sees and reaches. The file is ateam's: it is written again at each launch, its folder ignores itself for git, and it stays after the launch (its text tells the agent to check that `ateam-vm-exec` exists). Whether Codex reads `.agents/skills` in the version you run was not checked with a real Codex session: its docs name that folder.
 
 ```bash
 ateam vm ls                                    # the VMs and the images, this folder's first
@@ -767,6 +769,8 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 - A build that fails leaves its VM stopped, to look at; the next build makes it again.
 - A block with `clone_image` has no image of ateam's: the VM it names is cloned as it is.
 - `ateam vm rm img-BLOCK-KEY` removes an image: it is built again at the next use.
+
+**`ateam vm exec [NAME] -- CMD [ARGS...]`** runs a command in a VM that runs, as the VM's user, with the terminal as its input and output, and ends with its exit code. With no name it is this folder's VM. The command starts in the current folder when the VM mounts it, in the VM's home otherwise. `ateam vm exec -- sudo apt-get install -y jq` is root in the VM. It reaches what the VM reaches: the hosts of its profile, through the VM's proxy.
 
 **`ateam vm rebuild [BLOCK]`** builds the image of a `vm` block again and prints its name: for a newer system or newer packages, the template being the same. It takes minutes. The VMs made from the image of before stay as they are: `ateam vm rm NAME` to have one made again from the new image. A block with `clone_image` is refused: ateam does not build that image.
 

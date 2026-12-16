@@ -17,6 +17,8 @@
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
 #   6. a place's command starts it again by itself
 #   7. ateam-vm-up starts it again from inside a session
+#   8. ateam-vm-exec runs a command in it from inside a session, and the
+#      skill that tells an agent of its VM is installed
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -115,6 +117,16 @@ sleep 8
 "$ATEAM" vm stop "$VM" >/dev/null 2>&1
 wait "$session"
 case "$(cat session.out)" in *lima-vmtest-*) pass "docker answers again after ateam-vm-up" ;; *) fail "ateam-vm-up" "$(cat up.out session.out 2>/dev/null)" ;; esac
+
+echo "===== 8. ateam-vm-exec, from inside a session: a command in the VM, as root too"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'ateam-vm-exec sh -c "uname -s; cat marker.txt"; ateam-vm-exec sudo id -u; ateam-vm-exec sh -c "exit 7"; echo "exit $?"' 2>&1)
+case "$out" in *Linux*"seen from the VM"*) pass "a command runs in the VM, in the launch's folder" ;; *) fail "ateam-vm-exec" "$out" ;; esac
+case "$out" in *"
+0
+"*) pass "sudo is root in the VM" ;; *) fail "ateam-vm-exec sudo" "$out" ;; esac
+case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
+if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'

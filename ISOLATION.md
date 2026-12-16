@@ -434,6 +434,8 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `capability/docker`) sees **
   - A session whose profile has the VM (`--profile sandbox,my-docker`): the session's command uses the VM, and reaches its mounts.
   - A place (`"make test-docker @ sandbox,my-docker"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
 
+**A session whose profile has a VM is root in that VM.** ateam adds the outside command `ateam-vm-exec` to it, which runs any command in the VM, `sudo` included. This opens nothing the VM's Docker did not: a command given a VM's Docker is root in that VM already. What holds is around the VM, not in it: the folders it mounts, and the hosts it reaches, by a rule on this machine that root in the VM cannot change.
+
 **What is mounted is open to the VM whole, including what the sandbox closes in it.** The rules of a launch's sandbox are for the command on this machine. What runs in the VM is not under them: it reads every file of a mount, and writes every file of a writable one. A VM that mounts the project folder mounts `.git` (its hooks, its config) and `.ateam` (ateam's own state: its database, the logs of other agents' runs) with it, so a command that uses the VM can change them. With the working folder mounted writable (`mounts = ["./:w"]`), that means in particular:
 
 | In the working folder | Under the sandbox | Through the VM (a container that mounts the folder) |

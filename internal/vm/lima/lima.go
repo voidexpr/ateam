@@ -334,8 +334,27 @@ func (l *Driver) replaceInConfig(name, old, new string) error {
 // input, and returns its output; what it writes to its error output goes
 // to Out. A command that fails is an error.
 func (l *Driver) Exec(ctx context.Context, name string, stdin io.Reader, command ...string) ([]byte, error) {
-	args := append([]string{"shell", "--start=false", name, "--"}, command...)
-	return l.call(ctx, limaCall{args: args, stdin: stdin, out: l.Out})
+	return l.call(ctx, limaCall{args: shellArgs(name, command), stdin: stdin, out: l.Out})
+}
+
+// Command is limactl's shell in a VM that runs, never one it would start:
+// a VM is started by ateam, which holds its network. Lima runs the
+// command in the folder limactl itself runs in when the VM has it, and in
+// the user's home otherwise.
+func (l *Driver) Command(name, dir string, argv ...string) (*exec.Cmd, error) {
+	path, err := exec.LookPath("limactl")
+	if err != nil {
+		return nil, errors.New("limactl is not installed: the VMs of ateam run on Lima (https://lima-vm.io, `brew install lima`)")
+	}
+	cmd := exec.Command(path, shellArgs(name, argv)...)
+	cmd.Env = append(os.Environ(), "LIMA_HOME="+l.Home)
+	cmd.Dir = dir
+	return cmd, nil
+}
+
+// shellArgs are limactl's arguments to run argv in a VM.
+func shellArgs(name string, argv []string) []string {
+	return append([]string{"shell", "--start=false", name, "--"}, argv...)
 }
 
 // dir is the folder Lima keeps a VM in.

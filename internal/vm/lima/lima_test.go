@@ -247,6 +247,9 @@ func TestStartOpenStopDelete(t *testing.T) {
 	if _, there := fake.vms["build"]; there || fake.calls[len(fake.calls)-1] != "delete --force build" {
 		t.Errorf("delete: %v", fake.calls)
 	}
+	if got := strings.Join(shellArgs("build", []string{"sudo", "ls", "-l"}), " "); got != "shell --start=false build -- sudo ls -l" {
+		t.Errorf("shellArgs = %s", got)
+	}
 	if got := lima.LookCommand("build"); got != "LIMA_HOME="+lima.Home+" limactl shell build" {
 		t.Errorf("LookCommand = %s", got)
 	}

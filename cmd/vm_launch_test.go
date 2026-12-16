@@ -93,6 +93,11 @@ func TestLaunchWithAVM(t *testing.T) {
 	if !ok || entry.Where != broker.Unsandboxed || !slices.Equal(entry.Run[1:], []string{"vm", "up", v.name}) {
 		t.Errorf("the command that starts the VM again: %+v", entry)
 	}
+	// The command that runs a command in the VM: any arguments follow.
+	in, ok := plan.outside.Match([]string{vmExecCommand, "sudo", "apt-get", "install", "-y", "jq"})
+	if !ok || in.Where != broker.Unsandboxed || !in.Open || !slices.Equal(in.Run[1:], []string{"vm", "exec", v.name, "--", "sudo", "apt-get", "install", "-y", "jq"}) {
+		t.Errorf("the command that runs a command in the VM: %+v", in)
+	}
 	var out bytes.Buffer
 	plan.describe(&out)
 	if !strings.Contains(out.String(), "vm         "+v.name+` (vm "docker"); its Docker given to the command; mounted: `+work+":w; network held to ") || !strings.Contains(out.String(), "stopped after 30m0s unused") {

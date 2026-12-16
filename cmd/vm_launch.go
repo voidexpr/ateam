@@ -16,6 +16,7 @@ import (
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
+	"github.com/ateam/internal/skills"
 	"github.com/ateam/internal/vm"
 )
 
@@ -49,6 +50,13 @@ type launchVM struct {
 // launch started again (it was stopped by hand, the machine slept): an
 // outside command ateam adds to a launch whose profile names a VM.
 const vmUpCommand = "ateam-vm-up"
+
+// vmExecCommand is what a sandboxed command types to run a command in
+// the VM of its launch, as the VM's user: `ateam-vm-exec CMD ARGS...`.
+// The other outside command ateam adds to a launch whose profile has a
+// VM. What it opens is the VM, which the launch's Docker already was:
+// root in a machine that sees its mounts and reaches its hosts.
+const vmExecCommand = "ateam-vm-exec"
 
 // launchVMName names the VM of a block for the folder a launch works in:
 // the folder's name, as far as a VM's name takes it, then what tells two
@@ -349,6 +357,18 @@ func (v *launchVM) up(ctx context.Context) error {
 	return v.machines.Keep(v.name, v.idle, v.idleEver)
 }
 
+// tellAgent installs, in the folder the launch works in, the skill that
+// tells an agent it has a VM and how to reach it. A folder that cannot be
+// written is said, and the launch goes on: the VM is there all the same.
+func (v *launchVM) tellAgent(workDir string) {
+	if v == nil {
+		return
+	}
+	if err := skills.Install(workDir, skills.VM); err != nil {
+		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s and %s all the same\n", err, vmExecCommand, vmUpCommand)
+	}
+}
+
 // describe says, for a launch's summary, what VM it gets.
 func (v *launchVM) describe() string {
 	mounts := "nothing of this machine mounted"
@@ -370,9 +390,10 @@ func (v *launchVM) describe() string {
 	return fmt.Sprintf("%s (vm %q); %s; %s; %s; %s", v.name, v.block, docker, mounts, network, idle)
 }
 
-// withVMUp adds to the outside commands of a launch the one that starts
-// its VM again.
-func withVMUp(list broker.List, v *launchVM) (broker.List, error) {
+// withVMCommands adds to the outside commands of a launch the two that
+// are its VM's: the one that starts it again, and the one that runs a
+// command in it.
+func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 	if v == nil {
 		return list, nil
 	}
@@ -383,6 +404,10 @@ func withVMUp(list broker.List, v *launchVM) (broker.List, error) {
 	return append(list, broker.Entry{
 		Text:  vmUpCommand + " => ateam vm up " + v.name + " @ " + broker.Unsandboxed,
 		Asked: []string{vmUpCommand}, Run: []string{self, "vm", "up", v.name},
+		Where: broker.Unsandboxed, Source: v.source(),
+	}, broker.Entry{
+		Text:  vmExecCommand + " * => ateam vm exec " + v.name + " -- @ " + broker.Unsandboxed,
+		Asked: []string{vmExecCommand}, Run: []string{self, "vm", "exec", v.name, "--"}, Open: true,
 		Where: broker.Unsandboxed, Source: v.source(),
 	}), nil
 }

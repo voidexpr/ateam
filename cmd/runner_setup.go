@@ -696,7 +696,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 	if err != nil {
 		return nil, err
 	}
-	if list, err = withVMUp(list, machine); err != nil {
+	if list, err = withVMCommands(list, machine); err != nil {
 		return nil, err
 	}
 	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name)
@@ -743,6 +743,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 			if err := machine.up(ctx); err != nil {
 				return err
 			}
+			machine.tellAgent(policy.WorkDir)
 			return outside.begin()
 		},
 	}, nil

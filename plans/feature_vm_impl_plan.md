@@ -327,6 +327,27 @@ Then:
 
 ## D. After A and B
 
+**Built 2026-12-15**, but for ssh: `ateam vm exec`, the outside command
+`ateam-vm-exec`, the skill mechanism (`internal/skills`, texts in
+`defaults/skills/`) with the VM's skill as the first.
+
+- Settled while building the skill: it is installed for Claude Code
+  (`.claude/skills/`) and for Codex (`.agents/skills/`, the folder its
+  docs name; one OpenAI page still says `.codex/skills`, and no real
+  Codex session was run to check), the same file; the file is ateam's and written
+  again at each launch that has a VM; its folder holds a `.gitignore`
+  that ignores the folder, so the project's own is not touched; it stays
+  after the launch, because other launches of the folder may use it, and
+  its text tells the agent to check that `ateam-vm-exec` exists.
+- **ssh through the proxy is a work item of its own, put off (owner,
+  2026-12-15).** What is known: ssh does not read `ALL_PROXY`; `nc -X 5`
+  has no SOCKS password; so it needs a small command of ateam's as
+  `ProxyCommand` (it reads the proxy's URL from the environment and
+  opens `CONNECT host:22`), set through `GIT_SSH_COMMAND` for git. The
+  proxy side is built: port 22 is carried when `HOST:22` is in `domains`.
+
+What was planned:
+
 - `ateam vm exec [VM] -- CMD...`, and the outside command
   `ateam-vm-exec` ateam adds beside `ateam-vm-up`: a command run in the
   launch's VM, as its user.

@@ -398,7 +398,8 @@ A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `
 | Leases and the keeper (`_vm-keeper`) | `internal/vm/keeper.go` |
 | The proxy's config and policy; its child's macOS sandbox | `internal/vm/proxy.go`, `policy.go`, `seatbelt.go` |
 | The proxy itself (HTTP and SOCKS5 on one port): ateam's own code, first copied from DevVM | `internal/vmproxy/`, SOCKS in `proxy/socks.go` |
-| The VM of a launch and of a place: plan, grants, create, up | `cmd/vm_launch.go` |
+| The VM of a launch and of a place: plan, grants, create, up; the outside commands `ateam-vm-up` and `ateam-vm-exec` | `cmd/vm_launch.go` |
+| Skill files ateam installs for an agent (the VM's is the first): the mechanism, and the texts | `internal/skills/`, `defaults/skills/*.md` |
 | `ateam vm ...` and the hidden commands | `cmd/vm.go` |
 
 On disk:

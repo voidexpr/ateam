@@ -118,6 +118,11 @@ func (f *fakeDriver) Exec(_ context.Context, name string, stdin io.Reader, argv 
 	return nil, nil
 }
 
+func (f *fakeDriver) Command(name, dir string, argv ...string) (*exec.Cmd, error) {
+	f.say(append([]string{"command", name, dir}, argv...)...)
+	return exec.Command("true"), nil
+}
+
 func (f *fakeDriver) Stop(_ context.Context, name string) error {
 	f.say("stop", name)
 	f.vms[name] = "Stopped"

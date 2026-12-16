@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -84,6 +85,11 @@ type Driver interface {
 	// Exec runs a command in a running VM, as its user, with stdin as its
 	// input, and returns its output. A command that fails is an error.
 	Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
+	// Command is a command of this machine that runs argv in a running
+	// VM, as its user: its input, its outputs and its exit code are the
+	// VM command's. It runs in dir when the VM sees that folder, in the
+	// user's home otherwise. Not started: the caller runs it.
+	Command(name, dir string, argv ...string) (*exec.Cmd, error)
 	// Stop stops a running VM.
 	Stop(ctx context.Context, name string) error
 	// Delete removes a VM and its disk, running or not.

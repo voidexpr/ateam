@@ -485,6 +485,61 @@ func gib(bytes int64) string {
 	return fmt.Sprintf("%.1f GiB", float64(bytes)/(1<<30))
 }
 
+var vmExecCmd = &cobra.Command{
+	Use:   "exec [NAME] -- CMD [ARGS...]",
+	Short: "Run a command in a VM, as its user",
+	Long: `Runs CMD in the VM of this folder, or in the VM named, as the VM's
+user, with this terminal as its input and output, and ends with its exit
+code. The VM must run (` + "`ateam vm up`" + `).
+
+  ateam vm exec -- uname -a
+  ateam vm exec docker -- sudo apt-get install -y jq
+  ateam vm exec -- sh -c 'cd /tmp && ls | wc -l'
+
+The command starts in the current folder when the VM mounts it, and in
+the VM's home otherwise. It reaches what the VM reaches: the hosts of
+its profile, through the VM's proxy.
+
+A sandboxed session whose profile has a VM runs the same as
+` + "`ateam-vm-exec CMD ARGS...`" + `, an outside command ateam adds to it.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dash := cmd.ArgsLenAtDash()
+		if dash < 0 || dash > 1 || len(args) == dash {
+			return fmt.Errorf("want: ateam vm exec [NAME] -- CMD [ARGS...]")
+		}
+		machines, err := vmMachines()
+		if err != nil {
+			return err
+		}
+		names, err := vmCommandTargets(cmd, machines, args[:dash])
+		if err != nil {
+			return err
+		}
+		if len(names) != 1 {
+			return fmt.Errorf("this folder has several VMs: name one of %s", strings.Join(names, ", "))
+		}
+		inst, _, err := machines.Find(cmd.Context(), names[0])
+		if err != nil {
+			return err
+		}
+		if !inst.Running() {
+			return fmt.Errorf("the VM %s is %s: start it first (ateam vm up %s; ateam-vm-up from a sandboxed session)", inst.Name, inst.Status, inst.Name)
+		}
+		dir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		run, err := machines.Driver.Command(inst.Name, dir, args[dash:]...)
+		if err != nil {
+			return err
+		}
+		if code := runAttached(run, nil); code != 0 {
+			os.Exit(code)
+		}
+		return nil
+	},
+}
+
 // eachVMTarget runs do for each VM a command means, saying which.
 func eachVMTarget(cmd *cobra.Command, args []string, verb string, do func(*vm.Machines, string) error) error {
 	machines, err := vmMachines()
@@ -730,7 +785,7 @@ func init() {
 	for _, c := range []*cobra.Command{vmUpCmd, vmStopCmd, vmRmCmd} {
 		c.Flags().BoolVar(&vmAll, "all", false, "every folder's VMs, not this folder's")
 	}
-	vmCmd.AddCommand(vmUpCmd, vmRebuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmLogCmd)
+	vmCmd.AddCommand(vmUpCmd, vmExecCmd, vmRebuildCmd, vmLsCmd, vmStopCmd, vmRmCmd, vmLogCmd)
 	proxyCmd.AddCommand(proxyRunCmd)
 	rootCmd.AddCommand(vmCmd, vmProxyChildCmd, vmProxyDaemonCmd, vmQEMUCmd, vmPipeCmd, vmKeeperCmd)
 }

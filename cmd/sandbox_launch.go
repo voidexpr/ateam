@@ -307,7 +307,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		if plan.vm, err = planLaunchVM(cfg, prof, grantDir); err != nil {
 			return nil, err
 		}
-		if plan.outside, err = withVMUp(plan.outside, plan.vm); err != nil {
+		if plan.outside, err = withVMCommands(plan.outside, plan.vm); err != nil {
 			return nil, err
 		}
 		if plan.broker, plan.outside, err = planOutsideBroker(cfg, launchEnv, plan.outside, plan.ateamHome, projectDir, grantDir, prof.Name); err != nil {
@@ -914,6 +914,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 	if err := plan.vm.up(context.Background()); err != nil {
 		return err
 	}
+	plan.vm.tellAgent(plan.policy.WorkDir)
 	warnFilters(os.Stderr, plan.policy, false)
 	warnPlaces(os.Stderr, plan.broker)
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {
