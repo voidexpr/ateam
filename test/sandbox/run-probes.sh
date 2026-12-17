@@ -345,6 +345,54 @@ keychain_write() {
     return 1
 }
 
+# chrome_page: on macOS, with Chrome installed, a headless Chrome on a
+# throwaway profile renders a page. The group "chrome" of mac_services lets
+# it offer its Mach service; its lock socket goes where the backend allows
+# one; its own sandbox is off, since a sandbox does not nest.
+chrome_page() {
+    local chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" out status log pid
+    echo
+    echo "== $backend: chrome"
+    cat >"$ROOT/chrome.hcl" <<EOF
+profile "probe/chrome" {
+  use          = ["sandbox/$backend/project"]
+  mac_services = ["chrome"]
+  env          = ["MAC_CHROMIUM_TMPDIR=/tmp/fence"]
+}
+EOF
+    if [ ${#dry[@]} -eq 0 ]; then
+        log="$ROOT/denials-$backend-chrome.log"
+        /usr/bin/log stream --style compact --predicate 'eventMessage CONTAINS "deny(" AND eventMessage CONTAINS "Chrome"' >"$log" 2>&1 &
+        pid=$!
+        sleep 2
+    fi
+    out=$(cd "$ROOT/proj" && "$ATEAM" run --profile "$ROOT/chrome.hcl" ${dry[@]+"${dry[@]}"} -- \
+        /bin/sh -c 'd=$(mktemp -d) || exit 1
+            "$0" --headless=new --no-sandbox --use-mock-keychain --password-store=basic --no-first-run \
+                --user-data-dir="$d" --dump-dom "data:text/html,<p>chrome-probe</p>" & p=$!
+            (sleep 40; kill $p) >/dev/null 2>&1 & w=$!
+            wait $p; code=$?; kill $w; exit $code' "$chrome" 2>&1 </dev/null)
+    status=$?
+    if [ ${#dry[@]} -gt 0 ]; then
+        printf '%s\n' "$out"
+        return "$((status != 0))"
+    fi
+    sleep 2
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    case $out in
+    *'chrome-probe</p>'*)
+        echo "PASS a headless Chrome rendered a page"
+        return 0
+        ;;
+    esac
+    echo "FAIL Chrome rendered no page (exit $status):"
+    printf '%s\n' "$out" | tail -8 | cut -c1-220
+    echo "-- refused (system log: count, operation, name):"
+    sed -n 's/.*deny([0-9]*) \([a-z*-]*\) \(.*\)/\1 \2/p' "$log" | sed -e 's/ *CMD64_.*//' | sort | uniq -c | sort -rn | head -40
+    return 1
+}
+
 # not_judged STATUS SUITE: records a suite whose result does not fail the run.
 not_judged() {
     case $1 in
@@ -503,6 +551,17 @@ for backend in "$@"; do
             judge $status keychain
         else
             not_judged $status keychain
+        fi
+    fi
+
+    # chrome (macOS): judged under ateam-fence, reported under nono.
+    if [ "$(uname -s)" = Darwin ] && [ -d "/Applications/Google Chrome.app" ]; then
+        chrome_page
+        status=$?
+        if [ "$backend" = ateam-fence ]; then
+            judge $status chrome
+        else
+            not_judged $status chrome
         fi
     fi
 

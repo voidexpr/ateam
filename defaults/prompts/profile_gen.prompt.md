@@ -56,6 +56,7 @@ Tests that start a server on localhost:
 - On macOS they fail unless all of this machine's localhost is open, which reaches every local service of the owner.
 - First choice: a command of the project that runs them in Docker or in the VM. If there is none, suggest one under "Not covered". Do not write an entry for a target that does not exist.
 - Else, for the tests alone: `"make test @ current --domain localhost"`. Good for both systems: on Linux `localhost` opens nothing more. Not in the `domains` of the session.
+- Tests that start a headless Chrome, on macOS, need more: `mac_services = ["chrome"]`, `env = ["MAC_CHROMIUM_TMPDIR=/tmp/fence"]`, and Chrome started with `--no-sandbox`. When the tests do not pass that flag, say so under "Not covered".
 - A fixed port is fine on both systems: `listen = ["5173"]` to serve on it, `domains = ["localhost:5432"]` to reach a service of this machine.
 
 ## Hosts

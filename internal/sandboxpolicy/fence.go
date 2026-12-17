@@ -17,12 +17,13 @@ type FenceConfig struct {
 	MacOS      *fenceMacOS     `json:"macos,omitempty"`
 }
 
-// fenceMacOS holds the system services (Mach lookups) a command may reach
-// and the system values (sysctl) it may read besides fence's own lists:
+// fenceMacOS holds the system services (Mach names) a command may reach
+// or offer, and the system values (sysctl) it may read besides fence's own lists:
 // fence refuses every other.
 type fenceMacOS struct {
 	Mach struct {
-		Lookup []string `json:"lookup"`
+		Lookup   []string `json:"lookup"`
+		Register []string `json:"register,omitempty"`
 	} `json:"mach"`
 	Sysctl struct {
 		Read []string `json:"read,omitempty"`
@@ -190,6 +191,7 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 	if names := p.machServices(true); goos == "darwin" && len(names)+len(p.Sysctls) > 0 {
 		cfg.MacOS = &fenceMacOS{}
 		cfg.MacOS.Mach.Lookup = names
+		cfg.MacOS.Mach.Register = p.registeredServices()
 		cfg.MacOS.Sysctl.Read = p.Sysctls
 	}
 	// fence's list holds names alone. The rest is given to ateam's proxy

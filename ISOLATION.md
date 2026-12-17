@@ -74,7 +74,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 | Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. localhost is opened by its own entries: on macOS it is this machine's, under ateam-fence one port at a time or whole (nono opens all of it with any host); on Linux the sandbox has one of its own. See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
-| System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
+| System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`, `chrome`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
 | System values (macOS) | Under ateam-fence a command reads a fixed list of `sysctl` values, plus the profile's `mac_sysctls`. Under nono it reads them all. See [System values](#system-values-macos). |
 | Unix sockets | On macOS, only the profile's `sockets` (and `--socket`) can be connected to: a read rule shows a socket and no more. See [Unix sockets](#unix-sockets). |
 
@@ -348,6 +348,7 @@ profile "mine" {
 | `clipboard` | `com.apple.pasteboard.1` | `pbpaste`, `pbcopy`, an image pasted into an agent. It holds what you copied last, a password included |
 | `disks` | `com.apple.DiskArbitration.diskarbitrationd`, `com.apple.storagekitd`, `com.apple.storagekitd.dm` | `diskutil list`, `system_profiler SPStorageDataType` |
 | `authorization` | `com.apple.authd` | `networksetup` asks it even to list; a command also asks it to act as an administrator, and macOS then prompts you |
+| `chrome` | `com.google.Chrome.MachPortRendezvousServer.*`, and the same name for Chrome Beta, Dev and Canary, Chrome for Testing and Chromium | Starting a Chrome in the sandbox: its first process offers this service, and the ones it starts reach it. See [Chrome in the sandbox](#chrome-in-the-sandbox-macos) |
 
 - **A group no profile of the launch lists is closed**, under both backends.
 - **`ateam chat` opens the clipboard**: it adds the profile `capability/clipboard`. `run`, `shell` and the unattended commands do not. `ateam chat --no-clipboard` keeps it closed for one chat. For every chat, write `profile "capability/clipboard" { mac_services = [] }` in `~/.ateam/ateam.hcl`: an empty block changes nothing, a layer replaces only what it writes. For one `run`, `--profile capability/clipboard` opens it. The terminal's own paste (Cmd-V) types text and needs none of this.
@@ -355,8 +356,28 @@ profile "mine" {
 - `--dry-run` and the launch summary print a `mac_services` line.
 - How each backend does it:
   - ateam-fence refuses every service outside a fixed list of its own (logging, fonts, name lookups); the groups listed are added to it.
-  - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these three groups only.
+  - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these groups only.
 - The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`.
+
+### Chrome in the sandbox (macOS)
+
+A test that starts a headless Chrome of its own can run under ateam-fence:
+
+```hcl
+profile "mine" {
+  use          = ["sandbox/ateam-fence/project", "dev/go"]
+  mac_services = ["chrome"]
+  env          = ["MAC_CHROMIUM_TMPDIR=/tmp/fence"]
+}
+```
+
+- `MAC_CHROMIUM_TMPDIR` is where Chrome puts its lock socket. Without it Chrome uses the per-user temporary folder, where ateam-fence refuses a socket, and stops with exit status 21.
+- **Start Chrome with `--no-sandbox`.** Its own sandbox cannot start inside another, so ateam-fence is then the only one around it. Use it for pages of your own, not to browse.
+- Give it a throwaway profile (`--user-data-dir`, under `$TMPDIR`), and `--use-mock-keychain --password-store=basic`.
+- A DevTools port chosen at random needs all of localhost: `--domain localhost` on the entry that runs the tests.
+- **Not under nono**: it refuses the lock socket (checked 2026-12-16, nono 0.82.0).
+- **Scripting an application (AppleScript, `osascript`) stays closed**, and no setting opens it: it would reach your own Chrome, with the sites you are signed in to. Use an outside command that runs one fixed script, kept where the session cannot write.
+- Checked with Chrome 159 by `make test-sandbox` (suite `chrome`, when Chrome is installed).
 
 ### System values (macOS)
 

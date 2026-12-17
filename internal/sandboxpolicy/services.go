@@ -10,7 +10,8 @@ import (
 // serviceGroups names the macOS system services a profile can open, by
 // what they are for. A program reaches such a service by its name (a Mach
 // lookup), not through a file or the network, so no file or network rule
-// covers it: the clipboard is read through one.
+// covers it: the clipboard is read through one. A name ending in "*" is a
+// prefix.
 //
 // The names were read in the system's log of refusals, from pbpaste,
 // diskutil list, system_profiler SPStorageDataType and
@@ -23,7 +24,23 @@ var serviceGroups = map[string][]string{
 	"disks": {"com.apple.DiskArbitration.diskarbitrationd", "com.apple.storagekitd", "com.apple.storagekitd.dm"},
 	// The authorization service: networksetup asks it even to list.
 	"authorization": {"com.apple.authd"},
+	// Chrome's own: its first process registers the service, and the ones
+	// it starts (a tab, the network) look it up to be given their part.
+	// Without it Chrome stops at launch. A group of registeredGroups.
+	"chrome": {
+		"com.google.Chrome.MachPortRendezvousServer.*",
+		"com.google.Chrome.beta.MachPortRendezvousServer.*",
+		"com.google.Chrome.dev.MachPortRendezvousServer.*",
+		"com.google.Chrome.canary.MachPortRendezvousServer.*",
+		"com.google.chrome.for.testing.MachPortRendezvousServer.*",
+		"org.chromium.Chromium.MachPortRendezvousServer.*",
+	},
 }
+
+// registeredGroups are the groups whose services the command offers
+// itself (a Mach register), besides reaching them. Both backends refuse
+// every other registration.
+var registeredGroups = []string{"chrome"}
 
 // ServiceGroups lists the names a profile's services may hold.
 func ServiceGroups() []string {
@@ -61,13 +78,36 @@ func (p *Policy) machServices(open bool) []string {
 	return names
 }
 
-// closedServiceRules are the raw Seatbelt rules that close, under nono,
-// the groups a policy does not open: nono lets a command look up every
-// service but the keychain's.
-func closedServiceRules(p *Policy) []string {
+// registeredServices returns the names the policy lets a command register.
+func (p *Policy) registeredServices() []string {
+	var names []string
+	for _, group := range registeredGroups {
+		if slices.Contains(p.Services, group) {
+			names = append(names, serviceGroups[group]...)
+		}
+	}
+	return names
+}
+
+// machName is the Seatbelt filter for a service name, or for a prefix
+// ending in "*".
+func machName(name string) string {
+	if prefix, ok := strings.CutSuffix(name, "*"); ok {
+		return fmt.Sprintf("(global-name-prefix %s)", seatbeltString(prefix))
+	}
+	return fmt.Sprintf("(global-name %s)", seatbeltString(name))
+}
+
+// serviceRules are the raw Seatbelt rules that close, under nono,
+// the groups a policy does not open (nono lets a command look up every
+// service but the keychain's), and let it register those it may offer.
+func serviceRules(p *Policy) []string {
 	var rules []string
 	for _, name := range p.machServices(false) {
-		rules = append(rules, fmt.Sprintf("(deny mach-lookup (global-name %s))", seatbeltString(name)))
+		rules = append(rules, fmt.Sprintf("(deny mach-lookup %s)", machName(name)))
+	}
+	for _, name := range p.registeredServices() {
+		rules = append(rules, fmt.Sprintf("(allow mach-register %s)", machName(name)))
 	}
 	return rules
 }

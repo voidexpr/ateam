@@ -1519,8 +1519,9 @@ profile "sandbox/ateam-fence/open" {
 // macOS system services a command may reach, by group: `mac_services`. A
 // program asks such a service by name, not through a file or the network
 // (the clipboard is read that way), so it has a list of its own. The
-// groups: clipboard, disks, authorization. A group no profile of the
-// launch lists is closed under both backends.
+// groups: clipboard, disks, authorization, chrome (to start a Chrome, see
+// ISOLATION.md). A group no profile of the launch lists is closed under
+// both backends.
 //
 // The clipboard holds what you copied last, a password included: it is
 // open for an attended agent only. `ateam chat` adds this profile on its

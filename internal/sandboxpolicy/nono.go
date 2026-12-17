@@ -162,7 +162,7 @@ func RenderNono(p *Policy, info NonoInfo, goos string) (*NonoProfile, error) {
 		// only).
 		AllowParentOfProtected: slices.ContainsFunc(grants, func(g Rule) bool { return wide(g.Path) }),
 	}
-	prof.UnsafeSeatbelt = append(readOnlyRules(p), closedServiceRules(p)...)
+	prof.UnsafeSeatbelt = append(readOnlyRules(p), serviceRules(p)...)
 	if err := p.checkListenIsLocal("nono on macOS"); err != nil {
 		return nil, err
 	}

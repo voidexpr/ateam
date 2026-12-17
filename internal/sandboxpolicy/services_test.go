@@ -54,6 +54,37 @@ func TestServices(t *testing.T) {
 	}
 }
 
+// Chrome registers a service of its own, under a name that ends in its
+// process id: both backends get the prefix, to offer and to reach.
+func TestServicesChrome(t *testing.T) {
+	const name = "com.google.Chrome.MachPortRendezvousServer."
+	register := `(allow mach-register (global-name-prefix "` + name + `"))`
+	deny := `(deny mach-lookup (global-name-prefix "` + name + `"))`
+
+	in := testInput(t)
+	for _, open := range []bool{false, true} {
+		in.Services = []string{"clipboard"}
+		if open {
+			in.Services = append(in.Services, "chrome")
+		}
+		p, err := in.build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fence, err := RenderFence(p, "darwin")
+		if err != nil || slices.Contains(fence.MacOS.Mach.Register, name+"*") != open || slices.Contains(fence.MacOS.Mach.Lookup, name+"*") != open {
+			t.Errorf("open %v, fence: %+v, %v", open, fence.MacOS, err)
+		}
+		if slices.Contains(fence.MacOS.Mach.Register, "com.apple.pasteboard.1") {
+			t.Error("the clipboard is reached, never offered")
+		}
+		nono, err := RenderNono(p, NonoInfo{}, "darwin")
+		if err != nil || slices.Contains(nono.UnsafeSeatbelt, register) != open || slices.Contains(nono.UnsafeSeatbelt, deny) == open {
+			t.Errorf("open %v, nono: %v, %v", open, nono.UnsafeSeatbelt, err)
+		}
+	}
+}
+
 // The system values a policy lists are given to fence, which reads its own
 // list only; nono reads them all and gets no rule.
 func TestSysctls(t *testing.T) {
