@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ateam/defaults"
 )
 
 func liveTestUID() string {
@@ -49,26 +51,15 @@ func ensureLiveImage(t *testing.T) {
 			return
 		}
 		df := filepath.Join(dir, "Dockerfile")
-		// Same base as scripts/agent_in_container.sh with UID conflict handling
-		os.WriteFile(df, []byte(`FROM node:20-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git curl sudo ca-certificates \
-    ripgrep fd-find jq tree \
-    python3 python3-pip \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install -g @anthropic-ai/claude-code
-ARG USER_UID=1000
-RUN if getent passwd $USER_UID >/dev/null 2>&1; then \
-      EXISTING=$(getent passwd $USER_UID | cut -d: -f1); \
-      usermod -l agent -d /home/agent -m "$EXISTING" 2>/dev/null || true; \
-    else \
-      useradd -m -u $USER_UID agent; \
-    fi
-RUN mkdir -p /data /artifacts /output /agent-data \
-    && chown -R $USER_UID /data /artifacts /output /agent-data
-USER agent
-WORKDIR /workspace
-`), 0644)
+		// The image ateam gives a project.
+		data, err := defaults.FS.ReadFile("Dockerfile")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		if buildErr = os.WriteFile(df, data, 0o644); buildErr != nil {
+			return
+		}
 		cmd := exec.Command("docker", "build", "--pull", "--build-arg", "USER_UID="+liveTestUID(), "-t", liveImage, "-f", df, dir)
 		cmd.Stdout = os.Stderr
 		cmd.Stderr = os.Stderr

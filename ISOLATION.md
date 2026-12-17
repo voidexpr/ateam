@@ -627,7 +627,7 @@ First match wins:
 
 1. `.ateam/Dockerfile` — project-specific
 2. `<layer>/Dockerfile` — each config layer, nearest first (an ancestor `.ateam/`, then `~/.ateam/`)
-4. Embedded default — `node:20-bookworm-slim` based image with git, curl, python3, ripgrep, jq, make, and Claude Code CLI
+4. Embedded default — `node:20-bookworm-slim` based image with git, curl, python3, ripgrep, jq, make, Claude Code and Codex (pinned versions, installed without npm)
 
 The default image creates an `agent` user matching your host UID so bind-mount file ownership is correct.
 
@@ -779,8 +779,9 @@ See [Detection of an outer sandbox or container](#detection-of-an-outer-sandbox-
 Alternatively, build a single Dockerfile that already includes ateam:
 
 ```dockerfile
-FROM node:20-bookworm-slim
-RUN npm install -g @anthropic-ai/claude-code
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y curl ca-certificates git && curl -fsSL https://claude.ai/install.sh | bash
+ENV PATH="/root/.local/bin:$PATH"
 COPY --from=ateam-builder /ateam /usr/local/bin/ateam
 WORKDIR /workspace
 ```
