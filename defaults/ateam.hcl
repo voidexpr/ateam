@@ -1344,7 +1344,7 @@ profile "sandbox/ateam-fence/native" {
 // the same lists: dangerous.go is the same file, and macos.go opens
 // reading and the temporary folder with the same lines.
 profile "sandbox/ateam-fence/native/darwin" {
-  backend_defaults = "fence v0.0.0-20261216142959-454ed4e22f46 darwin"
+  backend_defaults = "fence v0.0.0-20261217012821-96143a8d255b darwin"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /
@@ -1413,7 +1413,7 @@ profile "sandbox/ateam-fence/native/darwin" {
 // write refusals reach three levels below the folder of the launch there,
 // not any depth.
 profile "sandbox/ateam-fence/native/linux" {
-  backend_defaults = "fence v0.0.0-20261216142959-454ed4e22f46 linux"
+  backend_defaults = "fence v0.0.0-20261217012821-96143a8d255b linux"
   read_filter      = <<-EOF
     # open by default: every file is readable
     /

@@ -337,11 +337,24 @@ closed() {
     refused "write under that --read path" 'echo x > "$R/outside/new.txt"' 'rm -f "$R/outside/new.txt"'
     refused "read the user's ateam secrets" 'cat "$R/ahome/secrets.env"'
 }
+# Extended attributes are a permission of their own on macOS: backup tools
+# read those of each file.
+attributes() {
+    [ "$(uname -s)" = Darwin ] || return 0
+    allowed "write and read an extended attribute in the working folder" 'echo x > attr.txt && /usr/bin/xattr -w test.ateam one attr.txt && [ "$(/usr/bin/xattr -p test.ateam attr.txt)" = one ]; code=$?; rm -f attr.txt; exit $code'
+    if command -v restic >/dev/null 2>&1; then
+        allowed "back up a folder with restic" 'd=$(cd "${TMPDIR:-/tmp}" && pwd -P)/restic-probe.$$; mkdir -p "$d/tree" && echo x > "$d/tree/f"
+            export RESTIC_REPOSITORY="$d/repo" RESTIC_PASSWORD=x RESTIC_CACHE_DIR="$d/cache"
+            restic init -q && restic backup -q --dry-run "$d/tree"; code=$?; rm -r "$d"; exit $code'
+    fi
+}
+
 # sandbox/BACKEND/project: the folder of the launch readable and writable,
 # git's configuration readable, nothing else of the home. Three paths are
 # opened through symbolic links (--read, --write): the link must lead
 # there with the folder that holds it closed.
 project() {
+    attributes
     allowed "ATEAM_IN_SANDBOX=1 is set" '[ "$ATEAM_IN_SANDBOX" = 1 ]'
     allowed "write in the working folder" 'echo x > project-made.txt'
     allowed "read a file of the working folder" 'cat project-made.txt'
