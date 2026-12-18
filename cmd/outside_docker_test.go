@@ -14,6 +14,7 @@ import (
 	"github.com/ateam/internal/config"
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
+	"github.com/ateam/internal/testenv"
 )
 
 // These tests need a Docker daemon: `make test-docker` runs them in
@@ -23,7 +24,7 @@ import (
 // returns its environment.
 func dockerProject(t *testing.T, name, hcl string) (*root.ResolvedEnv, *runtime.Config) {
 	t.Helper()
-	base := shortTempDir(t, "dk")
+	base := testenv.ShortTempDir(t, "dk")
 	home := testHome(t, base)
 	proj := filepath.Join(base, name)
 	projectDir := filepath.Join(proj, ".ateam")

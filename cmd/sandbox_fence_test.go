@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -226,6 +228,12 @@ func TestFenceCommandLineDoesNotGrowWithThePaths(t *testing.T) {
 		t.Skipf("fence cannot start its proxies here: %v", err)
 	}
 	wrapped, err := manager.WrapCommandInDir("true", work)
+	if errors.Is(err, fs.ErrPermission) {
+		// fence keeps its profiles in a folder of the per-user temporary
+		// folder that every fence sandbox denies writing to: run inside
+		// one (an agent's chat under ateam-fence), it cannot write this one.
+		t.Skipf("fence cannot write its profile inside a sandbox: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

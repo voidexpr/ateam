@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ateam/internal/testenv"
 	"github.com/ateam/internal/vmproxy/redact"
 )
 
@@ -110,24 +111,13 @@ func (f *fakeAgent) requests() [][]byte {
 	return slices.Clone(f.got)
 }
 
-// shortAgentDir is a folder whose paths are short enough for sockets.
-func shortAgentDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "pa")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
-
 // The proxy, run with an agent, relays it on its own socket, mode 600, before it says it's ready:
 // a request it passes gets the agent's answer, one it doesn't gets SSH_AGENT_FAILURE and never
 // reaches the agent, and a message too long ends the connection. The socket goes with the proxy.
 func TestAgentRelay(t *testing.T) {
 	t.Parallel()
 	const tick = 50 * time.Millisecond
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	agent := newFakeAgent(t, filepath.Join(dir, "agent.sock"))
 	relay := filepath.Join(dir, "relay.sock")
 	must(t, os.WriteFile(relay, nil, 0o600)) // one a proxy before left
@@ -210,7 +200,7 @@ func TestAgentRelay(t *testing.T) {
 // agent with it; one past the most the relay carries at once is closed at once.
 func TestAgentRelayBounds(t *testing.T) {
 	t.Parallel()
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	agent := newFakeAgent(t, filepath.Join(dir, "agent.sock"))
 	// relay starts a relay on name, waiting idle for each request.
 	relay := func(name string, idle time.Duration) {
@@ -324,7 +314,7 @@ func TestAgentRelayOpenSSH(t *testing.T) {
 			t.Skip(tool + " isn't installed")
 		}
 	}
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	agentSock, relaySock := filepath.Join(dir, "agent.sock"), filepath.Join(dir, "relay.sock")
 	agent := exec.CommandContext(t.Context(), "ssh-agent", "-D", "-a", agentSock) //nolint:gosec // the test's own socket
 	must(t, agent.Start())

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ateam/internal/testenv"
 	"github.com/ateam/internal/vmproxy/redact"
 )
 
@@ -113,11 +114,7 @@ func linkEntry(dir, addr string, port int, hosts ...string) LinkEntry {
 // listens on.
 func linkProxy(t *testing.T) (s *server, dir string, events *syncBuffer, addr string) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "pl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir = testenv.ShortTempDir(t, "pl")
 	// The list is in the VM's own run folder; the sockets are in devvm's.
 	list := filepath.Join(dir, "vm", "run", "links.json")
 	must(t, os.MkdirAll(filepath.Dir(list), 0o700))

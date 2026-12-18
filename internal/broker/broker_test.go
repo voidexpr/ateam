@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ateam/internal/testenv"
 )
 
 func TestParseEntry(t *testing.T) {
@@ -148,7 +150,7 @@ func TestIdentify(t *testing.T) {
 // sandboxed command of the broker.
 func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *bytes.Buffer) {
 	t.Helper()
-	base := shortTempDir(t, "brk")
+	base := testenv.ShortTempDir(t, "brk")
 	work = filepath.Join(base, "work")
 	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -201,29 +203,6 @@ func fixture(t *testing.T, entries ...string) (b *Broker, work string, log *byte
 		brokerHooks.Delete(b)
 	})
 	return b, work, log
-}
-
-// shortTempDir makes a folder with a short path, resolved, and removes it
-// after the test: a Unix socket path holds about 100 bytes, less than a
-// test's own temporary folder may take. /tmp first; where that cannot be
-// written (an agent's sandbox), the temporary folder of the process.
-func shortTempDir(t *testing.T, prefix string) string {
-	t.Helper()
-	var dir string
-	var err error
-	for _, base := range []string{"/tmp", os.TempDir()} {
-		if dir, err = os.MkdirTemp(base, prefix); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		t.Fatalf("no short temporary folder: %v", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // hooks are what a test changes of a running broker: who a caller is and
@@ -485,6 +464,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(code)
 	}
+	testenv.ClearLaunchEnv()
 	os.Exit(m.Run())
 }
 

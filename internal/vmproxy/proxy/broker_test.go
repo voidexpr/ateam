@@ -22,6 +22,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ateam/internal/testenv"
 	"github.com/ateam/internal/vmproxy/daemon"
 	"github.com/ateam/internal/vmproxy/memnet"
 	"github.com/ateam/internal/vmproxy/redact"
@@ -400,7 +401,7 @@ func TestServeChildFreesSlotsAsRepliesGo(t *testing.T) {
 // and a token exchange at its own endpoints.
 func TestBrokerNamesItsOwn(t *testing.T) {
 	t.Parallel()
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	vm := vmname.VM("devvm-x-0123456789abcd")
 	addr := LinkAddr(1)
 	sock := LinkSocket(dir, vm, addr, 5432)
@@ -460,7 +461,7 @@ func TestBrokerNamesItsOwn(t *testing.T) {
 // once.
 func TestBrokerClient(t *testing.T) {
 	t.Parallel()
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	vm := vmname.VM("devvm-x-0123456789abcd")
 	addr := LinkAddr(1)
 	sock := LinkSocket(dir, vm, addr, 5432)
@@ -867,7 +868,7 @@ func TestBrokerStartRefuses(t *testing.T) {
 			t.Errorf("%s: a broker", name)
 		}
 	}
-	dirU := shortAgentDir(t)
+	dirU := testenv.ShortTempDir(t, "pa")
 	uln, err := new(net.ListenConfig).Listen(t.Context(), "unix", filepath.Join(dirU, "s"))
 	must(t, err)
 	defer uln.Close()

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ateam/internal/testenv"
 )
 
 func TestPromptReadyCodex0132(t *testing.T) {
@@ -511,15 +513,10 @@ func TestRunTmuxFakeCodexTUI(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	// Socket under /tmp, fake script under t.TempDir(). sockaddr_un.sun_path
+	// Socket in a short folder, fake script under t.TempDir(). sockaddr_un.sun_path
 	// is 104 bytes on macOS; /var/folders/.../T/.../ paths from t.TempDir()
 	// can spill over and trigger "File name too long" at bind time.
-	socketDir, err := os.MkdirTemp("/tmp", "codexs-")
-	if err != nil {
-		t.Skipf("cannot create /tmp dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
-	socketPath := filepath.Join(socketDir, "t.sock")
+	socketPath := filepath.Join(testenv.ShortTempDir(t, "codexs-"), "t.sock")
 
 	fakeCodex := filepath.Join(dir, "fake-codex")
 	script := `#!/bin/sh

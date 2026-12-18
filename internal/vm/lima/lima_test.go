@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ateam/internal/testenv"
 	"github.com/ateam/internal/vm"
 )
 
@@ -32,23 +33,10 @@ type fakeLima struct {
 	t        *testing.T
 }
 
-// shortTempDir makes a folder with a short path, removed with the test:
-// the test's own temporary folder is too deep for the socket paths Lima
-// needs.
-func shortTempDir(t *testing.T, prefix string) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", prefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
 func newFakeLima(t *testing.T, vms map[string]string) (*Driver, *fakeLima) {
 	t.Helper()
 	f := &fakeLima{vms: vms, version: "limactl version 2.2.1\n", t: t}
-	return &Driver{Home: shortTempDir(t, "atl"), Self: "/opt/ateam/ateam", GOOS: "darwin", run: f.run}, f
+	return &Driver{Home: testenv.ShortTempDir(t, "atl"), Self: "/opt/ateam/ateam", GOOS: "darwin", run: f.run}, f
 }
 
 func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, error) {
@@ -389,7 +377,7 @@ func TestCanHold(t *testing.T) {
 // qemuStandIn puts a qemu-system-x86_64 on the PATH and returns its path.
 func qemuStandIn(t *testing.T) string {
 	t.Helper()
-	bin := shortTempDir(t, "atq")
+	bin := testenv.ShortTempDir(t, "atq")
 	qemu := filepath.Join(bin, "qemu-system-x86_64")
 	if err := os.WriteFile(qemu, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ateam/internal/testenv"
 	"github.com/ateam/internal/vmproxy/redact"
 )
 
@@ -72,7 +73,7 @@ func TestFramesRoundTrip(t *testing.T) {
 		t.Errorf("token request: %+v, %v", req, err)
 	}
 	// A descriptor crosses with its frame.
-	dir := shortAgentDir(t)
+	dir := testenv.ShortTempDir(t, "pa")
 	file := filepath.Join(dir, "f")
 	must(t, os.WriteFile(file, []byte("through the descriptor"), 0o600))
 	f, err := os.Open(file) //nolint:gosec // the test's own file

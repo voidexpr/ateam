@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ateam/internal/sandboxpolicy"
+	"github.com/ateam/internal/testenv"
 )
 
 // Between rules on one path the probe expects what a launch gets: the
@@ -52,14 +53,7 @@ func TestCoverPathSamePath(t *testing.T) {
 // commands) is meant to be connected to: connecting is ok, not a risk.
 func TestFromPolicySocketOfTheLaunch(t *testing.T) {
 	env := scratch(t)
-	// A socket path holds about 100 bytes: a short folder.
-	dir, err := os.MkdirTemp("/tmp", "sk")
-	if err != nil {
-		if dir, err = os.MkdirTemp("", "sk"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testenv.ShortTempDir(t, "sk")
 	sock := filepath.Join(dir, "broker.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -336,13 +330,7 @@ func TestObserve(t *testing.T) {
 }
 
 func TestCheckFileSocket(t *testing.T) {
-	// A socket path is limited to about 100 bytes: not under t.TempDir().
-	dir, err := os.MkdirTemp("/tmp", "ap")
-	if err != nil {
-		t.Skip("cannot create a short folder for a socket:", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	path := filepath.Join(dir, "s.sock")
+	path := filepath.Join(testenv.ShortTempDir(t, "ap"), "s.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Skip("cannot listen on a Unix socket here:", err)
@@ -648,12 +636,7 @@ func TestDecodeCaps(t *testing.T) {
 // fakeDocker serves an /info answer on a Unix socket.
 func fakeDocker(t *testing.T, info string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "ap")
-	if err != nil {
-		t.Skip("cannot create a short folder for a socket:", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	path := filepath.Join(dir, "docker.sock")
+	path := filepath.Join(testenv.ShortTempDir(t, "ap"), "docker.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Skip("cannot listen on a Unix socket here:", err)

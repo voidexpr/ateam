@@ -14,38 +14,16 @@ import (
 	"github.com/ateam/internal/root"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
+	"github.com/ateam/internal/testenv"
 )
 
 // shortHome makes a user directory with a short path and returns it: the
 // broker's socket path has a small limit.
 func shortHome(t *testing.T) string {
 	t.Helper()
-	layer := shortTempDir(t, "ah")
+	layer := testenv.ShortTempDir(t, "ah")
 	t.Setenv(runtime.HomeEnv, layer)
 	return layer
-}
-
-// shortTempDir makes a folder with a short path, resolved, and removes it
-// after the test: a Unix socket path holds about 100 bytes, less than a
-// test's own temporary folder may take. /tmp first; where that cannot be
-// written (an agent's sandbox), the temporary folder of the process.
-func shortTempDir(t *testing.T, prefix string) string {
-	t.Helper()
-	var dir string
-	var err error
-	for _, base := range []string{"/tmp", os.TempDir()} {
-		if dir, err = os.MkdirTemp(base, prefix); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		t.Fatalf("no short temporary folder: %v", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // outside_commands is a profile list like the others: it adds up across
@@ -249,7 +227,7 @@ func TestOutsideCommandInItsOwnSandbox(t *testing.T) {
 // container that is the folder it was asked from.
 func TestOutsideCommandInADockerContainer(t *testing.T) {
 	launchFixture(t)
-	base := shortTempDir(t, "dk")
+	base := testenv.ShortTempDir(t, "dk")
 	home := testHome(t, base)
 	proj := filepath.Join(base, "proj")
 	if err := os.MkdirAll(filepath.Join(proj, ".ateam"), 0o755); err != nil {
