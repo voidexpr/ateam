@@ -1079,8 +1079,10 @@ func runGuarded(argv []string, workDir, backupDir string, outside *outsideBroker
 func runAttached(cmd *exec.Cmd, started func(pid int)) int {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The command shares the terminal: an interrupt reaches it directly.
-	// Signals sent to ateam alone are passed on.
-	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT)
+	// Signals sent to ateam alone are passed on. ateam catches the
+	// interrupt and drops it, for the rest of its run: an ignored signal
+	// would stay ignored in the command, which Ctrl-C then could not stop.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGINT, syscall.SIGQUIT)
 	forwarded := make(chan os.Signal, 1)
 	signal.Notify(forwarded, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(forwarded)

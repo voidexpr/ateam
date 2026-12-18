@@ -271,6 +271,13 @@ func TestRunGuardedReportsHookChanges(t *testing.T) {
 	}
 }
 
+func TestRunAttachedLeavesInterruptToTheCommand(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "kill -INT $$; exit 0")
+	if code := runAttached(cmd, nil); code == 0 {
+		t.Error("the command survived its own interrupt: it inherited an ignored SIGINT")
+	}
+}
+
 func TestConfigDirGrant(t *testing.T) {
 	for _, tc := range []struct{ dir, want string }{
 		{"", ""},
