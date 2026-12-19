@@ -524,8 +524,17 @@ func TestBrokerAnswersAShim(t *testing.T) {
 	var out bytes.Buffer
 	_, err := RunShim(b.Path(), []string{"sh", "./other.sh"}, work, &out, &out)
 	var refused *Refused
-	if !errors.As(err, &refused) || !refused.NoEntry {
-		t.Fatalf("a call that is no entry: %v", err)
+	if !errors.As(err, &refused) || !refused.NoEntry || refused.Hint != "" {
+		t.Fatalf("a call that is no entry: %v (hint %q)", err, refused.Hint)
+	}
+	// An exact entry's words with more after them: the shim is told why.
+	if _, err := RunShim(b.Path(), []string{"notes", "--all"}, work, &out, &out); !errors.As(err, &refused) || !refused.NoEntry ||
+		!strings.Contains(refused.Hint, `the entry "notes => sh ./ok.sh @ unsandboxed" allows these words alone; end them with * for further arguments`) {
+		t.Errorf("an exact entry with further arguments: %v (hint %q)", err, refused.Hint)
+	}
+	// Asked outright, the refusal says the same.
+	if _, err := Run(b.Path(), []string{"notes", "--all"}, work, &out, &out); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "allows these words alone") {
+		t.Errorf("asked outright: %v", err)
 	}
 	// Also for a caller the broker would not serve: nothing runs outside.
 	setRun(b, func(int) (string, bool) { return "", false })
@@ -539,7 +548,7 @@ func TestBrokerAnswersAShim(t *testing.T) {
 	if code, err := RunShim(b.Path(), []string{"notes"}, work, &out, &out); err != nil || code != 0 || out.String() != "ran\n" {
 		t.Errorf("an entry through a shim = %d, %v, %q", code, err, out.String())
 	}
-	if served, refusals := b.Counts(); served != 1 || refusals != 1 || len(logged(t, log)) != 2 {
+	if served, refusals := b.Counts(); served != 1 || refusals != 2 || len(logged(t, log)) != 3 {
 		t.Errorf("Counts = %d, %d; log %s", served, refusals, log.String())
 	}
 	if names := b.cfg.List.Names(); !slices.Equal(names, []string{"sh", "notes"}) {

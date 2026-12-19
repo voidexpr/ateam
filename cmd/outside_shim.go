@@ -118,6 +118,10 @@ func RunShim(args []string) (code int, handled bool) {
 	case !refused.NoEntry:
 		_ = refusal(err)
 		return broker.RefusedExit, true
+	case refused.Hint != "":
+		// Said before the real program runs: it then fails in the sandbox
+		// for a reason that looks unrelated.
+		fmt.Fprintf(os.Stderr, "ateam: not an outside command: %s: running %s in place\n", refused.Hint, name)
 	}
 	program := realProgram(name, dir)
 	if program == "" {

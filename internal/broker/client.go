@@ -16,6 +16,9 @@ type Refused struct {
 	// NoEntry: the command line of a shim is not on the list. Nothing was
 	// refused; the shim runs the real program.
 	NoEntry bool
+	// Hint, with NoEntry: why an entry close to the command line does not
+	// allow it.
+	Hint string
 }
 
 func (r *Refused) Error() string { return r.Reason }
@@ -39,7 +42,7 @@ func call(socket string, req request, each func(frame) (done bool)) error {
 			return fmt.Errorf("command broker: %w", err)
 		}
 		if f.NoEntry {
-			return &Refused{Reason: "not an outside command", NoEntry: true}
+			return &Refused{Reason: "not an outside command", NoEntry: true, Hint: f.Hint}
 		}
 		if f.Refused != "" {
 			return &Refused{Reason: f.Refused, Allowed: f.Entries}

@@ -214,7 +214,7 @@ The first word of each entry (`make`, `release-notes`, `db-shell`) is a command 
 | What is typed | What happens |
 |---|---|
 | A listed command line (`make test-sandbox`) | It runs outside, as with `ateam outside-command -- make test-sandbox` |
-| The same name with other arguments (`make build`) | The real program runs in place, inside the sandbox, with its input and its terminal. Not a request, not in the log |
+| The same name with other arguments (`make build`) | The real program runs in place, inside the sandbox, with its input and its terminal. Not a request, not in the log. When the words of an entry without `*` start the command line (`make test-sandbox V=1` for `make test-sandbox`), one line on stderr says so first, with the `*` to add |
 | A name that is no program (`release-notes`) with other arguments | An error, exit 127 |
 | A listed command line that is refused (asked from outside the working folder, a caller ateam does not recognise) | Refused, exit 126: the real program is not run instead |
 

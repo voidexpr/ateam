@@ -223,6 +223,18 @@ func ParseList(texts []string, source func(text string) string) (List, error) {
 	return list, nil
 }
 
+// Exact returns the hint for argv that no entry allows when an exact
+// entry has its first words: it would allow argv if it ended with the open
+// word. "" otherwise.
+func (l List) Exact(argv []string) string {
+	for _, e := range l {
+		if !e.Open && len(argv) > len(e.Asked) && slices.Equal(e.Asked, argv[:len(e.Asked)]) {
+			return fmt.Sprintf("the entry %q allows these words alone; end them with %s for further arguments", e.Text, openWord)
+		}
+	}
+	return ""
+}
+
 // Match returns the entry that allows argv, with what it runs for argv:
 // the arguments after an open entry's words follow its Run.
 func (l List) Match(argv []string) (Entry, bool) {

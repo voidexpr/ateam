@@ -69,6 +69,8 @@ type frame struct {
 	Listed bool `json:"listed,omitempty"`
 	// NoEntry answers a shim whose command line is not on the list.
 	NoEntry bool `json:"no_entry,omitempty"`
+	// Hint, with NoEntry, is why an entry close to it does not allow it.
+	Hint string `json:"hint,omitempty"`
 }
 
 // Config is what a broker serves.
@@ -281,7 +283,7 @@ func (b *Broker) serve(conn net.Conn) {
 	// then runs the real program, in its sandbox) and not logged.
 	if !unreadable && req.Op == "run" && req.Shim {
 		if _, ok := b.cfg.List.Match(req.Argv); !ok {
-			_ = out.Encode(frame{NoEntry: true})
+			_ = out.Encode(frame{NoEntry: true, Hint: b.cfg.List.Exact(req.Argv)})
 			return
 		}
 	}
@@ -325,7 +327,11 @@ func (b *Broker) serve(conn net.Conn) {
 	}
 	entry, ok := b.cfg.List.Match(req.Argv)
 	if !ok {
-		refuse(rec, "not an allowed outside command: "+strings.Join(req.Argv, " "))
+		reason := "not an allowed outside command: " + strings.Join(req.Argv, " ")
+		if hint := b.cfg.List.Exact(req.Argv); hint != "" {
+			reason += ": " + hint
+		}
+		refuse(rec, reason)
 		return
 	}
 	rec.Entry, rec.Ran, rec.Where = entry.Text, entry.Run, entry.Where
