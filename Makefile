@@ -239,17 +239,18 @@ vuln:
 	fi; \
 	if [ -z "$$BIN" ]; then \
 		mkdir -p "$(GO_TOOL_BIN)"; \
-		if $(GO_INSTALL) install golang.org/x/vuln/cmd/govulncheck@latest >/dev/null 2>&1; then \
-			BIN="$(GO_TOOL_BIN)/govulncheck"; \
-		else \
-			echo "vuln: skipping — cannot install govulncheck (no network or sandboxed)"; \
-			exit 0; \
+		if ! out=$$($(GO_INSTALL) install golang.org/x/vuln/cmd/govulncheck@latest 2>&1); then \
+			printf '%s\n' "$$out" >&2; \
+			echo "vuln: cannot install govulncheck (no network, or a sandbox in the way)" >&2; \
+			exit 1; \
 		fi; \
+		BIN="$(GO_TOOL_BIN)/govulncheck"; \
 	fi; \
 	out=$$(GOCACHE="$(GO_CACHE_DIR)" "$$BIN" ./... 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ] && echo "$$out" | grep -q "fetching vulnerabilities"; then \
-		echo "vuln: skipping — govulncheck cannot reach the vuln database (no network or sandboxed)"; \
-		exit 0; \
+		printf '%s\n' "$$out" >&2; \
+		echo "vuln: govulncheck cannot reach the vuln database (no network, or a sandbox in the way)" >&2; \
+		exit 1; \
 	fi; \
 	printf '%s\n' "$$out"; \
 	if [ $$rc -ne 0 ]; then \
@@ -273,12 +274,12 @@ deadcode:
 	fi; \
 	if [ -z "$$BIN" ]; then \
 		mkdir -p "$(GO_TOOL_BIN)"; \
-		if $(GO_INSTALL) install golang.org/x/tools/cmd/deadcode@latest >/dev/null 2>&1; then \
-			BIN="$(GO_TOOL_BIN)/deadcode"; \
-		else \
-			echo "deadcode: skipping — cannot install deadcode (no network or sandboxed)"; \
-			exit 0; \
+		if ! out=$$($(GO_INSTALL) install golang.org/x/tools/cmd/deadcode@latest 2>&1); then \
+			printf '%s\n' "$$out" >&2; \
+			echo "deadcode: cannot install deadcode (no network, or a sandbox in the way)" >&2; \
+			exit 1; \
 		fi; \
+		BIN="$(GO_TOOL_BIN)/deadcode"; \
 	fi; \
 	out=$$(GOCACHE="$(GO_CACHE_DIR)" "$$BIN" -test ./... 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ]; then \

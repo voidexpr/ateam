@@ -68,14 +68,15 @@ Run from Claude Code's own sandbox (Seatbelt, `TMPDIR=/tmp/claude-501`, `/tmp` w
 | `make test-cli` | Passes |
 | `make test-sandbox-docker` | Passes (206 checks): Docker is reachable from that sandbox |
 | `SANDBOX_PROBE_DRY_RUN=1 make test-sandbox` | Passes |
-| `make vuln` | Cannot run there: see "Go's TLS in Claude Code's sandbox" below |
+| `make vuln` | Could not run there until 2026-12-19: see "Go's TLS in Claude Code's sandbox" below. Passes since |
 
 Not verified: `make test` from `ateam chat --profile ateam-dev`, where `/tmp` is not writable (item 3's fallback) and fence's profile folder is closed (item 4's skip).
 
 ### Found while doing items 3 to 5
 
 - **The analysis tools must be built with the Go of `go.mod`.** `7adb9d3` moved `go.mod` to `go 1.27.5`; `golangci-lint` (Homebrew), `govulncheck` (`~/go/bin`) and `deadcode` (`.cache/bin`), built with go1.26, then refused the module ("package requires newer Go version"), and `make run-ci` stopped at `lint`. Rebuilt by the owner: `brew upgrade golangci-lint` and `GOBIN=$PWD/.cache/bin go install` of `govulncheck` and `deadcode`. The Makefile installs a tool only when none is found, so a stale one stays until someone rebuilds it. The next Go bump will do it again.
-- **Go's TLS in Claude Code's sandbox.** Every HTTPS request of a Go program fails there with `x509: OSStatus -26276`: on macOS Go verifies certificates through the system's trust service, which that sandbox most likely refuses. So no `go install`, no module download (even `GOPROXY=off` needs `sum.golang.org` for a module not yet verified), and no `make vuln` (it fetches its database). Not checked under ateam-fence: if `ateam-dev` refuses the same service, `make vuln` and `make run-ci` need an outside command there too.
+- **Go's TLS in Claude Code's sandbox.** Every HTTPS request of a Go program failed there with `x509: OSStatus -26276`: on macOS Go verifies certificates through the system's trust service (`com.apple.trustd.agent`), which that sandbox refuses by default. So no `go install`, no module download, no `make vuln`. Fixed on 2026-12-19 by the owner: `"enableWeakerNetworkIsolation": true` in the `sandbox` block `claude-sandbox.sh` generates (a project's `.claude/settings.local.json` was not enough: the launcher's `--settings` file has its own `sandbox` block). `make vuln` and `go install` then work from that sandbox. Not checked under ateam-fence: if `ateam-dev` refuses the same service, `make vuln` needs an outside command there.
+- **`make vuln` passed without checking.** When it could not install `govulncheck` or reach its database, it printed "skipping" and exited 0, so a `make run-ci` without network looked clean. Since 2026-12-19 both cases fail, with govulncheck's or go's own message; so does `deadcode` when it cannot install itself, which skipped the same way.
 - **fence's profile folder.** See item 4: `/var/folders/.../T/fence-profiles`, chosen from `DARWIN_USER_TEMP_DIR` and not `TMPDIR`, and closed to writing in every fence sandbox. Any test that builds a fence command line inside a fence sandbox meets it.
 - **Tests that skipped instead of failing.** `sandboxprobe`, `codex` and `tmuxctl` skipped their socket tests when `/tmp` could not be written, so a run under `ateam-dev` looked better than it was. With `ShortTempDir` they run.
 
