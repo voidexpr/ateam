@@ -1,0 +1,5 @@
+{
+  "sandbox": {
+    "enableWeakerNetworkIsolation": true
+  }
+}
