@@ -1571,7 +1571,7 @@ func ResolvePrecheckCmd(cc *ContainerConfig, layerDirs []string, roleID string) 
 func (c *Config) ResolveProfile(name string) (*ProfileConfig, *AgentConfig, *ContainerConfig, error) {
 	prof, ok := c.Profiles[name]
 	if !ok {
-		return nil, nil, nil, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
+		return nil, nil, nil, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
 	}
 	return c.resolveBlocks(prof)
 }

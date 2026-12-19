@@ -3,7 +3,9 @@ package runtime
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ateam/internal/sandboxpolicy"
@@ -31,7 +33,7 @@ func (c *Config) composeProfiles() error {
 	raw := c.Profiles
 	done := make(map[string]ProfileConfig, len(raw))
 	for _, name := range sortedKeys(raw) {
-		if _, err := composeProfile(raw, done, name, nil); err != nil {
+		if _, err := c.composeProfile(raw, done, name, nil); err != nil {
 			return err
 		}
 	}
@@ -48,7 +50,7 @@ func sortedKeys(m map[string]ProfileConfig) []string {
 	return names
 }
 
-func composeProfile(raw, done map[string]ProfileConfig, name string, stack []string) (ProfileConfig, error) {
+func (c *Config) composeProfile(raw, done map[string]ProfileConfig, name string, stack []string) (ProfileConfig, error) {
 	if p, ok := done[name]; ok {
 		return p, nil
 	}
@@ -61,13 +63,13 @@ func composeProfile(raw, done map[string]ProfileConfig, name string, stack []str
 	}
 	if !ok {
 		if len(stack) == 0 {
-			return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
+			return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
 		}
-		return ProfileConfig{}, fmt.Errorf("profile %q uses unknown profile %q%s", stack[len(stack)-1], name, renamedHint(name))
+		return ProfileConfig{}, fmt.Errorf("profile %q uses unknown profile %q%s", stack[len(stack)-1], name, c.unknownProfileHint(name))
 	}
 	out := ProfileConfig{Name: name, Use: own.Use, From: map[string]string{}}
 	for _, used := range own.Use {
-		p, err := composeProfile(raw, done, used, append(stack, name))
+		p, err := c.composeProfile(raw, done, used, append(stack, name))
 		if err != nil {
 			return ProfileConfig{}, err
 		}
@@ -158,7 +160,7 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 	for _, name := range names {
 		p, ok := c.Profiles[name]
 		if !ok {
-			if hint := renamedHint(name); hint != "" {
+			if hint := c.unknownProfileHint(name); hint != "" {
 				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, hint)
 			}
 			return ProfileConfig{}, fmt.Errorf("unknown profile %q (known: %s)", name, strings.Join(sortedKeys(c.Profiles), ", "))
@@ -214,7 +216,7 @@ func (c *Config) ComposePlace(names []string, current *ProfileConfig, flags Prof
 		for _, name := range expanded {
 			p, ok := c.Profiles[name]
 			if !ok {
-				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, renamedHint(name))
+				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
 			}
 			mergeComposed(&out, &p, func(key string) string { return p.From[key] })
 		}
@@ -354,6 +356,41 @@ var renamedProfiles = map[string]string{
 func renamedHint(name string) string {
 	if now, ok := renamedProfiles[name]; ok {
 		return fmt.Sprintf(": it is %q now", now)
+	}
+	return ""
+}
+
+// unknownProfileHint is what an error about an unknown profile adds: its
+// new name, or the profiles a saved file of that name defines.
+func (c *Config) unknownProfileHint(name string) string {
+	if hint := renamedHint(name); hint != "" {
+		return hint
+	}
+	return c.profileFileHint(name)
+}
+
+// profileFileHint names the profiles defined by a loaded file of a
+// profiles folder named after name (as `ateam profile save` names its
+// files): a profile is named by its block, not by its file.
+func (c *Config) profileFileHint(name string) string {
+	want := strings.ReplaceAll(name, "/", "_") + ".hcl"
+	for _, layer := range c.Layers {
+		if !layer.Found || filepath.Base(layer.Label) != want || filepath.Base(filepath.Dir(layer.Label)) != ProfilesSubdir {
+			continue
+		}
+		defined := c.ProfilesDefinedIn(layer.Label)
+		if len(defined) == 0 {
+			continue
+		}
+		quoted := make([]string, len(defined))
+		for i, d := range defined {
+			quoted[i] = strconv.Quote(d)
+		}
+		what := "profile"
+		if len(defined) > 1 {
+			what = "profiles"
+		}
+		return fmt.Sprintf(": %s defines %s %s (a profile is named by its block, not by its file)", layer.Label, what, strings.Join(quoted, ", "))
 	}
 	return ""
 }

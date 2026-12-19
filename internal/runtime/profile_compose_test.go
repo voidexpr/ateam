@@ -536,3 +536,34 @@ profile "mine"  { model = "sonnet" }
 		t.Errorf("overrides = %v, want cheap of the built-in layer only", got)
 	}
 }
+
+// A profile is named by its block: a name that is only a saved file's is
+// unknown, and the error names the file and the profile it defines.
+func TestUnknownProfileNamesTheFileOfThatName(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, ProfilesSubdir, "targy_sandbox.hcl")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`profile "targy" { model = "sonnet" }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := file + ` defines profile "targy"`
+	if _, err := cfg.ComposeProfiles([]string{"targy_sandbox"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("--profile targy_sandbox: %v, want it to hold %q", err, want)
+	}
+	if _, _, _, err := cfg.ResolveProfile("targy_sandbox"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("ResolveProfile: %v, want it to hold %q", err, want)
+	}
+	if _, err := cfg.ComposeProfiles([]string{"nothing"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), "(known: ") {
+		t.Errorf("a name with no file of its own: %v, want the known profiles", err)
+	}
+	writeLayer(t, dir, `profile "mine" { use = ["targy_sandbox"] }`)
+	if _, err := Load([]string{dir}); err == nil || !strings.Contains(err.Error(), `uses unknown profile "targy_sandbox": `+want) {
+		t.Errorf("use = [\"targy_sandbox\"]: %v", err)
+	}
+}

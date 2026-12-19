@@ -310,7 +310,7 @@ func (c *Config) validateProfileVMs(p *ProfileConfig) error {
 		}
 		for _, name := range slices.Concat(def.DomainProfiles, v.DomainProfiles) {
 			if _, ok := c.Profiles[name]; !ok && name != CurrentProfile {
-				return fmt.Errorf("profile %q: vm %q: domain_profiles names an unknown profile %q%s", p.Name, v.Name, name, renamedHint(name))
+				return fmt.Errorf("profile %q: vm %q: domain_profiles names an unknown profile %q%s", p.Name, v.Name, name, c.unknownProfileHint(name))
 			}
 		}
 		if !def.ExportDockerSocket {

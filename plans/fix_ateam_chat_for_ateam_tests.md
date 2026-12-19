@@ -98,13 +98,13 @@ By design (a sandbox does not nest, Lima VMs), listed here so the profile is com
 
 ## Found on the way, not about the tests
 
-Kept here so they are not lost. Each is a question of documentation or of a clearer message, not a bug. None is done yet.
+Kept here so they are not lost. Each is a question of documentation or of a clearer message, not a bug.
 
 Assessed on 2026-12-18, the simplest first:
 
 | Item | Size | Where |
 |---|---|---|
-| A profile named by its block, not its file | Small | The "unknown profile" errors already take a hint (`renamedHint`, `internal/runtime/config.go` and `profile_compose.go`): one more when a `profiles/NAME.hcl` of a layer exists, naming the profiles it defines |
+| A profile named by its block, not its file | Done 2026-12-19 | Every "unknown profile" error (`--profile`, `use`, `domain_profiles`) names a loaded `profiles/NAME.hcl` and the profiles it defines (`Config.unknownProfileHint`, `internal/runtime/profile_compose.go`) |
 | An outside command with further arguments | Small | One place matches a command line against the list (`broker.List.Match`, `internal/broker/entry.go`): print a line when an entry's words are a prefix of the command line but the entry does not take further arguments |
 | A built-in exclude closer than the user's include | Medium | Has to come out of the filter resolution, for the launch summary |
 | Links out of an included folder | Medium | The launch would have to walk the included folders |
@@ -115,7 +115,7 @@ Assessed on 2026-12-18, the simplest first:
 
 - **A built-in exclude closer than the user's include.** `write_filter: include ~/Library/Application Support/Sublime Text` leaves `.../Sublime Text/Local` closed (`sandbox/private-files`), and `ls` prints `Operation not permitted` on one entry. The launch summary could say that an include holds a path a built-in profile excludes, with the `override include` line to write.
 - **Links out of an included folder.** `Packages -> ~/Dropbox/...` under an included folder is listed and cannot be read. Same idea: a note at launch.
-- **A profile is named by its block, not by its file.** `targy_sandbox.hcl` holding `profile "targy"`: `--profile targy_sandbox` is "unknown profile". The error could name the file when one of that name exists in `profiles/`.
+- **A profile is named by its block, not by its file.** `targy_sandbox.hcl` holding `profile "targy"`: `--profile targy_sandbox` is "unknown profile". Done: `unknown profile "targy_sandbox": ~/.ateam/profiles/targy_sandbox.hcl defines profile "targy" (a profile is named by its block, not by its file)`.
 - **An outside command with further arguments.** `"herdr-app do layout.switch @ unsandboxed"` does not match `herdr-app do layout.switch --name mine`; the command then runs inside the sandbox and fails with an unrelated error (a socket refused). When the first words match an entry and the rest does not, a line on stderr would save the search.
 - **`mac_services` has no group for a GUI program or for audio.** `herdr-app check` (AppKit, a hidden window) hangs under ateam-fence at `com.apple.hiservices-xpcservice`; `say` is refused `com.apple.audio.*`. Decided for now: an outside command for `herdr-app`. A group `audio` is small; a group for AppKit opens the window server and was not looked at.
 - **`launchctl bootstrap` from a sandbox** is refused, and should stay so: a job of launchd runs outside the sandbox.
