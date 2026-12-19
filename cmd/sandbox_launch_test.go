@@ -12,6 +12,7 @@ import (
 
 	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 )
@@ -54,33 +55,43 @@ func TestLaunchCommand(t *testing.T) {
 	bare := &runtime.ProfileConfig{Name: "bare"}
 	ac := &runtime.AgentConfig{Name: "claude", Type: "claude"}
 
-	got, err := launchCommand(modeRun, saved, ac, []string{"-run", "X"})
+	got, err := launchCommand(modeRun, saved, ac, []string{"-run", "X"}, runner.TemplateVars{})
 	if err != nil || !slices.Equal(got, []string{"make", "test", "-run", "X"}) {
 		t.Errorf("saved command + args = %v, %v", got, err)
 	}
-	got, err = launchCommand(modeRun, bare, ac, []string{"ls", "-l"})
+	got, err = launchCommand(modeRun, bare, ac, []string{"ls", "-l"}, runner.TemplateVars{})
 	if err != nil || !slices.Equal(got, []string{"ls", "-l"}) {
 		t.Errorf("command after -- = %v, %v", got, err)
 	}
-	if _, err := launchCommand(modeRun, bare, ac, nil); err == nil {
+	if _, err := launchCommand(modeRun, bare, ac, nil, runner.TemplateVars{}); err == nil {
 		t.Error("no saved command and none given must be an error")
 	}
-	got, err = launchCommand(modeChat, saved, ac, []string{"--continue"})
+	got, err = launchCommand(modeChat, saved, ac, []string{"--continue"}, runner.TemplateVars{})
 	if err != nil || !slices.Equal(got, []string{"claude", "--continue"}) {
 		t.Errorf("chat ignores the saved command: %v, %v", got, err)
 	}
 	withModel := &runtime.ProfileConfig{Name: "cheap", Model: "sonnet"}
-	got, err = launchCommand(modeChat, withModel, ac, []string{"--continue"})
+	got, err = launchCommand(modeChat, withModel, ac, []string{"--continue"}, runner.TemplateVars{})
 	if err != nil || !slices.Equal(got, []string{"claude", "--model", "sonnet", "--continue"}) {
 		t.Errorf("chat with a model: %v, %v", got, err)
 	}
+	vars := runner.TemplateVars{ProjectDir: "myproj", Action: "chat"}
+	templated := &runtime.ProfileConfig{Name: "t", AgentExtraArgs: []string{"--name", "{{PROJECT_DIR}}-{{ACTION}}"}, Command: []string{"echo", "{{PROJECT_DIR}}"}}
+	got, err = launchCommand(modeChat, templated, ac, []string{"{{PROJECT_DIR}}"}, vars)
+	if err != nil || !slices.Equal(got, []string{"claude", "--name", "myproj-chat", "{{PROJECT_DIR}}"}) {
+		t.Errorf("chat resolves the profile's arguments, not the typed ones: %v, %v", got, err)
+	}
+	got, err = launchCommand(modeRun, templated, ac, nil, vars)
+	if err != nil || !slices.Equal(got, []string{"echo", "myproj"}) {
+		t.Errorf("run resolves the saved command: %v, %v", got, err)
+	}
 	withArgs := &runtime.ProfileConfig{Name: "named", AgentExtraArgs: []string{"--name", "foobar"}}
-	got, err = launchCommand(modeChat, withArgs, ac, []string{"--continue"})
+	got, err = launchCommand(modeChat, withArgs, ac, []string{"--continue"}, runner.TemplateVars{})
 	if err != nil || !slices.Equal(got, []string{"claude", "--name", "foobar", "--continue"}) {
 		t.Errorf("chat with agent_extra_args: %v, %v", got, err)
 	}
 	t.Setenv("SHELL", "/bin/zsh")
-	got, _ = launchCommand(modeShell, saved, ac, nil)
+	got, _ = launchCommand(modeShell, saved, ac, nil, runner.TemplateVars{})
 	if !slices.Equal(got, []string{"/bin/zsh"}) {
 		t.Errorf("shell = %v", got)
 	}

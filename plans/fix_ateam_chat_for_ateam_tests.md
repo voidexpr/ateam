@@ -105,12 +105,55 @@ Assessed on 2026-12-18, the simplest first:
 | Item | Size | Where |
 |---|---|---|
 | A profile named by its block, not its file | Done 2026-12-19 | Every "unknown profile" error (`--profile`, `use`, `domain_profiles`) names a loaded `profiles/NAME.hcl` and the profiles it defines (`Config.unknownProfileHint`, `internal/runtime/profile_compose.go`) |
-| An outside command with further arguments | Small | One place matches a command line against the list (`broker.List.Match`, `internal/broker/entry.go`): print a line when an entry's words are a prefix of the command line but the entry does not take further arguments |
-| A built-in exclude closer than the user's include | Medium | Has to come out of the filter resolution, for the launch summary |
-| Links out of an included folder | Medium | The launch would have to walk the included folders |
-| A group `audio` in `mac_services` | Small to write | Needs real sandbox runs in the owner's terminal |
+| An outside command with further arguments | Done 2026-12-19 | When an entry without `*` has the first words of the command line, the broker says so (`broker.List.Exact`): a shim prints it before running the real program in place, a refusal adds it. An entry stays exact by default (below) |
+| A built-in exclude closer than the user's include | Medium, approved 2026-12-19 | Has to come out of the filter resolution, for the launch summary |
+| Links out of an included folder | Medium, approved 2026-12-19 | The launch would have to walk the included folders |
+| A group `audio` in `mac_services` | Small to write, approved 2026-12-19 | Needs real sandbox runs in the owner's terminal |
 | `launchctl bootstrap` | Nothing to do | Stays refused |
-| `log show` (Open, item 6) | No code | An outside command for one fixed `log show` line, in `ateam-dev` |
+| `log show` (Open, item 6) | No code | An outside command for one fixed `log show` line, in `ateam-dev`. See "Read-only tools for agents" below |
+
+## Decided and found on 2026-12-19
+
+### Outside commands: exact by default
+
+- An entry allows its words alone; `*` last allows any further arguments (an "open" entry). This stays the default: further arguments change what a command does (`make test V=1` is harmless, `make test SHELL=...` runs anything; `git push` and `git push --force`), and outside a sandbox that matters.
+- What was missing was being told: now done (table above).
+
+### `{{VAR}}` the same everywhere
+
+- Decided: a `{{VAR}}` resolves the same in every configured line and every context, unless that is a clear security risk.
+- Done: `ateam chat` resolves them in a profile's `agent_extra_args`, `ateam run` in its `command`. `{{ACTION}}` is `chat`, `run` or `shell`; what only an unattended run has (`ROLE`, `BATCH`, `EXEC_ID`, `CONTAINER_NAME`, `OUTPUT_*`) is empty. What is typed after `--` is used as it is.
+- Still different:
+  - a profile's `env` is never resolved, in no context (the sandbox container's `ResolveTemplates` does nothing)
+  - an agent's `config_dir` with a `{{VAR}}` is an error for `ateam chat` and `ateam login`, on purpose: the folder depends on the run (`{{ROLE}}`), so there is no one folder to use
+  - `outside_commands` entries are not resolved
+
+### Go's TLS under ateam-fence
+
+- Works: `ateam run --profile ateam-dev -- make vuln` ran the scan (owner, 2026-12-19). Nothing to add to `ateam-dev` for it.
+
+### Read-only tools for agents (direction, not done)
+
+- The owner's direction: opt-in capabilities for read-only tools that let an agent debug itself (logs, process lists, system state) instead of asking, the same on macOS and Linux where possible (`capability/dev-logs` rather than `capability/macos-log-show`), grouped later (`capability/dev`), maybe a default `sandbox/dev` the existing profiles move to. A sandbox that is a little wider on the read side for tools, against a strict line on secrets (encrypted at rest, masked in logs) and on capabilities, is the trade-off.
+- `log show` refuses to run inside any sandbox (`log: Cannot run while sandboxed`): it can only be an outside command, and with `@ unsandboxed` it reads the whole unified log of the machine.
+- Other programs write secrets into the system log (tokens in URLs, error messages with headers): ateam's masking does not cover what other programs log. A fixed line the agent cannot widen, for what it needs most (the sandbox's refusals), e.g. `"sandbox-refusals => log show --last 5m --style compact --predicate 'sender == \"Sandbox\"' @ unsandboxed"`, gives that without the rest of the log.
+- On Linux, `journalctl` runs inside a sandbox when its files are readable: a read include, no outside command.
+
+### Running `ateam run --profile NAME` as an outside command
+
+The idea: an entry `"ateam run --profile NAME -- * @ unsandboxed"` lets an agent start a command under another fixed profile. ateam then runs outside any sandbox and loads its configuration itself, so the question is whether the agent can change that configuration. What holds:
+
+- `~/.ateam` is closed as a whole; in the project's `.ateam/`, `ateam.hcl`, `profiles/` and every entry that exists at the launch are closed.
+- The outside command's environment is the broker's, not the agent's: no `ATEAM_HOME` from the agent.
+- An entry ending in `-- *` takes no flags from the agent (`--write`, `--home`, another `--profile`).
+
+What does not hold, today:
+
+1. **The broker runs a command in the caller's folder** (any folder below the launch's), and ateam finds its layers from the current folder upward: every `.ateam/` on the way is a layer, and the nearest that names a project is the project, above all others. The agent can write `sub/.ateam/ateam.hcl` with a `project` block and its own `profile "NAME"`, call from `sub/`, and get the profile it wants, unsandboxed. Pinning the discovery closes it: `ateam --project /abs/path/to/project run --profile NAME -- *` (`--project` makes the walk start there, not in the current folder).
+2. **`.ateam/filters/` is not closed when it does not exist at the launch** (it is not in `ateamClosed`, `internal/sandboxpolicy/policy.go`). A filter file there is a layer's named filter, and it wins over one of the same name from the user's directory. It matters only for a profile whose filter uses a named filter. Fix: add `filters` to `ateamClosed`.
+3. **A folder above the project that the sandbox can write** (a write include of a parent folder) could hold a `.ateam/` too: it would be an ancestor layer. Not the case with the built-in profiles.
+
+Beyond this outside command, item 1 is also a way to persist past a launch: a `.ateam/` the agent leaves in a subfolder is loaded by the owner's next launch from that subfolder (`ateam chat --profile ateam-dev` from `sub/`), with its own definition of that profile. Not decided: refuse or warn about a `.ateam/` found inside a project's folder, below its root.
 
 
 - **A built-in exclude closer than the user's include.** `write_filter: include ~/Library/Application Support/Sublime Text` leaves `.../Sublime Text/Local` closed (`sandbox/private-files`), and `ls` prints `Operation not permitted` on one entry. The launch summary could say that an include holds a path a built-in profile excludes, with the `override include` line to write.

@@ -171,6 +171,9 @@ const (
 	modeExec                    // the profile's agent, unattended: planned here to be shown, run by the runner
 )
 
+// launchActions name the modes as {{ACTION}} gives them.
+var launchActions = map[launchMode]string{modeRun: "run", modeShell: "shell", modeChat: "chat", modeExec: "exec"}
+
 // launchModes are the kinds of launch by the command that makes one.
 var launchModes = map[string]launchMode{"run": modeRun, "shell": modeShell, "chat": modeChat, "exec": modeExec}
 
@@ -340,7 +343,7 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
 	launchEnv, _ := lookupEnv()
-	if plan.argv, err = launchCommand(mode, prof, ac, args); err != nil {
+	if plan.argv, err = launchCommand(mode, prof, ac, args, launchTemplateVars(mode, prof, ac, cc, launchEnv, grantDir)); err != nil {
 		return nil, err
 	}
 	if err := plan.planAttended(cfg, mode, projectDir); err != nil {
@@ -492,8 +495,26 @@ func configDirNotice(w io.Writer, agentType, dir string) {
 	}
 }
 
-// launchCommand returns what a mode runs.
-func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, args []string) ([]string, error) {
+// launchTemplateVars are the {{VAR}} values of a launch: those of an
+// unattended run that a launch has, without a role, batch, exec id or
+// output folder.
+func launchTemplateVars(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig, env *root.ResolvedEnv, grantDir string) runner.TemplateVars {
+	vars := runner.TemplateVars{
+		Action: launchActions[mode], Timestamp: time.Now().Format(display.TimestampFormat),
+		Profile: prof.Name, Agent: ac.Name, Model: prof.Model, Effort: prof.Effort, ContainerType: cc.Type,
+		ProjectFullPath: grantDir,
+	}
+	if env != nil && env.ProjectDir != "" {
+		vars.ProjectName, vars.ProjectFullPath = env.ProjectName, filepath.Dir(env.ProjectDir)
+	}
+	vars.ProjectDir = filepath.Base(vars.ProjectFullPath)
+	return vars
+}
+
+// launchCommand returns what a mode runs. The profile's agent_extra_args
+// and command resolve {{VAR}} as an unattended run's arguments do; the
+// arguments typed after -- are used as they are.
+func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, args []string, vars runner.TemplateVars) ([]string, error) {
 	switch mode {
 	case modeShell:
 		shell := os.Getenv("SHELL")
@@ -513,11 +534,11 @@ func launchCommand(mode launchMode, prof *runtime.ProfileConfig, ac *runtime.Age
 		if prof.Model != "" {
 			argv = append(argv, "--model", prof.Model)
 		}
-		argv = append(argv, prof.AgentExtraArgs...)
+		argv = append(argv, runner.ResolveTemplateArgs(prof.AgentExtraArgs, vars)...)
 		return append(argv, args...), nil
 	}
 	if len(prof.Command) > 0 {
-		return append(slices.Clone(prof.Command), args...), nil
+		return append(runner.ResolveTemplateArgs(prof.Command, vars), args...), nil
 	}
 	if len(args) == 0 {
 		return nil, fmt.Errorf("nothing to run: profile %q saves no command; give one after --", prof.Name)

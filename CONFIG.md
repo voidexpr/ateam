@@ -538,6 +538,8 @@ Agent args, profile extra args, container config fields, and agent env values su
 
 Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). When `EXEC_ID` is 0 (no DB tracking), it resolves to an empty string.
 
+`ateam chat`, `run` and `shell` resolve the same variables in what they take from a profile: `{{ACTION}}` is `chat`, `run` or `shell`, and `{{ROLE}}`, `{{BATCH}}`, `{{EXEC_ID}}`, `{{CONTAINER_NAME}}`, `{{OUTPUT_DIR}}` and `{{OUTPUT_FILE}}`, which only an unattended run has, are empty. The arguments typed after `--` are used as they are.
+
 #### Where Templates Are Resolved
 
 | Config field | Location | Templates supported |
@@ -545,7 +547,8 @@ Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). 
 | `agent.args` | `ateam.hcl` | Yes |
 | `agent.env` values | `ateam.hcl` | Yes |
 | `agent.attended` / `unattended` `config_dir` | `ateam.hcl` | Yes |
-| `profile.agent_extra_args` | `ateam.hcl` | Yes |
+| `profile.agent_extra_args` | `ateam.hcl` | Yes, also for `ateam chat` |
+| `profile.command` | `ateam.hcl` | Yes (`ateam run`) |
 | `profile.container_extra_args` | `ateam.hcl` | Yes (via Docker ExtraArgs) |
 | Docker `ContainerName` | Computed at build time | Yes |
 | Docker `ExtraVolumes` | `ateam.hcl` container config | Yes |
