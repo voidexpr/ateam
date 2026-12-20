@@ -50,13 +50,13 @@ ateam outside-command -- make install         # refused, exit 126: not on the li
 | Profile | `outside_commands`, a list. It adds up across `use`, like every list |
 | Flag | `--outside-command "COMMAND @ unsandboxed"`, repeatable, on `chat`, `run`, `shell`, `exec`, `parallel`, `report`, `review`, `verify`, `probe`, `profile save` and `profile show` |
 
-An entry is one string, split into words on spaces:
+An entry is one string, split into words as a shell splits them, without running a shell:
 
 ```
 ASKED [=> RUN] @ WHERE
 ```
 
-`WHERE` is `unsandboxed`, or `PROFILE[,PROFILE]... [--FLAG VALUE]...`.
+`WHERE` is `unsandboxed`, or `PROFILE[,PROFILE]... [--FLAG VALUE]...`, after the last `@` of the entry.
 
 - **`@ WHERE` is required**, last: where the command runs. An entry without it is an error: no sandbox is never the silent default.
   - `@ PROFILE`: in a sandbox of its own, with the rules of that profile. Several profiles compose, as for `--profile`: `@ sandbox/ateam-fence/open,tools/gh`. See [A sandbox of its own](#a-sandbox-of-its-own).
@@ -64,10 +64,10 @@ ASKED [=> RUN] @ WHERE
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
 - **`{{VAR}}` resolves** as in the other lines of a profile (CONFIG.md, Template Variables): `"make -C {{PROJECT_FULL_PATH}} test @ unsandboxed"`. An unattended runner resolves its list when it starts, before a run has a role or an exec id.
-- **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
-- **No shell.** The words are run as they are. An entry that needs a shell names it.
+- **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. An unquoted `*` anywhere else is an error.
+- **Quotes group words.** `'...'` keeps every character, `"..."` every one but `\"` and `\\`, and `\` keeps the next character: `"refusals => log show --predicate 'sender == \"Sandbox\"' @ unsandboxed"` runs `log` with `sender == "Sandbox"` as one argument. A quoted `@`, `=>` or `*` is a plain word: `"echo '*' @ unsandboxed"` allows `echo *` and nothing more.
+- **No shell.** The words are run as they are: no variable, no glob, no pipe, also in the arguments a `*` lets through. An entry that needs a shell names it.
 - **The program is found by ateam**, with the `PATH` ateam itself had, not the caller's. An entry whose program is not found is an error when the launch is planned.
-- A word cannot contain a space.
 
 `ateam run --dry-run` and `ateam profile show` list the entries of a launch, each with the profile it comes from.
 

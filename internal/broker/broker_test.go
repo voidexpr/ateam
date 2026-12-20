@@ -46,7 +46,36 @@ func TestParseEntry(t *testing.T) {
 	if err != nil || profiles != "current,dev/go" || !slices.Equal(flags, []string{"--domain", "*.github.com", "--read", "~/.config/gh"}) {
 		t.Errorf("flags after the profile: %+v, %v", e, err)
 	}
+	// Words split as a shell splits them, without a shell: quotes group
+	// words and make "@", "=>" and "*" plain; WHERE follows the last @.
+	for text, want := range map[string]struct {
+		asked, run []string
+		open       bool
+	}{
+		`sandbox-refusals => log show --last 5m --predicate 'sender == "Sandbox"' @ unsandboxed`: {[]string{"sandbox-refusals"}, []string{"log", "show", "--last", "5m", "--predicate", `sender == "Sandbox"`}, false},
+		`git log --author=a@b.c @ unsandboxed`:                                                   {[]string{"git", "log", "--author=a@b.c"}, nil, false},
+		`echo '@' "*" @ unsandboxed`:                                                             {[]string{"echo", "@", "*"}, nil, false},
+		`say "a b" * @ unsandboxed`:                                                              {[]string{"say", "a b"}, nil, true},
+		`echo a\ b "q\"uote" @ unsandboxed`:                                                      {[]string{"echo", "a b", `q"uote`}, nil, false},
+		`x => y '=>' @ unsandboxed`:                                                              {[]string{"x"}, []string{"y", "=>"}, false},
+	} {
+		e, err := ParseEntry(text)
+		run := want.run
+		if run == nil {
+			run = want.asked
+		}
+		if err != nil || !slices.Equal(e.Asked, want.asked) || !slices.Equal(e.Run, run) || e.Open != want.open {
+			t.Errorf("ParseEntry(%q) = %q => %q (open %v), %v", text, e.Asked, e.Run, e.Open, err)
+		}
+	}
+	if list, err := ParseList([]string{`say "a b" * @ unsandboxed`}, nil); err != nil || !slices.Equal(list.Asked(), []string{"say 'a b' *"}) {
+		t.Errorf("what a quoted entry shows: %q, %v", list.Asked(), err)
+	} else if _, ok := list.Match([]string{"say", "a b", "now"}); !ok {
+		t.Error("a quoted word matches one argument")
+	}
 	for _, bad := range []string{
+		// quotes are closed, and where it runs has no space
+		`echo 'a @ unsandboxed`, `echo "a @ unsandboxed`, `echo a @ unsandboxed\`, `make @ 'a b'`,
 		"", "   ", "@ unsandboxed", "=> make @ unsandboxed", "make => @ unsandboxed", "a => b => c @ unsandboxed",
 		// where it runs is required, last, and one word
 		"make test", "make test @", "make @ unsandboxed test", "make test @ a b", "make @ x @ unsandboxed",

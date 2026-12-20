@@ -13,10 +13,12 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // The words of an entry that are not part of a command line.
@@ -54,40 +56,54 @@ func (e Entry) Place() (profiles string, flags []string) {
 	return words[0], words[1:]
 }
 
-// ParseEntry reads "ASKED @ WHERE" or "ASKED => RUN @ WHERE", split into
-// words on spaces. WHERE is required: a command runs with no sandbox only
-// when its entry says so. It is one word, then flags, which the caller
-// reads.
+// ParseEntry reads "ASKED @ WHERE" or "ASKED => RUN @ WHERE". The words
+// are split as a shell splits them, without a shell: quotes group words
+// ('sender == "Sandbox"' is one argument) and nothing is expanded. WHERE,
+// after the last unquoted @, is required: a command runs with no sandbox
+// only when its entry says so. It is one word, then flags, which the
+// caller reads. A quoted "@", "=>" or "*" is a plain word.
 func ParseEntry(text string) (Entry, error) {
-	words := strings.Fields(text)
-	at := slices.Index(words, whereWord)
-	if at < 0 || at == len(words)-1 || strings.HasPrefix(words[at+1], "--") || len(words) > at+2 && !strings.HasPrefix(words[at+2], "--") {
+	toks, err := splitWords(text)
+	if err != nil {
+		return Entry{}, fmt.Errorf("outside command %q: %v", text, err)
+	}
+	at := -1
+	for i, t := range toks {
+		if t.is(whereWord) {
+			at = i
+		}
+	}
+	where := wordsOf(toks[at+1:])
+	if at < 0 || len(where) == 0 || strings.HasPrefix(where[0], "--") || len(where) > 1 && !strings.HasPrefix(where[1], "--") ||
+		slices.ContainsFunc(where, func(w string) bool { return strings.ContainsFunc(w, unicode.IsSpace) }) {
 		return Entry{}, fmt.Errorf("outside command %q: it must end with where it runs: %q for a sandbox or container of its own, or %q for none",
 			text, whereWord+" PROFILE [--FLAG VALUE]...", whereWord+" "+Unsandboxed)
 	}
-	e := Entry{Text: text, Where: strings.Join(words[at+1:], " ")}
+	e := Entry{Text: text, Where: strings.Join(where, " ")}
 	profiles, flags := e.Place()
 	if profiles == Unsandboxed && len(flags) > 0 {
 		return Entry{}, fmt.Errorf("outside command %q: %s has no rule to add to: flags follow a profile", text, Unsandboxed)
 	}
-	words = words[:at]
-	e.Asked, e.Run = words, words
+	asked, run := toks[:at], toks[:at]
 	remapped := false
-	if i := slices.Index(words, remapWord); i >= 0 {
-		remapped = true
-		e.Asked, e.Run = words[:i], words[i+1:]
-		if slices.Contains(e.Run, remapWord) {
+	for i, t := range toks[:at] {
+		if !t.is(remapWord) {
+			continue
+		}
+		if remapped {
 			return Entry{}, fmt.Errorf("outside command %q: %s twice", text, remapWord)
 		}
+		remapped = true
+		asked, run = toks[:i], toks[i+1:at]
 	}
-	if n := len(e.Asked); n > 0 && e.Asked[n-1] == openWord {
+	if n := len(asked); n > 0 && asked[n-1].is(openWord) {
 		e.Open = true
-		e.Asked = e.Asked[:n-1]
+		asked = asked[:n-1]
 		if !remapped {
-			e.Run = e.Asked
+			run = asked
 		}
 	}
-	if len(e.Asked) == 0 || len(e.Run) == 0 {
+	if len(asked) == 0 || len(run) == 0 {
 		return Entry{}, fmt.Errorf("outside command %q: want COMMAND %s WHERE, or ASKED %s COMMAND %s WHERE", text, whereWord, remapWord, whereWord)
 	}
 	// "*" is the last asked word and nothing else; "{{...}}" is reserved
@@ -97,12 +113,103 @@ func ParseEntry(text string) (Entry, error) {
 			return Entry{}, fmt.Errorf("outside command %q: %q is not supported there", text, word)
 		}
 	}
-	for _, word := range slices.Concat(e.Asked, e.Run, []string{profiles}) {
-		if strings.Contains(word, openWord) || strings.Contains(word, "{{") || word == whereWord {
-			return Entry{}, fmt.Errorf("outside command %q: %q is not supported there: %s is the last word of what is asked, for any further arguments", text, word, openWord)
+	for _, t := range slices.Concat(asked, run, []word{{text: profiles}}) {
+		if strings.Contains(t.text, "{{") || !t.quoted && (strings.Contains(t.text, openWord) || t.text == whereWord) {
+			return Entry{}, fmt.Errorf("outside command %q: %q is not supported there: %s is the last word of what is asked, for any further arguments (quote it for a plain %s)", text, t.text, openWord, openWord)
 		}
 	}
+	e.Asked, e.Run = wordsOf(asked), wordsOf(run)
 	return e, nil
+}
+
+// word is a word of an entry; quoted when a quote or a backslash took
+// part in it, which makes "@", "=>" and "*" plain words.
+type word struct {
+	text   string
+	quoted bool
+}
+
+// is reports whether w is the unquoted word s.
+func (w word) is(s string) bool { return !w.quoted && w.text == s }
+
+func wordsOf(words []word) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = w.text
+	}
+	return out
+}
+
+// splitWords splits text into words as a shell does, expanding nothing:
+// '...' keeps every character, "..." every one but \" and \\, which give "
+// and \, and \ outside quotes keeps the next character.
+func splitWords(text string) ([]word, error) {
+	var out []word
+	var cur strings.Builder
+	inWord, quoted := false, false
+	rs := []rune(text)
+	for i := 0; i < len(rs); i++ {
+		switch r := rs[i]; {
+		case r == '\'':
+			end := slices.Index(rs[i+1:], '\'')
+			if end < 0 {
+				return nil, errors.New("a ' is not closed")
+			}
+			cur.WriteString(string(rs[i+1 : i+1+end]))
+			i += 1 + end
+			inWord, quoted = true, true
+		case r == '"':
+			inWord, quoted = true, true
+			for i++; i < len(rs) && rs[i] != '"'; i++ {
+				if rs[i] == '\\' && i+1 < len(rs) && (rs[i+1] == '"' || rs[i+1] == '\\') {
+					i++
+				}
+				cur.WriteRune(rs[i])
+			}
+			if i >= len(rs) {
+				return nil, errors.New(`a " is not closed`)
+			}
+		case r == '\\':
+			if i+1 >= len(rs) {
+				return nil, errors.New(`a \ ends the entry`)
+			}
+			i++
+			cur.WriteRune(rs[i])
+			inWord, quoted = true, true
+		case unicode.IsSpace(r):
+			if inWord {
+				out = append(out, word{cur.String(), quoted})
+				cur.Reset()
+				inWord, quoted = false, false
+			}
+		default:
+			cur.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		out = append(out, word{cur.String(), quoted})
+	}
+	return out, nil
+}
+
+// quoteWord is w as an entry writes it: in single quotes when a shell
+// would not read it back as one plain word.
+func quoteWord(w string) string {
+	if w != "" && w != whereWord && w != remapWord && !strings.ContainsFunc(w, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(`'"\*`, r)
+	}) {
+		return w
+	}
+	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+}
+
+func joinWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = quoteWord(w)
+	}
+	return strings.Join(quoted, " ")
 }
 
 // List is the allowed commands of one launch.
@@ -264,7 +371,7 @@ func (l List) Names() []string {
 func (l List) Asked() []string {
 	out := make([]string, len(l))
 	for i, e := range l {
-		out[i] = strings.Join(e.Asked, " ")
+		out[i] = joinWords(e.Asked)
 		if e.Open {
 			out[i] += " " + openWord
 		}
