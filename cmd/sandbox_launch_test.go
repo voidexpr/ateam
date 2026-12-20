@@ -820,3 +820,22 @@ func TestLaunchOpensConfigDir(t *testing.T) {
 	check(modeChat, nil, mine, true)
 	check(modeRun, []string{"true"}, mine, false)
 }
+
+
+// A project whose ateam.hcl does not load stops the launch with its error:
+// it is not dropped, which would make its profiles "unknown".
+func TestLaunchReportsAProjectThatDoesNotLoad(t *testing.T) {
+	work := launchFixture(t)
+	dir := filepath.Join(work, ".ateam")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hcl := "project { name = \"broken\" }\nprofile \"mine\" {\n  use = [\"sandbox/ateam-fence/open\"\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "ateam.hcl"), []byte(hcl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := planLaunch(&launchFlags{profiles: []string{"mine"}}, modeRun, []string{"true"})
+	if err == nil || strings.Contains(err.Error(), "unknown profile") || !strings.Contains(err.Error(), filepath.Join(dir, "ateam.hcl")) {
+		t.Errorf("err = %v, want the file and why it does not load", err)
+	}
+}

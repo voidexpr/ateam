@@ -225,7 +225,12 @@ func launchPlaces() (grantDir, projectDir string, layers []string, err error) {
 	if resolved, rerr := filepath.EvalSymlinks(cwd); rerr == nil {
 		cwd = resolved
 	}
-	env, _ := lookupEnv()
+	// A layer that does not load is an error: dropped, its profiles would
+	// be "unknown" and the launch would run without its rules.
+	env, err := lookupEnv()
+	if err != nil {
+		return "", "", nil, err
+	}
 	if env == nil {
 		return cwd, "", envLayers(nil), nil
 	}
