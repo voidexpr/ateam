@@ -1564,6 +1564,27 @@ profile "tools/ps" {
   outside_commands = ["ps * => /bin/ps @ unsandboxed"]
 }
 
+// Read-only views of the system's logs, for an agent that debugs its own
+// sandbox instead of asking. Opt-in: a profile uses it. One profile per
+// system, which a launch on another system leaves out (os).
+//
+// macOS: `log` refuses to run inside any sandbox, so the view is an
+// outside command with no sandbox, and a fixed one: the whole unified log
+// holds what other programs write there, tokens included, which ateam's
+// masking does not cover. `sandbox-refusals` prints the refusals of the
+// last five minutes, those of the sandbox the agent is in among them: the
+// service, file or socket it was refused.
+// Linux: not yet (journalctl runs inside a sandbox where the journal is
+// readable; its paths are to be checked).
+profile "capability/dev-logs" {
+  use = ["capability/dev-logs/macos"]
+}
+
+profile "capability/dev-logs/macos" {
+  os               = "macos"
+  outside_commands = ["sandbox-refusals => log show --last 5m --style compact --predicate 'sender == \"Sandbox\"' @ unsandboxed"]
+}
+
 // Docker's command line, for a command that builds images or runs
 // containers (`make test-docker`): the daemon's socket, connectable, and a
 // Docker config folder of the sandbox's own. The sockets of the usual

@@ -158,15 +158,17 @@ Beyond this outside command, item 1 is also a way to persist past a launch: a `.
 - `ateam chat` (and `run`, `shell`, `profile show/save/export`) ignored the error of the environment lookup (`launchPlaces`, `cmd/sandbox_launch.go`): a project `ateam.hcl` that did not load was dropped, and the launch said "unknown profile" for the profiles it defined. Only `ateam env` showed the real error. Found by the owner in `~/projects/ops/.ateam/ateam.hcl`.
 - Fix: the launch stops with the file and its error. Test: `TestLaunchReportsAProjectThatDoesNotLoad`.
 
-### Read-only tools: `capability/dev-logs` (open)
+### Read-only tools: `capability/dev-logs` (done 2026-12-20, macOS)
 
-- Agreed: a fixed line, `sandbox-refusals => log show ... @ unsandboxed`, as the first of these capabilities.
-- Not done: `log` does not exist on Linux, and an outside command whose program is not found fails the launch. Built-in profiles have no per-system mechanism for outside commands (`tools/ps` is left out on Linux by Go code, `psOutside`).
+- A profile has an `os` now (decided 2026-12-20): `"macos"` or `"linux"`, one value, the system it is for. Another value is an error at load, with a hint for `darwin`, so a typo never leaves a profile out silently. On another system, a profile that uses it gets nothing from it (filters, outside commands, all of it; out of `Use`, which the filters follow), and `ateam profile show` lists it as left out; selected directly there, it is an error. Not passed on through `use`. The value is the system ateam runs on (`runtime.HostOS`).
+- Chosen over a line prefix or a `switch` block: one mechanism for every attribute, and each part has a name `profile show` lists. Conditions on the environment (a variable, a container, attended or not) may come later as more attributes, all of which must hold; none yet.
+- `tools/ps` has `os = "macos"`: the Go switch `psOutside` is gone. Tests leave `ps` out by setting `runtime.HostOS` to `"linux"`.
+- `capability/dev-logs` uses `capability/dev-logs/macos`: `sandbox-refusals => log show --last 5m --style compact --predicate 'sender == "Sandbox"' @ unsandboxed`. Opt-in, exact (no `*`: a second `--predicate` would open the whole log). Linux: nothing yet; `journalctl` runs inside a sandbox where the journal is readable, its paths are to be checked.
+- `make test-sandbox test-sandbox-live` passed in the owner's terminal (2026-12-20).
+- Found then: `ateam run --profile ...,capability/dev-logs -- sandbox-refusals` failed with "sandbox-refusals not found in PATH". `ateam run` looked its command up on this machine before checking whether it is one of the launch's shims; `ps` exists here, a name only an entry gives does not. Fixed: a shim's name is not looked up (`launchPlan.wrapped`). Test: `TestRunAnOutsideCommandByItsName`.
+- Not checked yet: a real `sandbox-refusals` run (`log` refuses to run in the session's sandbox).
 
+### Outside command entries: words split as a shell splits them (done 2026-12-20)
 
-- **A built-in exclude closer than the user's include.** `write_filter: include ~/Library/Application Support/Sublime Text` leaves `.../Sublime Text/Local` closed (`sandbox/private-files`), and `ls` prints `Operation not permitted` on one entry. The launch summary could say that an include holds a path a built-in profile excludes, with the `override include` line to write.
-- **Links out of an included folder.** `Packages -> ~/Dropbox/...` under an included folder is listed and cannot be read. Same idea: a note at launch.
-- **A profile is named by its block, not by its file.** `targy_sandbox.hcl` holding `profile "targy"`: `--profile targy_sandbox` is "unknown profile". Done: `unknown profile "targy_sandbox": ~/.ateam/profiles/targy_sandbox.hcl defines profile "targy" (a profile is named by its block, not by its file)`.
-- **An outside command with further arguments.** `"herdr-app do layout.switch @ unsandboxed"` does not match `herdr-app do layout.switch --name mine`; the command then runs inside the sandbox and fails with an unrelated error (a socket refused). When the first words match an entry and the rest does not, a line on stderr would save the search.
-- **`mac_services` has no group for a GUI program or for audio.** `herdr-app check` (AppKit, a hidden window) hangs under ateam-fence at `com.apple.hiservices-xpcservice`; `say` is refused `com.apple.audio.*`. Decided for now: an outside command for `herdr-app`. A group `audio` is small; a group for AppKit opens the window server and was not looked at.
-- **`launchctl bootstrap` from a sandbox** is refused, and should stay so: a job of launchd runs outside the sandbox.
+- Decided: a space in an entry is not acceptable as a limit. An entry is split like a shell splits words, without running a shell: `'...'`, `"..."` and `\` group words, nothing is expanded. `WHERE` follows the last unquoted `@`; `=>` is the first unquoted one; a quoted `@`, `=>` or `*` is a plain word. The arguments a `*` lets through stay plain arguments: no shell ever reads them.
+- `ateam outside-command` lists and refusals show an entry's words quoted where a shell would need it (`say 'a b' *`).
