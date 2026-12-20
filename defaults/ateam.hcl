@@ -1552,13 +1552,15 @@ profile "desktop/system-info" {
 // ateam run it outside the sandbox (OUTSIDE_COMMANDS.md): `ps` typed in a
 // sandboxed command then lists every process, as in a plain terminal.
 // ateam refuses the options that print the environment of processes (-E,
-// -e, e): it holds tokens. macOS only: on Linux ps runs in the sandbox and
-// ateam leaves the entry out. Used by sandbox/BACKEND/open and
+// -e, e): it holds tokens. macOS only (os): on Linux ps runs in the
+// sandbox, and a profile that uses this one gets nothing from it there.
+// Used by sandbox/BACKEND/open and
 // sandbox/BACKEND/project; a profile built on sandbox/BACKEND adds it
 // itself. A launch with it starts a command broker and puts a `ps` first
 // in the command's PATH; where the broker's socket path would be too long
 // the launch goes on without it and says so.
 profile "tools/ps" {
+  os               = "macos"
   outside_commands = ["ps * => /bin/ps @ unsandboxed"]
 }
 

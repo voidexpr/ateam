@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -336,6 +337,13 @@ type ProfileConfig struct {
 	// user directory and the project's .ateam), which a sandbox closes by
 	// default: for a command that runs ateam itself. "" or "closed" otherwise.
 	AteamFiles string
+	// OS is the system the profile is for, "macos" or "linux"; "" for any.
+	// Used by a profile on another system, it gives nothing; selected on
+	// another system, it is an error. It is not passed on through use.
+	OS string
+	// LeftOut names the profiles its use left out, with those its used
+	// profiles left out: they are for another system.
+	LeftOut []string
 	// VMs are the profile's `vm "NAME" {}` blocks: the launch gets, for
 	// its folder, the VM of each definition named, with the block's
 	// mounts and hosts on top of the definition's.
@@ -531,6 +539,7 @@ type hclProfile struct {
 	Env                []string  `hcl:"env,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
 	AteamFiles         string    `hcl:"ateam_files,optional"`
+	OS                 string    `hcl:"os,optional"`
 	// VM and Mounts are no longer read: a config written before gets an
 	// error that says what to write (profileGone).
 	VM      string         `hcl:"vm,optional"`
@@ -689,6 +698,9 @@ func LoadWithFiles(layerDirs, files []string) (*Config, error) {
 	if err := cfg.validateModelPatterns(); err != nil {
 		return nil, err
 	}
+	if err := cfg.validateProfileOS(); err != nil {
+		return nil, err
+	}
 	if err := cfg.validateContainerTypes(); err != nil {
 		return nil, err
 	}
@@ -825,6 +837,45 @@ func (c *Config) resolveInheritance() error {
 
 // validateContainerTypes rejects a container type the runner cannot launch,
 // so a typo never degrades into an unsandboxed run on the host.
+// HostOS is the system ateam runs on, as a profile's os names it.
+var HostOS = hostOS(goruntime.GOOS)
+
+func hostOS(goos string) string {
+	if goos == "darwin" {
+		return "macos"
+	}
+	return goos
+}
+
+// profileOSes are the values of a profile's os.
+var profileOSes = []string{"macos", "linux"}
+
+// validateProfileOS refuses an os that is no system: a typo would leave
+// the profile out everywhere, and say nothing.
+func (c *Config) validateProfileOS() error {
+	for _, name := range sortedKeys(c.Profiles) {
+		os := c.Profiles[name].OS
+		if os == "" || slices.Contains(profileOSes, os) {
+			continue
+		}
+		hint := ""
+		if strings.EqualFold(os, "darwin") || strings.EqualFold(os, "macos") || strings.EqualFold(os, "mac") || strings.EqualFold(os, "osx") {
+			hint = " (macOS is \"macos\")"
+		}
+		src, _ := c.Source("profile." + name + ".os")
+		return fmt.Errorf("profile %q (%s:%d): os = %q: want %q or %q%s", name, src.File, src.Line, os, profileOSes[0], profileOSes[1], hint)
+	}
+	return nil
+}
+
+// forOtherOS is the error of a profile selected on a system it is not for.
+func forOtherOS(p ProfileConfig) error {
+	if p.OS == "" || p.OS == HostOS {
+		return nil
+	}
+	return fmt.Errorf("profile %q is for %s, and this system is %s", p.Name, p.OS, HostOS)
+}
+
 func (c *Config) validateContainerTypes() error {
 	for name, cc := range c.Containers {
 		switch cc.Type {
@@ -1408,6 +1459,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "ateam_files":
 			p.AteamFiles = h.AteamFiles
 			value = h.AteamFiles
+		case "os":
+			p.OS = h.OS
+			value = h.OS
 		case "vm":
 			if len(h.VMBlock) == 0 {
 				p.gone = fmt.Sprintf("vm = %q (%s:%d) is no longer read: write a block, `vm %q {}`", h.VM, label, line, h.VM)
@@ -1572,6 +1626,9 @@ func (c *Config) ResolveProfile(name string) (*ProfileConfig, *AgentConfig, *Con
 	prof, ok := c.Profiles[name]
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
+	}
+	if err := forOtherOS(prof); err != nil {
+		return nil, nil, nil, err
 	}
 	return c.resolveBlocks(prof)
 }

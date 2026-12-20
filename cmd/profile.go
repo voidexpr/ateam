@@ -175,6 +175,9 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 	if len(p.Use) > 1 {
 		fmt.Fprintf(w, "  %-10s %s\n", "composes", strings.Join(p.Use, ", "))
 	}
+	if len(p.LeftOut) > 0 {
+		fmt.Fprintf(w, "  %-10s %s  (for another system than %s)\n", "left out", strings.Join(p.LeftOut, ", "), runtime.HostOS)
+	}
 	scalar("agent", p.Agent)
 	scalar("container", p.Container)
 	scalar("model", p.Model)

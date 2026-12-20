@@ -314,7 +314,7 @@ func TestBuiltinPsProfile(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
 		return
 	}
-	psOutside = true
+	runtime.HostOS = "macos"
 	if plan, err = planLaunch(f, modeRun, []string{"true"}); err != nil {
 		t.Fatal(err)
 	}

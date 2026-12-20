@@ -567,3 +567,54 @@ func TestUnknownProfileNamesTheFileOfThatName(t *testing.T) {
 		t.Errorf("use = [\"targy_sandbox\"]: %v", err)
 	}
 }
+
+// A profile with an os gives nothing, through use, on another system: its
+// outside commands and filters are left out, and said to be. Selected
+// directly there, it is an error. os is not passed on through use.
+func TestProfileForAnotherOS(t *testing.T) {
+	was := HostOS
+	HostOS = "macos"
+	t.Cleanup(func() { HostOS = was })
+	cfg, err := loadLayer(t, `
+profile "logs" { use = ["logs/macos", "logs/linux"] }
+profile "logs/macos" {
+  os               = "macos"
+  outside_commands = ["mac-logs => log show @ unsandboxed"]
+}
+profile "logs/linux" {
+  os               = "linux"
+  outside_commands = ["linux-logs => journalctl @ unsandboxed"]
+  read_filter      = "/var/log/journal"
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := cfg.Profiles["logs"]
+	if !slices.Equal(logs.OutsideCommands, []string{"mac-logs => log show @ unsandboxed"}) || !slices.Equal(logs.Use, []string{"logs/macos"}) ||
+		!slices.Equal(logs.LeftOut, []string{"logs/linux"}) || logs.OS != "" {
+		t.Errorf("logs = use %v, left out %v, outside %v, os %q", logs.Use, logs.LeftOut, logs.OutsideCommands, logs.OS)
+	}
+	if got := cfg.FilterSource().Profiles["logs"].Use; slices.Contains(got, "logs/linux") {
+		t.Errorf("the filters of logs use %v", got)
+	}
+	want := `profile "logs/linux" is for linux, and this system is macos`
+	if _, err := cfg.ComposeProfiles([]string{"logs/linux"}, ProfileConfig{}); err == nil || err.Error() != want {
+		t.Errorf("--profile logs/linux: %v", err)
+	}
+	if _, _, _, err := cfg.ResolveProfile("logs/linux"); err == nil || err.Error() != want {
+		t.Errorf("ResolveProfile: %v", err)
+	}
+}
+
+// An os that is no system is an error at load, with the file: a typo
+// would leave the profile out everywhere.
+func TestProfileOSIsChecked(t *testing.T) {
+	_, err := loadLayer(t, `profile "x" { os = "darwin" }`)
+	if err == nil || !strings.Contains(err.Error(), `os = "darwin": want "macos" or "linux" (macOS is "macos")`) || !strings.Contains(err.Error(), "ateam.hcl:1") {
+		t.Errorf("os = darwin: %v", err)
+	}
+	if _, err := loadLayer(t, `profile "x" { os = "windows" }`); err == nil {
+		t.Error("os = windows must be refused")
+	}
+}

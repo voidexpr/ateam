@@ -67,8 +67,15 @@ func (c *Config) composeProfile(raw, done map[string]ProfileConfig, name string,
 		}
 		return ProfileConfig{}, fmt.Errorf("profile %q uses unknown profile %q%s", stack[len(stack)-1], name, c.unknownProfileHint(name))
 	}
-	out := ProfileConfig{Name: name, Use: own.Use, From: map[string]string{}}
+	out := ProfileConfig{Name: name, From: map[string]string{}}
 	for _, used := range own.Use {
+		// A profile for another system gives nothing, its filters included:
+		// it is not in Use, which the filters follow.
+		if u, ok := raw[used]; ok && u.OS != "" && u.OS != HostOS {
+			out.LeftOut = appendNew(out.LeftOut, used)
+			continue
+		}
+		out.Use = append(out.Use, used)
 		p, err := c.composeProfile(raw, done, used, append(stack, name))
 		if err != nil {
 			return ProfileConfig{}, err
@@ -79,10 +86,18 @@ func (c *Config) composeProfile(raw, done map[string]ProfileConfig, name string,
 	// The profile keeps its own filters: they use the filters of the
 	// profiles it uses, which are not copied into it.
 	out.ReadFilter, out.WriteFilter, out.FilterUses = own.ReadFilter, own.WriteFilter, []string{name}
-	out.BackendDefaults = own.BackendDefaults
+	out.BackendDefaults, out.OS = own.BackendDefaults, own.OS
 	out.hasFilters = out.hasFilters || out.FilterRules() > 0
 	done[name] = out
 	return out, nil
+}
+
+// appendNew appends name to names unless it is there.
+func appendNew(names []string, name string) []string {
+	if slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
 }
 
 // mergeComposed adds src to dst: lists add up, a scalar src sets wins, and
@@ -147,6 +162,9 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 		dst.gone = src.gone
 	}
 	set("outside_commands", &dst.OutsideCommands, src.OutsideCommands)
+	for _, name := range src.LeftOut {
+		dst.LeftOut = appendNew(dst.LeftOut, name)
+	}
 	// Arguments may repeat on purpose, so they are not deduplicated.
 	dst.AgentExtraArgs = append(dst.AgentExtraArgs, src.AgentExtraArgs...)
 	dst.ContainerExtraArgs = append(dst.ContainerExtraArgs, src.ContainerExtraArgs...)
@@ -164,6 +182,9 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, hint)
 			}
 			return ProfileConfig{}, fmt.Errorf("unknown profile %q (known: %s)", name, strings.Join(sortedKeys(c.Profiles), ", "))
+		}
+		if err := forOtherOS(p); err != nil {
+			return ProfileConfig{}, err
 		}
 		mergeComposed(&out, &p, func(key string) string { return p.From[key] })
 	}
@@ -217,6 +238,9 @@ func (c *Config) ComposePlace(names []string, current *ProfileConfig, flags Prof
 			p, ok := c.Profiles[name]
 			if !ok {
 				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
+			}
+			if err := forOtherOS(p); err != nil {
+				return ProfileConfig{}, err
 			}
 			mergeComposed(&out, &p, func(key string) string { return p.From[key] })
 		}

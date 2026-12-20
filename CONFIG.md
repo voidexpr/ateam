@@ -898,6 +898,7 @@ profile "myproject" {
 | `backend_defaults` | `"SOFTWARE VERSION SYSTEM"` (`"nono 0.82.0 darwin"`): the profile's filters describe what a sandbox does on its own, and are not sent to it. For the built-in `native` profiles; see [`native`, the closed starting point and `open`](#native-the-closed-starting-point-and-open). Not merged through `use`. |
 | `wildcard_max_paths`, `wildcard_max_entries` | Limits of the expansion of wildcard rules at a launch (numbers; defaults 500 and 100,000). See [Wildcards](#wildcards). |
 | `ateam_files` | `"open"`: the command may read and write ateam's own files (its user directory and the project's `.ateam/`). For a command that runs ateam itself. Default: closed. |
+| `os` | `"macos"` or `"linux"`: the system the profile is for. On another system a profile that uses it gets nothing from it (no filters, no outside commands, nothing else), and `ateam profile show` says it is left out; selected directly there, it is an error. Not passed on through `use`. Another value is an error at load. For a profile that works on both systems, use one child per system: `capability/dev-logs` uses `capability/dev-logs/macos`. |
 
 - Lists add up across `use`, in order, then the profile's own entries. For `agent`, `container`, `model`, `effort`, `max_budget_usd` and `command`, the profile's own value wins, then the later `use` entry.
 - Filters are not lists: a profile that uses another uses its filters, see [Filters](#filters).
