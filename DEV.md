@@ -51,6 +51,8 @@ The Makefile checks for auth before starting and fails with setup instructions i
 
 GitHub Actions (`.github/workflows/ci.yml`) is `workflow_dispatch`-only — triggered manually from the Actions tab, not on push or pull request. Its single step runs `make run-ci`, which expands to `check + vuln + deadcode` where `check = test + fmt-check + check-tidy + check-docs + lint`.
 
+`lint`, `vuln` and `deadcode` find their tool with `scripts/go-tool.sh`: the first one in `PATH`, `.cache/bin` or `$GOPATH/bin` built with a Go no older than `go.mod`'s, else one installed into `.cache/bin`. A tool built with an older Go refuses the module, so a Go upgrade reinstalls them. They fail when a tool cannot be installed or `govulncheck` cannot reach its database; they never skip.
+
 Because nothing auto-gates push or PR, contributors and agents must run `make run-ci` locally before committing. `make check` is the quicker subset, without `vuln` and `deadcode`.
 
 A separate workflow (`.github/workflows/docker-tests.yml`) runs `make test-docker`. It is also `workflow_dispatch`-only.

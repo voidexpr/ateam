@@ -3,7 +3,8 @@ GO_CACHE_DIR := $(CURDIR)/.cache/go-build
 GO_TOOL_BIN := $(CURDIR)/.cache/bin
 GO_CMD ?= go
 GO := GOCACHE=$(GO_CACHE_DIR) $(GO_CMD)
-GO_INSTALL := GOBIN=$(GO_TOOL_BIN) $(GO)
+# GO_TOOL NAME MODULE prints a usable analysis tool, installed when needed.
+GO_TOOL := GOCACHE=$(GO_CACHE_DIR) GO_TOOL_BIN=$(GO_TOOL_BIN) GO_CMD=$(GO_CMD) ./scripts/go-tool.sh
 
 .PHONY: test-vm build build-binary build-binary-race companion companion-race build-all build-all-race clean tidy update-autoversion check-tidy check-docs check test test-race test-thorough test-live test-all test-cli test-sandbox test-sandbox-many test-sandbox-nono test-sandbox-ateam-fence test-sandbox-docker test-sandbox-docker-many test-sandbox-live test-probe test-docker test-docker-live claude-in-docker vuln deadcode docs lint fmt fmt-check run-ci
 
@@ -230,22 +231,7 @@ test-docker-live: build-binary
 		ateam-test-dind
 
 vuln:
-	@BIN=$$(command -v govulncheck 2>/dev/null || true); \
-	if [ -z "$$BIN" ] && [ -x "$(GO_TOOL_BIN)/govulncheck" ]; then \
-		BIN="$(GO_TOOL_BIN)/govulncheck"; \
-	fi; \
-	if [ -z "$$BIN" ] && [ -x "$$($(GO) env GOPATH)/bin/govulncheck" ]; then \
-		BIN=$$($(GO) env GOPATH)/bin/govulncheck; \
-	fi; \
-	if [ -z "$$BIN" ]; then \
-		mkdir -p "$(GO_TOOL_BIN)"; \
-		if ! out=$$($(GO_INSTALL) install golang.org/x/vuln/cmd/govulncheck@latest 2>&1); then \
-			printf '%s\n' "$$out" >&2; \
-			echo "vuln: cannot install govulncheck (no network, or a sandbox in the way)" >&2; \
-			exit 1; \
-		fi; \
-		BIN="$(GO_TOOL_BIN)/govulncheck"; \
-	fi; \
+	@BIN=$$($(GO_TOOL) govulncheck golang.org/x/vuln/cmd/govulncheck@latest) || exit 1; \
 	out=$$(GOCACHE="$(GO_CACHE_DIR)" "$$BIN" ./... 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ] && echo "$$out" | grep -q "fetching vulnerabilities"; then \
 		printf '%s\n' "$$out" >&2; \
@@ -265,22 +251,7 @@ vuln:
 # internal/vmproxy is left out: the proxy, first copied from DevVM, with functions
 # only DevVM calls (internal/vmproxy/README.md).
 deadcode:
-	@BIN=$$(command -v deadcode 2>/dev/null || true); \
-	if [ -z "$$BIN" ] && [ -x "$(GO_TOOL_BIN)/deadcode" ]; then \
-		BIN="$(GO_TOOL_BIN)/deadcode"; \
-	fi; \
-	if [ -z "$$BIN" ] && [ -x "$$($(GO) env GOPATH)/bin/deadcode" ]; then \
-		BIN=$$($(GO) env GOPATH)/bin/deadcode; \
-	fi; \
-	if [ -z "$$BIN" ]; then \
-		mkdir -p "$(GO_TOOL_BIN)"; \
-		if ! out=$$($(GO_INSTALL) install golang.org/x/tools/cmd/deadcode@latest 2>&1); then \
-			printf '%s\n' "$$out" >&2; \
-			echo "deadcode: cannot install deadcode (no network, or a sandbox in the way)" >&2; \
-			exit 1; \
-		fi; \
-		BIN="$(GO_TOOL_BIN)/deadcode"; \
-	fi; \
+	@BIN=$$($(GO_TOOL) deadcode golang.org/x/tools/cmd/deadcode@latest) || exit 1; \
 	out=$$(GOCACHE="$(GO_CACHE_DIR)" "$$BIN" -test ./... 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ]; then \
 		printf '%s\n' "$$out"; \
@@ -295,17 +266,7 @@ deadcode:
 	fi
 
 lint:
-	@if ! command -v golangci-lint >/dev/null 2>&1; then \
-		mkdir -p "$(GO_TOOL_BIN)"; \
-		$(GO_INSTALL) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest; \
-	fi
-	@if command -v golangci-lint >/dev/null 2>&1; then \
-		BIN=$$(command -v golangci-lint); \
-	elif [ -x "$(GO_TOOL_BIN)/golangci-lint" ]; then \
-		BIN="$(GO_TOOL_BIN)/golangci-lint"; \
-	else \
-		BIN=$$($(GO) env GOPATH)/bin/golangci-lint; \
-	fi; \
+	@BIN=$$($(GO_TOOL) golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest) || exit 1; \
 	GOCACHE="$(GO_CACHE_DIR)" GOLANGCI_LINT_CACHE="$(CURDIR)/.cache/golangci-lint" "$$BIN" run ./...
 
 # Only the files git tracks: another checkout below this folder (an agent's
