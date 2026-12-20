@@ -74,7 +74,7 @@ Not verified: `make test` from `ateam chat --profile ateam-dev`, where `/tmp` is
 
 ### Found while doing items 3 to 5
 
-- **The analysis tools must be built with the Go of `go.mod`.** `7adb9d3` moved `go.mod` to `go 1.27.5`; `golangci-lint` (Homebrew), `govulncheck` (`~/go/bin`) and `deadcode` (`.cache/bin`), built with go1.26, then refused the module ("package requires newer Go version"), and `make run-ci` stopped at `lint`. Rebuilt by the owner: `brew upgrade golangci-lint` and `GOBIN=$PWD/.cache/bin go install` of `govulncheck` and `deadcode`. The Makefile installs a tool only when none is found, so a stale one stays until someone rebuilds it. The next Go bump will do it again.
+- **The analysis tools must be built with the Go of `go.mod`.** `7adb9d3` moved `go.mod` to `go 1.27.5`; `golangci-lint` (Homebrew), `govulncheck` (`~/go/bin`) and `deadcode` (`.cache/bin`), built with go1.26, then refused the module ("package requires newer Go version"), and `make run-ci` stopped at `lint`. Rebuilt by the owner. Since 2026-12-19 `scripts/go-tool.sh` finds each tool for `lint`, `vuln` and `deadcode`: the first in `PATH`, `.cache/bin` or `$GOPATH/bin` built with a Go no older than `go.mod`'s, else one installed into `.cache/bin` (DEV.md).
 - **Go's TLS in Claude Code's sandbox.** Every HTTPS request of a Go program failed there with `x509: OSStatus -26276`: on macOS Go verifies certificates through the system's trust service (`com.apple.trustd.agent`), which that sandbox refuses by default. So no `go install`, no module download, no `make vuln`. Fixed on 2026-12-19 by the owner: `"enableWeakerNetworkIsolation": true` in the `sandbox` block `claude-sandbox.sh` generates (a project's `.claude/settings.local.json` was not enough: the launcher's `--settings` file has its own `sandbox` block). `make vuln` and `go install` then work from that sandbox. Not checked under ateam-fence: if `ateam-dev` refuses the same service, `make vuln` needs an outside command there.
 - **`make vuln` passed without checking.** When it could not install `govulncheck` or reach its database, it printed "skipping" and exited 0, so a `make run-ci` without network looked clean. Since 2026-12-19 both cases fail, with govulncheck's or go's own message; so does `deadcode` when it cannot install itself, which skipped the same way.
 - **fence's profile folder.** See item 4: `/var/folders/.../T/fence-profiles`, chosen from `DARWIN_USER_TEMP_DIR` and not `TMPDIR`, and closed to writing in every fence sandbox. Any test that builds a fence command line inside a fence sandbox meets it.
@@ -123,10 +123,8 @@ Assessed on 2026-12-18, the simplest first:
 
 - Decided: a `{{VAR}}` resolves the same in every configured line and every context, unless that is a clear security risk.
 - Done: `ateam chat` resolves them in a profile's `agent_extra_args`, `ateam run` in its `command`. `{{ACTION}}` is `chat`, `run` or `shell`; what only an unattended run has (`ROLE`, `BATCH`, `EXEC_ID`, `CONTAINER_NAME`, `OUTPUT_*`) is empty. What is typed after `--` is used as it is.
-- Still different:
-  - a profile's `env` is never resolved, in no context (the sandbox container's `ResolveTemplates` does nothing)
-  - an agent's `config_dir` with a `{{VAR}}` is an error for `ateam chat` and `ateam login`, on purpose: the folder depends on the run (`{{ROLE}}`), so there is no one folder to use
-  - `outside_commands` entries are not resolved
+- Also done: a profile's `env` and `outside_commands`, in every context. `env`: `chat`, `run`, `shell` and an outside command's own sandbox resolve it at the launch; an unattended run when it starts, on its clone of the container (`SandboxContainer.ResolveTemplates`), with its own values (`EXEC_ID`). `outside_commands`: at the launch; an unattended runner when it starts, as its broker serves all its runs (no role, exec id or output folder yet).
+- Still different, on purpose: an agent's `config_dir` with a `{{VAR}}` is an error for `ateam chat` and `ateam login`: the folder depends on the run (`{{ROLE}}`), so there is no one folder to use.
 
 ### Go's TLS under ateam-fence
 
@@ -149,11 +147,21 @@ The idea: an entry `"ateam run --profile NAME -- * @ unsandboxed"` lets an agent
 
 What does not hold, today:
 
-1. **The broker runs a command in the caller's folder** (any folder below the launch's), and ateam finds its layers from the current folder upward: every `.ateam/` on the way is a layer, and the nearest that names a project is the project, above all others. The agent can write `sub/.ateam/ateam.hcl` with a `project` block and its own `profile "NAME"`, call from `sub/`, and get the profile it wants, unsandboxed. Pinning the discovery closes it: `ateam --project /abs/path/to/project run --profile NAME -- *` (`--project` makes the walk start there, not in the current folder).
-2. **`.ateam/filters/` is not closed when it does not exist at the launch** (it is not in `ateamClosed`, `internal/sandboxpolicy/policy.go`). A filter file there is a layer's named filter, and it wins over one of the same name from the user's directory. It matters only for a profile whose filter uses a named filter. Fix: add `filters` to `ateamClosed`.
-3. **A folder above the project that the sandbox can write** (a write include of a parent folder) could hold a `.ateam/` too: it would be an ancestor layer. Not the case with the built-in profiles.
+1. **The broker runs a command in the caller's folder** (any folder below the launch's), and ateam finds its layers from the current folder upward: every `.ateam/` on the way is a layer, and the nearest that names a project is the project, above all others. The agent can write `sub/.ateam/ateam.hcl` with a `project` block and its own `profile "NAME"`, call from `sub/`, and get the profile it wants, unsandboxed. Pinning the discovery closes it: `ateam --project /abs/path/to/project run --profile NAME -- *` (`--project` makes the walk start there, not in the current folder). Documented in OUTSIDE_COMMANDS.md, "ateam as an outside command" (2026-12-19).
+2. **`.ateam/filters/` was not closed when it did not exist at the launch** (not in `ateamClosed`, `internal/sandboxpolicy/policy.go`): a filter file there is a layer's named filter, and wins over one of the same name from the user's directory. Fixed 2026-12-19: `filters` is in `ateamClosed` (macOS; on Linux ateam-fence seals the whole `.ateam/`).
+3. **A folder above the project that the sandbox can write** (a write include of a parent folder) could hold a `.ateam/` too: it would be an ancestor layer. Not the case with the built-in profiles. Documented with item 1.
 
-Beyond this outside command, item 1 is also a way to persist past a launch: a `.ateam/` the agent leaves in a subfolder is loaded by the owner's next launch from that subfolder (`ateam chat --profile ateam-dev` from `sub/`), with its own definition of that profile. Not decided: refuse or warn about a `.ateam/` found inside a project's folder, below its root.
+Beyond this outside command, item 1 is also a way to persist past a launch: a `.ateam/` the agent leaves in a subfolder is loaded by the owner's next launch from that subfolder (`ateam chat --profile ateam-dev` from `sub/`), with its own definition of that profile. Decided 2026-12-19: documented, not refused (CONFIG.md, Directory Layout: start launches from the project's root, or pin `--project`).
+
+### A project file that does not load (fixed 2026-12-19)
+
+- `ateam chat` (and `run`, `shell`, `profile show/save/export`) ignored the error of the environment lookup (`launchPlaces`, `cmd/sandbox_launch.go`): a project `ateam.hcl` that did not load was dropped, and the launch said "unknown profile" for the profiles it defined. Only `ateam env` showed the real error. Found by the owner in `~/projects/ops/.ateam/ateam.hcl`.
+- Fix: the launch stops with the file and its error. Test: `TestLaunchReportsAProjectThatDoesNotLoad`.
+
+### Read-only tools: `capability/dev-logs` (open)
+
+- Agreed: a fixed line, `sandbox-refusals => log show ... @ unsandboxed`, as the first of these capabilities.
+- Not done: `log` does not exist on Linux, and an outside command whose program is not found fails the launch. Built-in profiles have no per-system mechanism for outside commands (`tools/ps` is left out on Linux by Go code, `psOutside`).
 
 
 - **A built-in exclude closer than the user's include.** `write_filter: include ~/Library/Application Support/Sublime Text` leaves `.../Sublime Text/Local` closed (`sandbox/private-files`), and `ls` prints `Operation not permitted` on one entry. The launch summary could say that an include holds a path a built-in profile excludes, with the `override include` line to write.

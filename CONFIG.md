@@ -13,6 +13,8 @@ One directory name, `.ateam/`, and one file, `ateam.hcl`, at every level:
 
 Discovery walks up from the current directory. The nearest `.ateam/` whose `ateam.hcl` names a project is the project; every other `.ateam/` found is a layer. `~/.ateam` is not found this way: it is the user-wide layer when no other directory is named for that, and is skipped otherwise. Config layers, lowest precedence first: **built-in defaults → `~/.ateam` → ancestors (outermost first) → project**. Prompts and Dockerfiles resolve the same way, nearest first. Without a project, `exec` and `parallel` run in scratch mode with state under `~/.ateam/state/`.
 
+**A `.ateam/` inside a project's folder is loaded too**, when ateam starts in or below the folder that holds it: from `src/`, a `src/.ateam/` is a layer, and the project itself when its `ateam.hcl` has a `project` block. A sandboxed command can write in the project's folder, so it can leave one: its `profile` blocks then redefine the profiles of a later launch started from there. ateam closes the project's own `.ateam/` and `~/.ateam` to a sandbox, not the folders below. Start launches from the project's root, or pin the project with `--project PATH`, which makes the walk start there; `ateam env` lists the layers a launch loads.
+
 A `.ateamorg/` directory or a `.ateam/config.toml` from an earlier version stops ateam with an error that spells out the move (see [Migrating from `.ateamorg`](#migrating-from-ateamorg)).
 
 ### User layer: `~/.ateam/`

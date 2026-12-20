@@ -258,6 +258,16 @@ ateam outside-command [--cwd DIR] -- COMMAND [ARG]...   # run one
 - **A program the session can replace.** If an entry's program lies in a folder the profile makes writable (`golangci-lint` in `~/go/bin`, with `~/go/bin` in a `write_filter`), the session can overwrite it and have it run outside. Unlike a change to a project file, that shows in no diff. ateam prints a warning at the launch, naming the entry, the program and the write rule. A program inside the working folder is always replaceable and draws no warning.
 - What bounds it: the list is exact, the session cannot change it, the environment is not the caller's, and every request is logged.
 
+### ateam as an outside command
+
+An entry that runs ateam itself outside the sandbox, `"ateam run --profile NAME -- * @ unsandboxed"`, lets a command start another one under a fixed profile. That ateam loads its configuration from the folder it is asked from, and a sandboxed command can write `.ateam/` folders in the folders below the launch's (CONFIG.md, Directory Layout): from one it wrote, `NAME` would be its own. Pin the project, and end with `-- *` so that no flag can be added:
+
+```hcl
+outside_commands = ["ateam --project /path/to/project run --profile NAME -- * @ unsandboxed"]
+```
+
+`--project` makes ateam look for its layers from the project, not from the caller's folder. What stays closed to the sandbox then holds: `~/.ateam`, and the project's `.ateam/` (`ateam.hcl`, `profiles/`, `filters/` and what exists there at the launch). A folder above the project that the sandbox can write (a write include of a parent folder) could still hold a `.ateam/` of its own: give no such include to a profile that has this entry.
+
 ## When a request is not served
 
 "Refused" is an answer from ateam, with a reason, exit code 126 and a line in the log.
