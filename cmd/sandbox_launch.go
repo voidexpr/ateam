@@ -691,23 +691,23 @@ func writeNonoProfile(ctx context.Context, policy *sandboxpolicy.Policy, contain
 // profileFile.
 func (p *launchPlan) wrapped(ctx context.Context, profileFile string) ([]string, error) {
 	argv := slices.Clone(p.argv)
-	binary, err := exec.LookPath(argv[0])
-	if err != nil {
-		return nil, fmt.Errorf("%s not found in PATH: %w", argv[0], err)
+	// A command that is itself a shim of the launch (`ateam run -- ps
+	// aux`, or `sandbox-refusals`, a name only an entry gives) keeps its
+	// name: it is found through PATH, where the shims come first. With its
+	// full path it would be the real program, inside the sandbox; a name
+	// that is no program here would not be found at all.
+	if p.policy == nil || p.broker == nil || !slices.Contains(p.broker.names, argv[0]) {
+		binary, err := exec.LookPath(argv[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s not found in PATH: %w", argv[0], err)
+		}
+		argv[0] = binary
 	}
-	argv[0] = binary
 	if p.settings != "" && !slices.Contains(argv, "--settings") {
 		argv = slices.Insert(argv, 1, "--settings", p.settings)
 	}
 	if p.policy == nil {
 		return argv, nil
-	}
-	// A command that is itself a shim of the launch (`ateam run -- ps
-	// aux`) keeps its name: it is found through PATH, where the shims come
-	// first. With its full path it would be the real program, inside the
-	// sandbox.
-	if p.broker != nil && slices.Contains(p.broker.names, p.argv[0]) {
-		argv[0] = p.argv[0]
 	}
 	prefix, err := sandboxPrefix(ctx, p.policy, p.container, profileFile, p.silent, append(p.broker.env(), p.env...), p.broker.shimDir(), argv)
 	if err != nil {

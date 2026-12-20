@@ -864,3 +864,21 @@ func TestLaunchResolvesTemplatesInEnvAndOutsideCommands(t *testing.T) {
 		t.Errorf("outside commands: %v", plan.outside.Asked())
 	}
 }
+
+// An outside command asked by a name that is no program here
+// (`ateam run -- sandbox-refusals`) is started by that name, which the
+// launch's shim answers, not looked up on this machine.
+func TestRunAnOutsideCommandByItsName(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	shortHome(t) // the broker's socket is under it
+	f := &launchFlags{profiles: []string{"sandbox/ateam-fence/open"}, ruleFlags: ruleFlags{outside: []string{"no-such-program-here => echo hi @ unsandboxed"}}}
+	plan, err := planLaunch(f, modeRun, []string{"no-such-program-here"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := plan.wrapped(t.Context(), filepath.Join(t.TempDir(), "fence.json"))
+	if err != nil || argv[len(argv)-1] != "no-such-program-here" {
+		t.Errorf("argv = %q, %v", argv, err)
+	}
+}
