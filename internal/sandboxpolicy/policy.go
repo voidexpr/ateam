@@ -300,7 +300,7 @@ var AteamOpenFolders = []string{"runtime", "shared", "cache"}
 
 // ateamClosed is closed in a project's .ateam even before it exists, so a
 // command cannot create the config its next launch would read.
-var ateamClosed = []string{"ateam.hcl", "profiles", "secrets.env", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "logs", "state", "Dockerfile"}
+var ateamClosed = []string{"ateam.hcl", "profiles", "filters", "secrets.env", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "logs", "state", "Dockerfile"}
 
 // Build resolves the filters of a launch into absolute rules and adds
 // ateam's own. The filter library decides between the rules a user wrote

@@ -28,8 +28,9 @@ func TestNativeGrantsNothing(t *testing.T) {
 		if len(p.Write) != 0 || p.DecidesRead || !slices.Equal(paths(p.Read), []string{sock}) {
 			t.Errorf("%s: read %v, write %v, decides %v", backend, paths(p.Read), paths(p.Write), p.DecidesRead)
 		}
-		// ateam's own protections stay.
-		for _, want := range []string{in.AteamHome, filepath.Join(in.ProjectDir, "ateam.hcl"), filepath.Join(in.ProjectDir, "secrets.env")} {
+		// ateam's own protections stay, also for what a layer loads that
+		// does not exist yet (filters/).
+		for _, want := range []string{in.AteamHome, filepath.Join(in.ProjectDir, "ateam.hcl"), filepath.Join(in.ProjectDir, "secrets.env"), filepath.Join(in.ProjectDir, "filters")} {
 			if !containsPath(p.Exclude, want) {
 				t.Errorf("%s: %s is not excluded", backend, want)
 			}
