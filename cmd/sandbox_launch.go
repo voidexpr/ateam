@@ -171,8 +171,9 @@ const (
 	modeExec                    // the profile's agent, unattended: planned here to be shown, run by the runner
 )
 
-// launchActions name the modes as {{ACTION}} gives them.
-var launchActions = map[launchMode]string{modeRun: "run", modeShell: "shell", modeChat: "chat", modeExec: "exec"}
+// launchActions name the modes as {{ACTION}} gives them. An unattended
+// run is planned before its action is known: none.
+var launchActions = map[launchMode]string{modeRun: "run", modeShell: "shell", modeChat: "chat"}
 
 // launchModes are the kinds of launch by the command that makes one.
 var launchModes = map[string]launchMode{"run": modeRun, "shell": modeShell, "chat": modeChat, "exec": modeExec}
@@ -182,6 +183,8 @@ type launchPlan struct {
 	mode launchMode
 	cfg  *runtime.Config
 	prof *runtime.ProfileConfig
+	// vars are the {{VAR}} values of the launch.
+	vars runner.TemplateVars
 	// current is prof before what ateam adds for the agent: what `current`
 	// is in the place of an outside command.
 	current   runtime.ProfileConfig
@@ -348,13 +351,14 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
 	launchEnv, _ := lookupEnv()
-	if plan.argv, err = launchCommand(mode, prof, ac, args, launchTemplateVars(mode, prof, ac, cc, launchEnv, grantDir)); err != nil {
+	plan.vars = launchTemplateVars(mode, prof, ac, cc, launchEnv, grantDir)
+	if plan.argv, err = launchCommand(mode, prof, ac, args, plan.vars); err != nil {
 		return nil, err
 	}
 	if err := plan.planAttended(cfg, mode, projectDir); err != nil {
 		return nil, err
 	}
-	if plan.outside, err = outsideCommands(prof); err != nil {
+	if plan.outside, err = outsideCommands(prof, plan.vars); err != nil {
 		return nil, err
 	}
 	switch sandboxType(cc) {
@@ -370,7 +374,20 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	default:
 		return nil, fmt.Errorf("container type %q (container %q) is not supported by chat, run and shell yet; use a nono, ateam-fence or none container", cc.Type, cc.Name)
 	}
+	resolveEnvTemplates(plan.policy, plan.vars)
 	return plan, nil
+}
+
+// resolveEnvTemplates resolves {{VAR}} in the values of the variables the
+// profiles set (`env`). An unattended run resolves them when it starts,
+// with its own values (SandboxContainer.ResolveTemplates).
+func resolveEnvTemplates(policy *sandboxpolicy.Policy, vars runner.TemplateVars) {
+	if policy == nil {
+		return
+	}
+	for i := range policy.SetEnv {
+		policy.SetEnv[i].Value = runner.ResolveTemplateString(policy.SetEnv[i].Value, vars)
+	}
 }
 
 func withoutClipboard(services []string) []string {
@@ -388,7 +405,7 @@ func (p *launchPlan) planSandbox(env *root.ResolvedEnv, name, projectDir string)
 	if p.outside, err = withVMCommands(p.outside, p.vm); err != nil {
 		return err
 	}
-	current := currentLaunch{prof: &p.current, configDir: p.prof.AgentConfigDir, files: p.files}
+	current := currentLaunch{prof: &p.current, configDir: p.prof.AgentConfigDir, files: p.files, vars: p.vars}
 	if p.broker, p.outside, err = planOutsideBroker(p.cfg, env, p.outside, p.ateamHome, projectDir, p.grantDir, name, current); err != nil {
 		return err
 	}
@@ -405,7 +422,8 @@ func planExec(cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.Agen
 	}
 	run := cfg.AgentForRun(prof, ac, runInsideContainer(cc), runtime.ModeUnattended)
 	composed := unattendedProfile(env, cfg, prof, &run)
-	plan := &launchPlan{cfg: cfg, mode: modeExec, prof: &composed, current: *prof, agentCfg: &run, container: cc, grantDir: env.WorkDir, ateamHome: env.HomeDir}
+	plan := &launchPlan{cfg: cfg, mode: modeExec, prof: &composed, current: *prof, agentCfg: &run, container: cc, grantDir: env.WorkDir, ateamHome: env.HomeDir,
+		vars: launchTemplateVars(modeExec, prof, &run, cc, env, env.WorkDir)}
 	dir, err := agentConfigDirPath(&run, env.StateDir())
 	if err != nil {
 		return nil, err
@@ -419,7 +437,7 @@ func planExec(cfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.Agen
 		}
 		return plan, nil
 	}
-	if plan.outside, err = outsideCommands(&composed); err != nil {
+	if plan.outside, err = outsideCommands(&composed, plan.vars); err != nil {
 		return nil, err
 	}
 	return plan, plan.planSandbox(env, prof.Name, env.ProjectDir)

@@ -18,6 +18,7 @@ import (
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/container"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/secret"
@@ -45,6 +46,8 @@ type outsideBroker struct {
 	instance string
 	profile  string
 	workDir  string
+	// vars are the launch's {{VAR}} values (currentLaunch.vars).
+	vars runner.TemplateVars
 	// owns reports whether a direct child of this process is a sandboxed
 	// command of this broker, and names it for the log.
 	owns func(pid int) (label string, ok bool)
@@ -94,7 +97,7 @@ func planBroker(cfg *runtime.Config, env *root.ResolvedEnv, list broker.List, at
 	if len(list) == 0 {
 		return nil, nil
 	}
-	o := &outsideBroker{list: list, profile: profile, workDir: workDir, names: shimNames(list)}
+	o := &outsideBroker{list: list, profile: profile, workDir: workDir, names: shimNames(list), vars: current.vars}
 	if err := o.planPlaces(cfg, env, ateamHome, projectDir, current); err != nil {
 		return nil, err
 	}
@@ -124,6 +127,8 @@ type currentLaunch struct {
 	// files are the profile files it was given by path, which no place
 	// may write either.
 	files []string
+	// vars are its {{VAR}} values, for the env of a place's profiles.
+	vars runner.TemplateVars
 }
 
 // resolvePlace resolves where an entry runs: its profiles, `current` being
@@ -336,6 +341,7 @@ func (o *outsideBroker) preparePlaces() error {
 				return fmt.Errorf("outside commands of %s: %w", where, err)
 			}
 		}
+		resolveEnvTemplates(place.policy, o.vars)
 		prefix, err := sandboxPrefix(context.Background(), place.policy, place.container, place.file, true, nil, "", nil)
 		if err != nil {
 			return fmt.Errorf("outside commands of %s: %w", where, err)

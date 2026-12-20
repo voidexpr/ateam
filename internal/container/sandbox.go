@@ -67,7 +67,16 @@ func (n *SandboxContainer) GetContainerName() string { return "" }
 
 func (n *SandboxContainer) TranslatePath(path string) string { return path }
 
-func (n *SandboxContainer) ResolveTemplates(*strings.Replacer) {}
+// ResolveTemplates resolves {{VAR}} in the words of the prefix that hold
+// one: the values of the variables the profiles set (`env`), which the
+// prefix sets. Called on the clone of each run.
+func (n *SandboxContainer) ResolveTemplates(r *strings.Replacer) {
+	for i, word := range n.Prefix {
+		if strings.Contains(word, "{{") {
+			n.Prefix[i] = r.Replace(word)
+		}
+	}
+}
 
 func (n *SandboxContainer) SetSourceWritable(bool) {}
 

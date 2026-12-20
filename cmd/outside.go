@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/ateam/internal/broker"
+	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/spf13/cobra"
@@ -27,12 +28,18 @@ const psProfile = "tools/ps"
 var psOutside = goruntime.GOOS == "darwin"
 
 // outsideCommands reads the outside_commands of a composed profile: the
-// command lines its sandboxed command may have run with no sandbox. An
-// entry that cannot be read, or whose program is not found, is an error
-// that names it.
-func outsideCommands(prof *runtime.ProfileConfig) (broker.List, error) {
-	list, err := broker.ParseList(prof.OutsideCommands, func(text string) string {
-		return prof.EntryOrigin("outside_commands", text)
+// command lines its sandboxed command may have run with no sandbox, with
+// their {{VAR}} resolved. An entry that cannot be read, or whose program
+// is not found, is an error that names it.
+func outsideCommands(prof *runtime.ProfileConfig, vars runner.TemplateVars) (broker.List, error) {
+	written := make(map[string]string, len(prof.OutsideCommands))
+	texts := make([]string, len(prof.OutsideCommands))
+	for i, text := range prof.OutsideCommands {
+		texts[i] = runner.ResolveTemplateString(text, vars)
+		written[texts[i]] = text
+	}
+	list, err := broker.ParseList(texts, func(text string) string {
+		return prof.EntryOrigin("outside_commands", written[text])
 	})
 	if err != nil {
 		return nil, err

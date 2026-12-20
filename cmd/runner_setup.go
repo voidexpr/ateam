@@ -655,7 +655,7 @@ var runConfigDirNotice sync.Once
 // needs: its config directory, its output folder, the agent's rw_paths
 // and ro_paths, and the project's sandbox_extra.
 func buildSandboxContainer(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, ac *runtime.AgentConfig, cc *runtime.ContainerConfig) (container.Container, error) {
-	return buildSandboxContainerFrom(env, rtCfg, prof, unattendedProfile(env, rtCfg, prof, ac), cc)
+	return buildSandboxContainerFrom(env, rtCfg, prof, unattendedProfile(env, rtCfg, prof, ac), cc, launchTemplateVars(modeExec, prof, ac, cc, env, env.WorkDir))
 }
 
 // unattendedProfile is the profile of an unattended run with what the run
@@ -685,8 +685,11 @@ func unattendedProfile(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runti
 	return composed
 }
 
-func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, composed runtime.ProfileConfig, cc *runtime.ContainerConfig) (container.Container, error) {
-	list, err := outsideCommands(&composed)
+// vars are the {{VAR}} values known before a run starts: for the outside
+// commands, which the runner's broker serves to all its runs. The env of
+// the profiles is resolved when each run starts, with its own values.
+func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *runtime.ProfileConfig, composed runtime.ProfileConfig, cc *runtime.ContainerConfig, vars runner.TemplateVars) (container.Container, error) {
+	list, err := outsideCommands(&composed, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -698,7 +701,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 		return nil, err
 	}
 	outside, list, err := planOutsideBroker(rtCfg, env, list, env.HomeDir, env.ProjectDir, env.WorkDir, prof.Name,
-		currentLaunch{prof: prof, configDir: composed.AgentConfigDir})
+		currentLaunch{prof: prof, configDir: composed.AgentConfigDir, vars: vars})
 	if err != nil {
 		return nil, err
 	}

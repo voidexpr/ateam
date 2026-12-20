@@ -821,7 +821,6 @@ func TestLaunchOpensConfigDir(t *testing.T) {
 	check(modeRun, []string{"true"}, mine, false)
 }
 
-
 // A project whose ateam.hcl does not load stops the launch with its error:
 // it is not dropped, which would make its profiles "unknown".
 func TestLaunchReportsAProjectThatDoesNotLoad(t *testing.T) {
@@ -837,5 +836,31 @@ func TestLaunchReportsAProjectThatDoesNotLoad(t *testing.T) {
 	_, err := planLaunch(&launchFlags{profiles: []string{"mine"}}, modeRun, []string{"true"})
 	if err == nil || strings.Contains(err.Error(), "unknown profile") || !strings.Contains(err.Error(), filepath.Join(dir, "ateam.hcl")) {
 		t.Errorf("err = %v, want the file and why it does not load", err)
+	}
+}
+
+// A profile's env and outside_commands resolve {{VAR}} as its other lines
+// do: an attended launch with its own values.
+func TestLaunchResolvesTemplatesInEnvAndOutsideCommands(t *testing.T) {
+	launchFixture(t)
+	shortHome(t) // the broker's socket is under it
+	hcl := `profile "t" {
+  use              = ["sandbox/ateam-fence/open"]
+  env              = ["WHO={{ACTION}}-{{PROJECT_DIR}}"]
+  outside_commands = ["echo {{PROJECT_DIR}} @ unsandboxed"]
+}
+`
+	if err := os.WriteFile("t.hcl", []byte(hcl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planLaunch(&launchFlags{profiles: []string{"t.hcl"}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.policy == nil || !slices.ContainsFunc(plan.policy.SetEnv, func(v sandboxpolicy.EnvVar) bool { return v.Name == "WHO" && v.Value == "run-work" }) {
+		t.Errorf("env: %+v", plan.policy)
+	}
+	if _, ok := plan.outside.Match([]string{"echo", "work"}); !ok {
+		t.Errorf("outside commands: %v", plan.outside.Asked())
 	}
 }

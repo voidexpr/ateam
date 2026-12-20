@@ -549,6 +549,8 @@ Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). 
 | `agent.attended` / `unattended` `config_dir` | `ateam.hcl` | Yes |
 | `profile.agent_extra_args` | `ateam.hcl` | Yes, also for `ateam chat` |
 | `profile.command` | `ateam.hcl` | Yes (`ateam run`) |
+| `profile.env` values | `ateam.hcl` | Yes; for an unattended run, when each run starts |
+| `profile.outside_commands` | `ateam.hcl` | Yes; for unattended runs, when the runner starts (before a role, exec id or output folder exists) |
 | `profile.container_extra_args` | `ateam.hcl` | Yes (via Docker ExtraArgs) |
 | Docker `ContainerName` | Computed at build time | Yes |
 | Docker `ExtraVolumes` | `ateam.hcl` container config | Yes |

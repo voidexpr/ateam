@@ -63,6 +63,7 @@ ASKED [=> RUN] @ WHERE
   - `@ current`: in a sandbox of its own, with the rules of this launch. See [The profile of the launch, and a little more](#the-profile-of-the-launch-and-a-little-more).
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
+- **`{{VAR}}` resolves** as in the other lines of a profile (CONFIG.md, Template Variables): `"make -C {{PROJECT_FULL_PATH}} test @ unsandboxed"`. An unattended runner resolves its list when it starts, before a run has a role or an exec id.
 - **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. `*` anywhere else is an error.
 - **No shell.** The words are run as they are. An entry that needs a shell names it.
 - **The program is found by ateam**, with the `PATH` ateam itself had, not the caller's. An entry whose program is not found is an error when the launch is planned.
