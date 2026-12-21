@@ -568,12 +568,92 @@ func (e *egress) dial(ctx context.Context, host string, port int) (net.Conn, err
 	if port < 1 || port > 65535 { // the policy allows none of these; never dial one wrapped around
 		return nil, fmt.Errorf("port %d", port)
 	}
+	return e.dialFirst(ctx, byFamily(addrs), uint16(port))
+}
+
+// nextAddrWait is how long an address is given before the next one is tried beside it: a
+// network that resolves IPv6 addresses and routes none of them answers nothing, and waiting out
+// each one in turn (dialWait) is minutes for a host with several.
+const nextAddrWait = 300 * time.Millisecond
+
+// byFamily is addrs with its IPv6 and IPv4 addresses taken in turn, each family in its own
+// order, starting with the family of the first: no run of one family stands before the other.
+func byFamily(addrs []netip.Addr) []netip.Addr {
+	if len(addrs) == 0 {
+		return addrs
+	}
+	var first, other []netip.Addr
 	for _, a := range addrs {
-		c, err2 := e.connect(ctx, "tcp", netip.AddrPortFrom(a, uint16(port)).String())
-		if err2 == nil {
-			return c, nil
+		if a.Is4() == addrs[0].Is4() {
+			first = append(first, a)
+		} else {
+			other = append(other, a)
 		}
-		err = err2
+	}
+	out := make([]netip.Addr, 0, len(addrs))
+	for i := 0; i < len(first) || i < len(other); i++ {
+		if i < len(first) {
+			out = append(out, first[i])
+		}
+		if i < len(other) {
+			out = append(out, other[i])
+		}
+	}
+	return out
+}
+
+// dialFirst connects to addrs, in order, and returns the first connection made. An address that
+// has not answered after nextAddrWait keeps trying while the next one starts; one that fails
+// starts the next at once. The connections that lose are closed.
+func (e *egress) dialFirst(ctx context.Context, addrs []netip.Addr, port uint16) (net.Conn, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	results := make(chan result, len(addrs))
+	start := func(a netip.Addr) {
+		go func() {
+			c, err := e.connect(ctx, "tcp", netip.AddrPortFrom(a, port).String())
+			results <- result{c, err}
+		}()
+	}
+	start(addrs[0])
+	next, pending := 1, 1
+	timer := time.NewTimer(nextAddrWait)
+	defer timer.Stop()
+	var err error
+	for pending > 0 {
+		select {
+		case r := <-results:
+			pending--
+			if r.err == nil {
+				// The attempts still under way end with ctx; one that made its connection
+				// meanwhile is closed here.
+				cancel()
+				go func(left int) {
+					for ; left > 0; left-- {
+						if l := <-results; l.c != nil {
+							_ = l.c.Close()
+						}
+					}
+				}(pending)
+				return r.c, nil
+			}
+			err = r.err
+			if next < len(addrs) {
+				start(addrs[next])
+				next, pending = next+1, pending+1
+				timer.Reset(nextAddrWait)
+			}
+		case <-timer.C:
+			if next < len(addrs) {
+				start(addrs[next])
+				next, pending = next+1, pending+1
+				timer.Reset(nextAddrWait)
+			}
+		}
 	}
 	return nil, err
 }
