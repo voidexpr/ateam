@@ -87,6 +87,40 @@ in the background with its output redirected survives the end of
 
 ### Phase 1: what blocks planify
 
+#### 1.0 Docker and the working folder
+
+Found in planify (2026-12-21): with `capability/docker`,
+`docker run -v "$PWD:/w"` gives an empty folder, with no error. The
+capability mounts nothing, on purpose (a writable mount of the working
+folder opens `.git` and `.ateam` to the VM), and nothing says so at the
+launch. Docker makes an empty folder on the VM's own disk at that path.
+
+Decided (owner, 2026-12-21): the choice is written in the profile's name.
+
+- `capability/docker-project`: `vm "docker" { mounts = ["./:w"] }`.
+- `capability/docker-no-mounts`: what `capability/docker` is today.
+- `capability/docker` goes: using it is an error that names the two.
+
+To build with it:
+
+- A launch whose VM gives Docker and does not mount the working folder
+  says so in one line.
+- `ateam env` lists the VM's mounts.
+- A folder of the VM's own disk under a path that is now a mount (left by
+  an empty bind mount, or a copy by hand) is detected and reported, not
+  shadowed in silence.
+- The skill recommends a systemd unit for a long-running process, with
+  nothing particular to a project.
+- `make test-vm`: a file made on this machine is seen by
+  `docker run -v "$PWD:/w"`, a file made in the container appears here
+  owned by the user; the same from a working folder reached through a
+  link (`~/projects` to `~/SyncDatabox/projects`): which form of the path
+  is mounted, and that both work.
+- Changed mounts applied to a VM that exists: its first real run.
+
+Also reported: `ateam env --print-org` is gone (`--print-home` now), and
+prints only the usage. To decide: an alias, or nothing.
+
 #### 1.1 Port mapping
 
 A server that listens in a VM is reachable from this machine's
@@ -389,6 +423,7 @@ accident.
 
 | # | Step | Why there |
 |---|---|---|
+| 0 | 1.0 Docker and the working folder | planify's scripts get an empty folder today |
 | 1 | 1.1 Port mapping | Blocks the browser, so the whole trial |
 | 2 | 1.2 File watchers, 1.3 docs | Small; planify's daily loop needs the first |
 | 3 | 2.1 This folder's VM from another VM, with the port of a second checkout | The second checkout |
