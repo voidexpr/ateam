@@ -37,6 +37,10 @@ type TemplateVars struct {
 	OutputDir         string // absolute path to <projectDir>/runtime/<exec_id>/ (where the agent should write files)
 	OutputFile        string // absolute path to OutputDir/<primary_kind> (e.g. report.md); empty when the action has no primary output
 	PromptFile        string // absolute path to the archived prompt (logs/<exec_id>/prompt.md); set after Prepare allocates the logs dir
+	// SandboxRefusalTag ends the log message of every refusal of this
+	// process's sandboxes (ateam-fence on macOS); empty where the backend
+	// does not tag its refusals.
+	SandboxRefusalTag string
 
 	// AutoRolesCommandsOutput is the pre-baked context bundle injected into
 	// `{{ATEAM_AUTO_ROLES_COMMANDS_OUTPUT}}` for the --auto-roles planner agent.
@@ -87,6 +91,8 @@ func (v TemplateVars) Replacer() *strings.Replacer {
 		// container.*
 		"{{container.type}}", v.ContainerType, "{{CONTAINER_TYPE}}", v.ContainerType,
 		"{{container.name}}", v.ContainerName, "{{CONTAINER_NAME}}", v.ContainerName,
+		"{{SANDBOX_REFUSAL_TAG}}", v.SandboxRefusalTag,
+		"{{SANDBOX_REFUSALS_PREDICATE}}", v.SandboxRefusalsPredicate(),
 		// ateam.* — ateam's own embedded docs.
 		"{{ateam.own_readme}}", defaults.SelfDocs["README"], "{{ATEAM_OWN_README}}", defaults.SelfDocs["README"],
 		"{{ateam.own_commands}}", defaults.SelfDocs["COMMANDS"], "{{ATEAM_OWN_COMMANDS}}", defaults.SelfDocs["COMMANDS"],
@@ -95,6 +101,18 @@ func (v TemplateVars) Replacer() *strings.Replacer {
 		"{{ateam.own_roles}}", defaults.SelfDocs["ROLES"], "{{ATEAM_OWN_ROLES}}", defaults.SelfDocs["ROLES"],
 		"{{ateam.auto_roles_marker}}", promptdata.AutoRolesMarker, "{{AUTO_ROLES_MARKER}}", promptdata.AutoRolesMarker,
 	)
+}
+
+// SandboxRefusalsPredicate selects, in macOS's unified log, the sandbox
+// refusals of this process's launches when the backend tags them, and
+// every sandbox refusal of the machine when it does not. It never
+// compares with an empty tag.
+func (v TemplateVars) SandboxRefusalsPredicate() string {
+	const anySandbox = `sender == "Sandbox"`
+	if v.SandboxRefusalTag == "" {
+		return anySandbox
+	}
+	return anySandbox + ` AND eventMessage ENDSWITH "` + v.SandboxRefusalTag + `"`
 }
 
 // ResolveTemplateArgs replaces {{VAR}} placeholders in each arg string.
@@ -182,6 +200,7 @@ func BuildTemplateVars(r *AgentExecutor, opts RunOpts, startedAt time.Time, call
 		SubRunArgs:              r.SubRunArgs,
 		ContainerType:           r.ContainerType,
 		ContainerName:           r.ContainerName,
+		SandboxRefusalTag:       r.SandboxRefusalTag,
 		AutoRolesCommandsOutput: opts.AutoRolesCommandsOutput,
 	}
 	// ProjectFullPath / ProjectDir describe the project root, NOT the agent's

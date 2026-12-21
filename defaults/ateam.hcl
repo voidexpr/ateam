@@ -1590,8 +1590,11 @@ profile "tools/ps" {
 // outside command with no sandbox, and a fixed one: the whole unified log
 // holds what other programs write there, tokens included, which ateam's
 // masking does not cover. `sandbox-refusals` prints the refusals of the
-// last five minutes, those of the sandbox the agent is in among them: the
-// service, file or socket it was refused.
+// last five minutes: the service, file or socket a command was refused.
+// Under ateam-fence, those of this launch's own sandboxes alone (each ends
+// with the launch's tag, {{SANDBOX_REFUSAL_TAG}}); under nono, which does
+// not tag them, those of every sandbox of the machine, this one's among
+// them. {{SANDBOX_REFUSALS_PREDICATE}} is the predicate for either case.
 // Linux: not yet (journalctl runs inside a sandbox where the journal is
 // readable; its paths are to be checked).
 profile "capability/dev-logs" {
@@ -1600,7 +1603,7 @@ profile "capability/dev-logs" {
 
 profile "capability/dev-logs/macos" {
   os               = "macos"
-  outside_commands = ["sandbox-refusals => log show --last 5m --style compact --predicate 'sender == \"Sandbox\"' @ unsandboxed"]
+  outside_commands = ["sandbox-refusals => log show --last 5m --style compact --predicate '{{SANDBOX_REFUSALS_PREDICATE}}' @ unsandboxed"]
 }
 
 // Docker's command line, for a command that builds images or runs

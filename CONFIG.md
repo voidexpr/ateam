@@ -537,8 +537,16 @@ Agent args, profile extra args, container config fields, and agent env values su
 | `{{CONTAINER_NAME}}` | Docker container name | `ateam-myapp-security` |
 | `{{OUTPUT_DIR}}` | Absolute path to the agent's writable output directory for this run (`.ateam/runtime/<exec_id>/`) | `/proj/.ateam/runtime/42` |
 | `{{OUTPUT_FILE}}` | Absolute path to the primary output file for the current action (e.g. the role's `report.md`) | `/proj/.ateam/runtime/42/report.md` |
+| `{{SANDBOX_REFUSAL_TAG}}` | What ends the message of each refusal of this launch's sandboxes in macOS's log. Under ateam-fence on macOS only; empty under nono, on Linux and without a sandbox | `_3fa91c02b_SBX` |
+| `{{SANDBOX_REFUSALS_PREDICATE}}` | The `log` predicate of this launch's sandbox refusals. Without a tag, the predicate of every sandbox's refusals. Never empty | `sender == "Sandbox" AND eventMessage ENDSWITH "_3fa91c02b_SBX"`, or `sender == "Sandbox"` |
 
 Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). When `EXEC_ID` is 0 (no DB tracking), it resolves to an empty string.
+
+The two `SANDBOX_REFUSAL` variables are for an outside command that reads the log (`log` refuses to run inside a sandbox), as the built-in `capability/dev-logs` does:
+
+- The tag is made once per ateam process: the launch's own sandbox and the sandboxes of its outside commands share it, and so do all the runs of one unattended runner. Two commands of one launch are not told apart.
+- Use `{{SANDBOX_REFUSALS_PREDICATE}}` for a whole predicate. With `{{SANDBOX_REFUSAL_TAG}}` in a predicate of your own, the entry is wrong wherever the tag is empty (`ENDSWITH ""`): keep such an entry to a profile used under ateam-fence on macOS.
+- A refusal the system does not log (several XPC lookups, `cfprefsd`) is not found this way.
 
 `ateam chat`, `run` and `shell` resolve the same variables in what they take from a profile: `{{ACTION}}` is `chat`, `run` or `shell`, and `{{ROLE}}`, `{{BATCH}}`, `{{EXEC_ID}}`, `{{CONTAINER_NAME}}`, `{{OUTPUT_DIR}}` and `{{OUTPUT_FILE}}`, which only an unattended run has, are empty. The arguments typed after `--` are used as they are.
 

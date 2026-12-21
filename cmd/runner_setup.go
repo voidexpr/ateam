@@ -206,6 +206,7 @@ func buildRunnerFromBlocks(env *root.ResolvedEnv, rtCfg *runtime.Config, prof *r
 	r.Container = ct
 	if launch.Launches() {
 		r.ContainerType = launch.Type
+		r.SandboxRefusalTag = sandboxRefusalTag(launch.Type)
 		r.ContainerName = ct.GetContainerName()
 	} else {
 		r.ContainerType = "none"

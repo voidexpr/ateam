@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ateam/internal/container"
+	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/fencesandbox/fence/pkg/fence"
 	"github.com/spf13/cobra"
@@ -26,6 +27,7 @@ var (
 	fenceExecExpose   []string
 	fenceExecReach    []string
 	fenceExecEnv      []string
+	fenceExecTag      string
 )
 
 // fenceExecCmd is what a fence container runs: ateam itself, holding the
@@ -37,7 +39,7 @@ var fenceExecCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, sandboxpolicy.FenceStart{Exposures: fenceExecExpose, Reach: fenceExecReach}, args)
+		code, err := runFenceExec(fenceExecSettings, fenceExecWorkDir, sandboxpolicy.FenceStart{Exposures: fenceExecExpose, Reach: fenceExecReach, RefusalTag: fenceExecTag}, args)
 		if err != nil {
 			return err
 		}
@@ -54,7 +56,20 @@ func init() {
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecExpose, "expose", nil, "ADDR:PORT the command serves on, to make reachable from outside the sandbox (repeatable)")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecReach, "reach", nil, "HOST:PORT, address or range of addresses the command reaches, beside the configuration's hosts (repeatable)")
 	fenceExecCmd.Flags().StringArrayVar(&fenceExecEnv, "env", nil, "NAME=VALUE to add to the command's environment (repeatable)")
+	fenceExecCmd.Flags().StringVar(&fenceExecTag, "refusal-tag", "", "what ends the log message of each refusal of the command's sandbox (macOS): the tag of the ateam process that starts it")
 	rootCmd.AddCommand(fenceExecCmd)
+}
+
+// sandboxRefusalTag is what ends the log message of every refusal of the
+// sandboxes this process starts, in macOS's unified log: fence's tag of
+// this process, which each `ateam fence-exec` it starts is given
+// (--refusal-tag), as the profile is written there. Empty where refusals
+// are not tagged: under nono, and on Linux.
+func sandboxRefusalTag(containerType string) string {
+	if containerType != runtime.ContainerTypeFence || goruntime.GOOS != "darwin" {
+		return ""
+	}
+	return fence.SessionSuffix()
 }
 
 // runFenceExec runs argv under the fence configuration in settings and
@@ -82,6 +97,11 @@ func runFenceExec(settings, workDir string, start sandboxpolicy.FenceStart, argv
 	proxy, err := startSandboxProxy(context.Background(), cfg, start.Reach, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("the proxy of this command: %w", err)
+	}
+	if start.RefusalTag != "" {
+		if err := fence.SetSessionSuffix(start.RefusalTag); err != nil {
+			return 0, fmt.Errorf("--refusal-tag: %w", err)
+		}
 	}
 	manager := fence.NewManager(cfg, false, false)
 	defer manager.Cleanup()

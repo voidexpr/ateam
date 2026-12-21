@@ -361,7 +361,7 @@ profile "mine" {
 - How each backend does it:
   - ateam-fence refuses every service outside a fixed list of its own (logging, fonts, name lookups); the groups listed are added to it.
   - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these groups only.
-- The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`. `log` refuses to run inside a sandbox: a launch with the built-in `capability/dev-logs` gives its command `sandbox-refusals`, the refusals of the last five minutes, run outside it.
+- The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`. `log` refuses to run inside a sandbox: a launch with the built-in `capability/dev-logs` gives its command `sandbox-refusals`, the refusals of the last five minutes, run outside it: those of the launch's own sandboxes under ateam-fence, those of every sandbox of the machine under nono ([OUTSIDE_COMMANDS.md → Sandbox refusals](OUTSIDE_COMMANDS.md#sandbox-refusals)).
 
 ### Chrome in the sandbox (macOS)
 

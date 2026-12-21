@@ -102,6 +102,7 @@ type AgentExecutor struct {
 	ContainerType       string // "none" or "docker" for DB
 	ContainerName       string // docker container name for liveness checks
 	ContainerNameSource string // where ContainerName came from (ContainerNameSource* constants)
+	SandboxRefusalTag   string // what ends the log message of a refusal of this runner's sandboxes, for {{SANDBOX_REFUSAL_TAG}}
 	ProjectID           string // project ID for DB
 
 	// StallWarnAfter is the idle duration after which Run logs a stall

@@ -359,7 +359,11 @@ func TestPlanLaunchFence(t *testing.T) {
 	}
 	self, _ := os.Executable()
 	trueBin, _ := exec.LookPath("true")
-	if want := []string{self, "fence-exec", "--settings", configFile, "--workdir", work, "--env", runtime.ModeEnv + "=" + runtime.ModeAttended, "--", trueBin}; !slices.Equal(argv, want) {
+	want := []string{self, "fence-exec", "--settings", configFile, "--workdir", work}
+	if tag := sandboxRefusalTag(runtime.ContainerTypeFence); tag != "" {
+		want = append(want, "--refusal-tag", tag)
+	}
+	if want = append(want, "--env", runtime.ModeEnv+"="+runtime.ModeAttended, "--", trueBin); !slices.Equal(argv, want) {
 		t.Errorf("argv = %v, want %v", argv, want)
 	}
 	data, err := os.ReadFile(configFile)

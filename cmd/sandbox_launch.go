@@ -525,7 +525,7 @@ func launchTemplateVars(mode launchMode, prof *runtime.ProfileConfig, ac *runtim
 	vars := runner.TemplateVars{
 		Action: launchActions[mode], Timestamp: time.Now().Format(display.TimestampFormat),
 		Profile: prof.Name, Agent: ac.Name, Model: prof.Model, Effort: prof.Effort, ContainerType: cc.Type,
-		ProjectFullPath: grantDir,
+		ProjectFullPath: grantDir, SandboxRefusalTag: sandboxRefusalTag(cc.Type),
 	}
 	if env != nil && env.ProjectDir != "" {
 		vars.ProjectName, vars.ProjectFullPath = env.ProjectName, filepath.Dir(env.ProjectDir)
@@ -757,7 +757,9 @@ func backendPrefix(ctx context.Context, policy *sandboxpolicy.Policy, cc *runtim
 		if err != nil {
 			return nil, err
 		}
-		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, sandboxpolicy.FenceStartOf(policy, goruntime.GOOS))
+		start := sandboxpolicy.FenceStartOf(policy, goruntime.GOOS)
+		start.RefusalTag = sandboxRefusalTag(cc.Type)
+		prefix := sandboxpolicy.FencePrefix(ateam, profileFile, policy.WorkDir, start)
 		var flags []string
 		for _, entry := range env {
 			flags = append(flags, "--env", entry)

@@ -285,6 +285,9 @@ func TestWriteFenceConfig(t *testing.T) {
 	if got := FencePrefix("/bin/ateam", dest, in.WorkDir, FenceStart{}); !slices.Equal(got, []string{"/bin/ateam", "fence-exec", "--settings", dest, "--workdir", in.WorkDir, "--"}) {
 		t.Errorf("prefix = %v", got)
 	}
+	if got := FencePrefix("ateam", "f.json", "/w", FenceStart{RefusalTag: "_0123abcde_SBX"}); !slices.Equal(got[len(got)-3:], []string{"--refusal-tag", "_0123abcde_SBX", "--"}) {
+		t.Errorf("prefix with a refusal tag = %v", got)
+	}
 }
 
 // A served port: on Linux fence bridges it out of the sandbox's own

@@ -15,6 +15,7 @@ import (
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/testenv"
+	"github.com/fencesandbox/fence/pkg/fence"
 )
 
 // shortHome makes a user directory with a short path and returns it: the
@@ -488,5 +489,44 @@ func TestOutsideCommandWithTheCurrentProfile(t *testing.T) {
 		if _, err := planLaunch(f, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "outside command") {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+// sandbox-refusals (capability/dev-logs) shows the refusals of its own
+// launch under ateam-fence: the entry filters on the tag of this process,
+// which the ateam that holds the sandbox is given. Under nono, which does
+// not tag its refusals, it shows every sandbox's.
+func TestSandboxRefusalsOfOneLaunch(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("capability/dev-logs is macOS's")
+	}
+	needFence(t)
+	launchFixture(t)
+	shortHome(t)
+	runtime.HostOS = "macos"
+	asked := []string{"sandbox-refusals"}
+	predicate := func(backend string) string {
+		t.Helper()
+		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open", "capability/dev-logs"}}, modeRun, asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry, ok := plan.outside.Match(asked)
+		if !ok || len(entry.Run) < 2 || entry.Run[len(entry.Run)-2] != "--predicate" {
+			t.Fatalf("%s: sandbox-refusals runs %q", backend, entry.Run)
+		}
+		if backend == runtime.ContainerTypeFence {
+			argv, err := plan.wrapped(t.Context(), filepath.Join(t.TempDir(), "fence.json"))
+			if i := slices.Index(argv, "--refusal-tag"); err != nil || i < 0 || argv[i+1] != fence.SessionSuffix() {
+				t.Errorf("the sandbox is not given this process's tag: %q, %v", argv, err)
+			}
+		}
+		return entry.Run[len(entry.Run)-1]
+	}
+	if got, want := predicate(runtime.ContainerTypeFence), `sender == "Sandbox" AND eventMessage ENDSWITH "`+fence.SessionSuffix()+`"`; got != want || fence.SessionSuffix() == "" {
+		t.Errorf("ateam-fence: predicate %s, want %s", got, want)
+	}
+	if got := predicate(runtime.ContainerTypeNono); got != `sender == "Sandbox"` {
+		t.Errorf("nono: predicate %s", got)
 	}
 }

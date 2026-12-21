@@ -254,6 +254,10 @@ type FenceStart struct {
 	// Reach are the hosts with a port and the addresses the command
 	// reaches: fence's file does not hold them, ateam's proxy does.
 	Reach []string
+	// RefusalTag is the tag of the process that starts the command, which
+	// the refusals of the command's sandbox carry in the system's log
+	// (macOS). Empty: the tag of the process that holds the sandbox.
+	RefusalTag string
 }
 
 // FenceStartOf is how a command under the policy is started on goos.
@@ -280,6 +284,9 @@ func FencePrefix(ateam, configFile, workDir string, start FenceStart) []string {
 	}
 	for _, entry := range start.Reach {
 		args = append(args, "--reach", entry)
+	}
+	if start.RefusalTag != "" {
+		args = append(args, "--refusal-tag", start.RefusalTag)
 	}
 	return append(args, "--")
 }
