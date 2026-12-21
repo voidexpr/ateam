@@ -29,7 +29,8 @@ Built, and run for real on macOS and on Linux:
 
 - A `vm` block: `create_template` or `clone_image`, `build_domains`,
   `idle_stop`, `export_docker_socket`, `mounts`, `domains`, `deny_domains`,
-  `domain_profiles`. A profile's `vm "NAME" {}` block. `capability/docker`.
+  `domain_profiles`. A profile's `vm "NAME" {}` block.
+  `capability/docker-project` and `capability/docker-no-mounts` (1.0).
 - A VM's network held to its proxy by a rule on this machine, checked at
   each start. Transparent mode in the VM.
 - One proxy for a sandbox and a VM, HTTP and SOCKS5 on one port.
@@ -120,6 +121,94 @@ To build with it:
 
 Also reported: `ateam env --print-org` is gone (`--print-home` now), and
 prints only the usage. To decide: an alias, or nothing.
+
+**Done (2026-12-21, branch `worktree-agent-a1bda3ec8678e14c6`).**
+
+- The two profiles, and the error for `capability/docker`
+  (`internal/runtime/profile_compose.go`, `splitProfiles`). `tools/docker-vm`
+  now points at `capability/docker-project`.
+  - The error is raised when the configuration is loaded, like every
+    unknown profile in a `use` or an outside command: a saved profile that
+    still says `capability/docker` stops every launch that loads it, not
+    only the launches that use it. The owner's own files to change at the
+    merge: `~/.ateam/profiles/planify.hcl`, `minimon_sandbox.hcl`,
+    `dotf_sandbox.hcl`, `ateam-dev.hcl`.
+- The line at a launch (`launchVM.sayUnseen`): for the launch's own VM,
+  once. Not for the VM of a place: its name is written in the outside
+  command (`@ current,capability/docker-no-mounts`), and the line would
+  come at each command of the place.
+- `ateam env`: a line for each VM a launch made for this folder, read from
+  `~/.ateam/state/vm/NAME/mounts`. No call to Lima.
+- The skill: a section "A process that keeps running" (systemd unit,
+  `systemd-run`, the background process, what a restart loses), and what
+  `docker run -v` gives when the folder is not mounted.
+- CONFIG.md: `$${VAR}` in `create_template` (1.3, first line).
+- **A working folder reached through a link.** Found:
+  - ateam resolves the working folder (`launchPlaces`): the VM's name and
+    its `./` mount are of the resolved path. Before this change only that
+    path was mounted.
+  - The launch's command keeps the `$PWD` of the shell that started ateam,
+    the path as typed (`~/projects/planify`). So `docker run -v "$PWD":...`
+    named a path the VM did not have, and got an empty folder: the same
+    symptom as no mount at all, with `mounts = ["./:w"]` written.
+  - Now a mount in the working folder is mounted under both paths
+    (`withTypedPaths`). Lima follows the link on this machine's side.
+  - A VM made from the link keeps its second path when a later launch
+    starts from the resolved path (`syncMounts`): no restart at each
+    change of path.
+  - Only the working folder is handled. Another mount written through a
+    link (`"~/data"` where `~/data` is one) is mounted as written.
+- **A folder of the VM's own disk under a mount** (`launchVM.sayShadowed`):
+  when a launch starts its VM, one command in the guest looks at the disk
+  under each mount (a second mount of `/`, which shows no other mount) and
+  the launch names the paths that hold files. Nothing is removed. Not
+  checked when the VM already runs.
+- `make test-vm`:
+  - It runs with an ateam folder of its own now
+    (`ATEAM_HOME=~/.cache/ateam-vm-test/home`), like `make test-sandbox`:
+    the owner's profiles are not read (they stopped it, see above) and
+    the owner's VMs are not listed. Its Lima home and its image are its
+    own (`~/.cache/ateam-vm-test/home/lima`).
+  - **The first build of the image there did not end** (2026-12-21). The
+    proxy dialed the IPv6 addresses of `archive.ubuntu.com`, each timed
+    out after 15 s (this network has no IPv6 route today) before the IPv4
+    one was tried, and Lima gave up after 10 minutes: 50 timeouts in
+    `proxy.log`. Not looked into: it is the proxy's dial
+    (`internal/vmproxy`), and it bears on any build on such a network.
+    For this run the owner's built image was copied into the test's Lima
+    home by hand (`cp -c -R ~/.ateam/lima/img-docker-2431a300`, and its
+    `built` file).
+  - Links from the test's folder to `~/.ateam/lima` and
+    `~/.ateam/state/vm` were tried and do not work: the launch's sandbox
+    rules name the Docker socket by the linked path, and the connection
+    is refused.
+  - Step 4 gains the files written by a container (as root, as the user)
+    and their owner on this machine. Step 9 is the linked folder: first
+    `capability/docker-no-mounts`, then `capability/docker-project` on the
+    VM that exists (the mounts changed for real), both paths, the report
+    of what Docker left on the VM's disk, `ateam env`.
+
+Run for real (macOS, 2026-12-21, `make test-vm`): every step passes but
+3b and 3c, which fail the same way before this work: the `docker` command
+of this machine has no buildx (`unknown flag: --progress`), nothing of
+the VM's.
+
+- Files a container writes through the mount, as root and as the user's
+  uid: on this machine both belong to the user.
+- From `~/.cache/ateam-vm-test/link/linked` (a link to `real`): the
+  session's `$PWD` is the path typed, `pwd -P` the resolved one. A
+  container sees the folder by both. `ateam-vm-exec` starts in the path
+  typed.
+- The mounts of a VM that exists were changed (no mount, then the
+  folder): the VM is stopped, given the mounts and started again, and the
+  folder Docker had made on its disk under the mount is reported.
+
+Left of 1.0:
+
+- `ateam env --print-org`: not decided, nothing done.
+- The run on Linux (`meerdog`): who owns a file a container writes
+  through the mount is not the same mechanism there (9p or virtiofs under
+  QEMU).
 
 #### 1.1 Port mapping
 

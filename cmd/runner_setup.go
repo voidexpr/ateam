@@ -746,6 +746,7 @@ func buildSandboxContainerFrom(env *root.ResolvedEnv, rtCfg *runtime.Config, pro
 				return err
 			}
 			machine.tellAgent(policy.WorkDir)
+			machine.sayUnseen()
 			return outside.begin()
 		},
 	}, nil

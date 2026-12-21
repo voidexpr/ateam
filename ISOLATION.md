@@ -117,7 +117,7 @@ ateam run --profile sandbox/nono/open,dev/go --write ~/tmp/scratch --domain exam
 | `capability/clipboard` | macOS: the clipboard service. Added by `ateam chat` on its own, by nothing else |
 | `desktop/system-info` | macOS: the disk and authorization services, for `diskutil`, `system_profiler`, `networksetup` |
 | `tools/ps` | macOS: `ps` typed in the sandbox is run outside it by ateam, and lists every process. `/bin/ps` is setuid root there, which neither backend runs. The options that print the environment of processes (`-E`, `-e`, `e`) are refused. Used by `open` and `project`. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md#ps-on-macos) |
-| `capability/docker` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. No folder of this machine is mounted, and the VM's network is held to Docker Hub, the mirrors of Alpine, Debian and Ubuntu, and the `domains` of the profile that uses it (`dev/go`, `dev/node`...), without the agent's own hosts: [CONFIG.md → Hosts from profiles](CONFIG.md#hosts-from-profiles). The command itself reaches `auth.docker.io`: `docker build` asks for the token of a pull from where it is typed. Another registry needs its token host in the profile's `domains`, which the VM gets too, and its other hosts in the `vm` block. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["./:w"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
+| `capability/docker-project`, `capability/docker-no-mounts` | Docker in a VM of the project's own, not the machine's daemon: a block `vm "docker" {}`. What the VM sees of this machine is in the name: `docker-project` mounts the working folder, writable, at the same path (`docker run -v "$PWD":...` works; the VM then reads and writes `.git` and `.ateam` too); `docker-no-mounts` mounts no folder (enough for `docker build` and `docker run` of an image; a `-v "$PWD":...` gets an empty folder, and the launch says so). `capability/docker` alone is refused, with an error that names the two. The VM's network is held to Docker Hub, the mirrors of Alpine, Debian and Ubuntu, and the `domains` of the profile that uses it (`dev/go`, `dev/node`...), without the agent's own hosts: [CONFIG.md → Hosts from profiles](CONFIG.md#hosts-from-profiles). The command itself reaches `auth.docker.io`: `docker build` asks for the token of a pull from where it is typed. Another registry needs its token host in the profile's `domains`, which the VM gets too, and its other hosts in the `vm` block. A profile of your own adds folders and hosts: `vm "docker" { mounts = ["~/data"] }`. A container there mounts what the VM sees and reaches what the VM's list allows. For a place: `"make test-docker @ sandbox/ateam-fence/project,capability/docker-no-mounts"`. See [`ateam vm`](COMMANDS.md#ateam-vm) and [What a VM sees of this machine](#what-a-vm-sees-of-this-machine). |
 | `capability/docker-host-danger` | Docker's command line, on the machine's own daemon: the daemon's socket connectable (Colima, Docker Desktop, `/var/run/docker.sock`), and a Docker config folder of the sandbox's own (`DOCKER_CONFIG`), so that `~/.docker/config.json` stays closed and buildx works. One host, `auth.docker.io`. It grants the daemon's access: use it for a place of its own, `"make test-docker @ sandbox/ateam-fence/project,capability/docker-host-danger"`. See [Unix sockets](#unix-sockets). |
 
 The paths are written in the profiles themselves, as `read_filter` and `write_filter` blocks. `ateam profile show sandbox/nono/open` prints the combined filters of a profile, each rule with the profile it is written in, and `ateam cat --defaults` the built-in profiles.
@@ -448,17 +448,19 @@ ateam run --profile sandbox/ateam-fence/project --socket ~/.colima/default/docke
 
 ### What a VM sees of this machine
 
-A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm), `capability/docker`) sees **nothing of this machine by default**: not the home folder, not the working folder.
+A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm)) sees **nothing of this machine by default**: not the home folder, not the working folder.
 
 - Lima's own default would mount the home folder read-only. ateam never uses it: an image is made with no mount at all, whatever its template mounts, and a VM gets the mounts written for it and no other.
 - The mounts written for a VM are the `mounts` of its `vm` block and those of the profile's block for it, `vm "NAME" { mounts = [...] }` ([CONFIG.md](CONFIG.md#vms)). `"PATH"` is read-only, `"PATH:w"` writable, `"./"` the launch's working folder. A folder appears in the VM at the same path as here.
-- The built-in `capability/docker` mounts nothing. To mount the working folder, write a profile of your own:
+- The two built-in Docker profiles say what they mount in their name: `capability/docker-no-mounts` nothing, `capability/docker-project` the working folder, writable (`vm "docker" { mounts = ["./:w"] }`). For other folders, a profile of your own:
   ```hcl
   profile "my-docker" {
-    use = ["capability/docker"]
-    vm "docker" { mounts = ["./:w"] }
+    use = ["capability/docker-no-mounts"]
+    vm "docker" { mounts = ["./src", "~/data"] }
   }
   ```
+- A launch whose VM gives Docker and does not see the working folder says so in one line: `docker run -v "$PWD":...` gets an empty folder there, made by Docker on the VM's own disk, with no error.
+- A working folder reached through a link (`~/projects` to `~/SyncDatabox/projects`) is mounted under both paths, the one typed and the one it resolves to: `$PWD` in a shell is the first, `pwd -P` and git give the second.
 - The configuration is where this is read and decided: a folder is in a VM only because a line of a `vm` block says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
 - **A VM reaches only the hosts written for it**: the `domains` of its `vm` block and those of the profile's block for it. The profile's own `domains` are the command's, not the VM's. The rule is on this machine: root in the VM cannot change it.
 - **A mount is visible to whatever runs in the VM, and so to whoever uses the VM.** ateam makes, starts and stops a VM and decides what it sees; the command that is given the VM uses it, and cannot change what it is. Using it is enough to reach its mounts: a command that has the VM's Docker reads and writes what the VM sees through a container, also a folder its own sandbox does not open.
@@ -541,16 +543,12 @@ Many tests start a server on a port the system picks, and connect to it. Nobody 
 - **Linux, under ateam-fence:** it works, with nothing to write. The sandbox has a localhost of its own.
 - **macOS:** the sandbox shares this machine's localhost, and its rules open one port or all of them. With a closed localhost such a test fails with `Operation not permitted`. Choose one, best first:
 
-**1. Run the tests in a VM or a container.** They have a localhost of their own, and reach none of your services. With the VM of `capability/docker`:
+**1. Run the tests in a VM or a container.** They have a localhost of their own, and reach none of your services. With the VM of `capability/docker-project`:
 
 ```hcl
-profile "myproject-vm" {
-  use = ["capability/docker"]
-  vm "docker" { mounts = ["./:w"] }
-}
 profile "myproject" {
   use              = ["sandbox", "dev/go"]
-  outside_commands = ["make test-linux @ current,myproject-vm"]
+  outside_commands = ["make test-linux @ current,capability/docker-project"]
 }
 ```
 
@@ -585,7 +583,7 @@ Hosts the built-in profiles open, where anyone with an account can upload:
 |---|---|---|---|
 | `storage.googleapis.com` | `dev/go`, and so the VM of a Go project | Go downloads large modules from it | An upload to anyone's Google Cloud bucket |
 | `registry.npmjs.org`, `crates.io`, `jsr.io` | `dev/node`, `dev/rust`, `dev/deno` | Packages | Publishing a package, with the attacker's token |
-| `registry-1.docker.io` | the VM of `capability/docker` | Images | Pushing an image |
+| `registry-1.docker.io` | the VM of `capability/docker-project` and `capability/docker-no-mounts` | Images | Pushing an image |
 | `github.com` and its subdomains | `dev/github`, and what uses it (`dev/go`) | Clones, releases | Pushing to a repository, a gist or an issue |
 | The agent's API, `claude.ai`, `chatgpt.com` | `agent/claude`, `agent/codex` | The agent | Calls with another account's key |
 | `http-intake.logs.us5.datadoghq.com` | `agent/claude` | Claude's telemetry | Logs sent to another Datadog customer |
@@ -593,7 +591,7 @@ Hosts the built-in profiles open, where anyone with an account can upload:
 What helps today:
 
 - **Give less to read.** What a command cannot read, it cannot send. Use `sandbox/BACKEND/project`, which closes the home, rather than `open`.
-- **Run code and tests in a VM** (`capability/docker`, `ateam-vm-exec`). It holds no login and no home of yours: only the folders you mount, and what is sent to it (a `docker build` sends its folder). The VM has ways out too. There is less in it to take.
+- **Run code and tests in a VM** (`capability/docker-project`, `ateam-vm-exec`). It holds no login and no home of yours: only the folders you mount, and what is sent to it (a `docker build` sends its folder). The VM has ways out too. There is less in it to take.
 - **Leave out what a project does not use.** `deny_domains` closes a host a profile opens.
 
 Finer filtering (downloads only, by package manager) is planned: `plans/feature_egress_escape_hatches.md`.

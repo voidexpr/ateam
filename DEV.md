@@ -389,7 +389,7 @@ A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `
 |---|---|
 | The `vm` block and a profile's `vm "NAME" {}` block (`ProfileVM`): layering, checks, the errors for the attributes of before, `LaunchVMs` | `internal/runtime/vm.go` |
 | A profile's `vm` blocks read and added up across `use`; the profile attributes `vm` and `mounts` of before, refused | `internal/runtime/config.go`, `profile_compose.go` |
-| The built-in `vm "docker"` block (one Lima template), the profiles `capability/docker` and `capability/docker-host-danger` | `defaults/ateam.hcl` |
+| The built-in `vm "docker"` block (one Lima template), the profiles `capability/docker-project`, `capability/docker-no-mounts` and `capability/docker-host-danger` | `defaults/ateam.hcl` |
 | `Driver`, the interface of a VM technology, and what a driver must do to hold a VM's network | `internal/vm/driver.go` |
 | What is the same for any driver: a confined start (the proxy, the setup in the guest, the start check), stop, remove | `internal/vm/machines.go`, `up.go` |
 | The Lima driver, over `limactl` (no Lima library) | `internal/vm/lima/lima.go` |

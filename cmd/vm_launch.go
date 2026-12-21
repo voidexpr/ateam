@@ -34,7 +34,9 @@ type launchVM struct {
 	image      vm.Image
 	cloneImage string
 	// docker says the launch gets the VM's Docker daemon.
-	docker   bool
+	docker bool
+	// workDir is the folder the launch works in, resolved.
+	workDir  string
 	mounts   []vm.Mount
 	allow    []string
 	from     map[string]string // where each host of allow comes from
@@ -44,7 +46,9 @@ type launchVM struct {
 	// os is the system; "" for this one.
 	os string
 
-	mu sync.Mutex
+	mu       sync.Mutex
+	unseen   sync.Once
+	shadowed sync.Once
 }
 
 // vmUpCommand is what a sandboxed command types to have the VM of its
@@ -111,7 +115,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 	if err != nil {
 		return fail(err)
 	}
-	v := &launchVM{machines: machines, block: def.Name, name: launchVMName(workDir, def.Name),
+	v := &launchVM{machines: machines, block: def.Name, name: launchVMName(workDir, def.Name), workDir: workDir,
 		image: vmImage(def), cloneImage: def.CloneImage, docker: def.ExportDockerSocket}
 	if err := vm.CheckName(v.name); err != nil {
 		return fail(err)
@@ -136,6 +140,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		}
 		v.mounts = append(v.mounts, mount)
 	}
+	v.mounts = withTypedPaths(v.mounts, workDir, typedDir(workDir))
 	// The VM reaches the hosts written for it, in its definition and in
 	// the profile's block, and those of the profiles they name
 	// (domain_profiles).
@@ -144,6 +149,103 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		return fail(err)
 	}
 	return v, nil
+}
+
+// typedDir is dir, a resolved folder that is the current one or above
+// it, as the shell that started this command names it, when that is
+// another path: a link on the way (~/projects for ~/SyncDatabox/projects).
+// The launch's command has that path as its $PWD, and names it in a
+// `docker run -v "$PWD":...`. "" when the two are the same path.
+func typedDir(dir string) string {
+	typed, err := os.Getwd() // $PWD, when it names the current folder
+	if err != nil {
+		return ""
+	}
+	at, err := filepath.EvalSymlinks(typed)
+	if err != nil || at == typed {
+		return ""
+	}
+	for ; at != dir; at, typed = filepath.Dir(at), filepath.Dir(typed) {
+		if at == filepath.Dir(at) || filepath.Base(at) != filepath.Base(typed) {
+			return ""
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(typed); err != nil || resolved != dir || typed == dir {
+		return ""
+	}
+	return typed
+}
+
+// withTypedPaths adds, for each mount in the working folder, the same
+// folder under the path the working folder was typed with (typedDir):
+// a VM sees a folder at the path it is mounted by, and both name it.
+func withTypedPaths(mounts []vm.Mount, workDir, typed string) []vm.Mount {
+	if typed == "" {
+		return mounts
+	}
+	for _, m := range slices.Clone(mounts) {
+		rel, err := filepath.Rel(workDir, m.Path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		also := vm.Mount{Path: filepath.Join(typed, rel), Writable: m.Writable}
+		if !slices.Contains(mounts, also) {
+			mounts = append(mounts, also)
+		}
+	}
+	return mounts
+}
+
+// seesWorkDir reports whether the VM mounts the folder the launch works
+// in, by itself or by a folder above it.
+func (v *launchVM) seesWorkDir() bool {
+	return slices.ContainsFunc(v.mounts, func(m vm.Mount) bool {
+		rel, err := filepath.Rel(m.Path, v.workDir)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	})
+}
+
+// sayUnseen says, once, that the launch has the Docker of a VM that does
+// not see its working folder: Docker then makes an empty folder on the
+// VM's own disk for a `-v "$PWD":...`, with no error.
+func (v *launchVM) sayUnseen() {
+	if v == nil || !v.docker || v.seesWorkDir() {
+		return
+	}
+	v.unseen.Do(func() {
+		fmt.Fprintf(os.Stderr, "ateam: VM %s gives Docker and does not see the working folder: `docker run -v \"$PWD\":...` gets an empty folder there. The profile capability/docker-project mounts it\n", v.name)
+	})
+}
+
+// shadowScript prints, among the paths it is given, those where the
+// VM's own disk holds files under what is mounted there: the disk is
+// looked at through a second mount of it, which shows no other mount.
+const shadowScript = `d=$(mktemp -d) && mount --bind / "$d" || exit 0
+for p in "$@"; do [ -n "$(ls -A "$d$p" 2>/dev/null)" ] && echo "$p"; done
+umount "$d"; rmdir "$d"`
+
+// sayShadowed says, once, which mounts of a running VM hide files of the
+// VM's own disk: left by a `docker run -v` from when the folder was not
+// mounted, or copied there by hand. Nothing is removed.
+func (v *launchVM) sayShadowed(ctx context.Context) {
+	if len(v.mounts) == 0 {
+		return
+	}
+	v.shadowed.Do(func() {
+		argv := []string{"sudo", "sh", "-c", shadowScript, "sh"}
+		for _, m := range v.mounts {
+			argv = append(argv, m.Path)
+		}
+		out, err := v.machines.Driver.Exec(ctx, v.name, nil, argv...)
+		if err != nil {
+			return
+		}
+		for path := range strings.Lines(string(out)) {
+			if path = strings.TrimSpace(path); path != "" {
+				fmt.Fprintf(os.Stderr, "ateam: VM %s: its own disk holds files at %s, hidden now that this machine's folder is mounted there (made by a `docker run -v` before the mount, or copied by hand). They are kept, and take room on its disk\n", v.name, path)
+			}
+		}
+	})
 }
 
 // parseVMMount reads a mount as it is written, "PATH" or "PATH:w", its
@@ -308,6 +410,22 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 	if err != nil || string(had) == v.mountsText() {
 		return false, nil
 	}
+	// A launch started from a link to the folder gave the VM the folder
+	// under that path too (withTypedPaths). It is the same folder: a
+	// launch started from another path keeps it, and restarts nothing.
+	for line := range strings.Lines(string(had)) {
+		m, err := vm.ParseMount(strings.TrimSpace(line))
+		if err != nil || slices.Contains(v.mounts, m) {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(m.Path); err == nil && resolved != m.Path &&
+			slices.Contains(v.mounts, vm.Mount{Path: resolved, Writable: m.Writable}) {
+			v.mounts = append(v.mounts, m)
+		}
+	}
+	if string(had) == v.mountsText() {
+		return false, nil
+	}
 	// Other mounts than it was made with: the VM is stopped, given the
 	// profile's, and started again by what follows. Its disk, and
 	// Docker's images and cache in it, stay. Not under another launch
@@ -361,6 +479,7 @@ func (v *launchVM) up(ctx context.Context) error {
 		// Its keeper runs already, and sees the lease.
 		return nil
 	}
+	v.sayShadowed(ctx)
 	return v.machines.Keep(v.name, v.idle, v.idleEver)
 }
 
@@ -384,10 +503,7 @@ func (v *launchVM) tellAgent(workDir string) {
 
 // describe says, for a launch's summary, what VM it gets.
 func (v *launchVM) describe() string {
-	mounts := "nothing of this machine mounted"
-	if len(v.mounts) > 0 {
-		mounts = "mounted: " + strings.ReplaceAll(strings.TrimSpace(v.mountsText()), "\n", ", ")
-	}
+	mounts := describeMounts(v.mountsText())
 	network := "no network"
 	if len(v.allow) > 0 {
 		network = "network held to " + strings.Join(v.allow, ", ")
@@ -401,6 +517,15 @@ func (v *launchVM) describe() string {
 		docker = "no Docker socket given"
 	}
 	return fmt.Sprintf("%s (vm %q); %s; %s; %s; %s", v.name, v.block, docker, mounts, network, idle)
+}
+
+// describeMounts says what a VM sees of this machine, from the text of
+// its mounts file.
+func describeMounts(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "nothing of this machine mounted"
+	}
+	return "mounted: " + strings.ReplaceAll(strings.TrimSpace(text), "\n", ", ")
 }
 
 // withVMCommands adds to the outside commands of a launch the two that

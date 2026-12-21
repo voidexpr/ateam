@@ -3,24 +3,34 @@
 #
 # Starts real Lima VMs, so it runs from a plain terminal, not from inside
 # an agent's sandbox. Needs limactl 2.2+, the docker command, and on Linux
-# qemu-system-<arch>. The first run builds the image of vm "docker"
-# (several minutes, a few GiB under ~/.ateam/lima); it is kept. The
-# test's own VM is removed at the end.
+# qemu-system-<arch>. ateam's folder is the test's own
+# (ATEAM_HOME=~/.cache/ateam-vm-test/home): your configuration is not
+# read (a profile of yours that no longer loads does not stop the test),
+# and your VMs (~/.ateam/lima) are not listed or touched. The first run
+# builds the image of vm "docker" there (several minutes, a few GiB); it
+# is kept. The test's own VMs are removed at the end.
 #
 # What it shows, with a launch under sandbox/ateam-fence/project and the
-# built-in profile capability/docker:
+# built-in profile capability/docker-project:
 #   1. the launch reaches the Docker of a VM of its own
 #   2. the VM reaches nothing without its proxy
 #   3. a container, told no proxy, reaches a host of the VM's domains,
 #      and no other (transparent mode)
 #      (and `docker build` pulls its base image: the token of the pull is
 #      asked for from inside the sandbox)
-#   4. a container sees the launch's folder, mounted
+#   4. a container sees the launch's folder, mounted; a file it writes
+#      there is on this machine, owned by the user
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
 #   6. a place's command starts it again by itself
 #   7. ateam-vm-up starts it again from inside a session
 #   8. ateam-vm-exec runs a command in it from inside a session, and the
 #      skill that tells an agent of its VM is installed
+#   9. a working folder reached through a link, first with
+#      capability/docker-no-mounts (the launch says the folder is not
+#      seen), then with capability/docker-project: the mounts of a VM that
+#      exists are changed, the folder is seen under the path typed and
+#      the resolved one, and what Docker left on the VM's disk under the
+#      mount is reported
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -35,14 +45,14 @@ command -v docker >/dev/null || { echo "the docker command is not installed"; ex
 WORK="$HOME/.cache/ateam-vm-test/vmtest"
 mkdir -p "$WORK" && cd "$WORK" || exit 2
 echo "seen from the VM" > marker.txt
+rm -f by-root.txt by-user.txt
 # A profile file. It changes the built-in vm "docker" for this folder's
-# launches: how long the VM idles (never, by default) and what it sees
-# (nothing, by default). Its profile adds nothing: a file that is named
-# is loaded for the session and for its places alike.
+# launches: how long the VM idles (never, by default). Its profile adds
+# nothing: a file that is named is loaded for the session and for its
+# places alike.
 cat > vmtest.hcl <<'HCL'
 vm "docker" {
   idle_stop = "10s"
-  mounts    = ["./:w"]
 }
 profile "vmtest-idle" {
 }
@@ -52,13 +62,15 @@ profile "vmtest-npm" {
   vm "docker" { domain_profiles = ["dev/node"] }
 }
 HCL
-export LIMA_HOME="$HOME/.ateam/lima"
-SESSION="--profile sandbox/ateam-fence/project --profile dev/go --profile capability/docker --profile ./vmtest.hcl"
-PLACE="sandbox/ateam-fence/project,capability/docker"
+export ATEAM_HOME="$HOME/.cache/ateam-vm-test/home"
+export LIMA_HOME="$ATEAM_HOME/lima"
+SESSION="--profile sandbox/ateam-fence/project --profile dev/go --profile capability/docker-project --profile ./vmtest.hcl"
+PLACE="sandbox/ateam-fence/project,capability/docker-project"
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; [ $# -gt 1 ] && echo "$2" | sed 's/^/      /' | tail -12; fails=$((fails + 1)); }
-vm_name() { "$ATEAM" vm ls 2>/dev/null | awk '$1 ~ /^vmtest-[0-9a-f]+-docker$/ {print $1}'; }
+vm_name() { "$ATEAM" vm ls 2>/dev/null | awk -v re="^${1:-vmtest}-[0-9a-f]+-docker\$" '$1 ~ re {print $1}'; }
+owner() { ls -ln "$1" 2>/dev/null | awk '{print $3}'; }
 vm_status() { "$ATEAM" vm ls 2>/dev/null | awk -v n="$1" '$1 == n {print $3}'; }
 wait_status() { # NAME STATUS SECONDS
   i=0
@@ -117,9 +129,17 @@ echo "===== 4. a container sees the launch's folder"
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl sh -c "cat /w/marker.txt"' 2>&1)
 case "$out" in *"seen from the VM"*) pass "the folder is mounted" ;; *) fail "the mount" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c '
+  docker run --rm --user 0 -v "$PWD:/w" curlimages/curl sh -c "echo root > /w/by-root.txt"
+  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" curlimages/curl sh -c "echo user > /w/by-user.txt"' 2>&1)
+for f in by-root.txt by-user.txt; do
+  if [ -f "$f" ] && [ "$(owner "$f")" = "$(id -u)" ]; then pass "a file the container wrote is here, owned by the user ($f)"
+  else fail "$f, written in the container: owner '$(owner "$f")', want $(id -u)" "$out"; fi
+done
 
 echo "===== 5. idle stop (10 s with no launch and no request)"
-if wait_status "$VM" Stopped 90; then pass "the VM was stopped"; else fail "the VM still runs after 90 s" "$(cat "$HOME/.ateam/state/vm/$VM/logs/keeper.log" 2>/dev/null)"; fi
+if wait_status "$VM" Stopped 90; then pass "the VM was stopped"; else fail "the VM still runs after 90 s" "$(cat "$ATEAM_HOME/state/vm/$VM/logs/keeper.log" 2>/dev/null)"; fi
 
 echo "===== 6. a place's command starts it again"
 out=$("$ATEAM" run --profile sandbox/ateam-fence/project --profile ./vmtest.hcl \
@@ -145,9 +165,36 @@ case "$out" in *"
 case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
 if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
 
+echo "===== 9. a folder reached through a link: no mount, then the folder mounted on the VM that exists"
+BASE=$(dirname "$WORK")
+mkdir -p "$BASE/real/linked" && ln -sfn "$BASE/real" "$BASE/link" && cd "$BASE/link/linked" || exit 2
+echo "seen through the link" > marker.txt
+SANDBOX="--profile sandbox/ateam-fence/project"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SANDBOX --profile capability/docker-no-mounts -- sh -c 'docker run --rm --user 0 -v "$PWD:/w" curlimages/curl sh -c "cat /w/marker.txt; echo left > /w/left-on-the-vm-disk.txt"' 2>&1)
+VM2=$(vm_name linked)
+case "$out" in *"does not see the working folder"*) pass "the launch says its VM does not see the working folder" ;; *) fail "no line about the working folder" "$out" ;; esac
+case "$out" in *"seen through the link"*) fail "capability/docker-no-mounts showed the folder" "$out" ;; *) pass "no folder with capability/docker-no-mounts" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SANDBOX --profile capability/docker-project -- sh -c '
+  echo "PWD=$PWD physical=$(pwd -P)"
+  docker run --rm -v "$PWD:/w" curlimages/curl sh -c "echo typed: \$(cat /w/marker.txt)"
+  docker run --rm -v "$(pwd -P):/w" curlimages/curl sh -c "echo resolved: \$(cat /w/marker.txt)"
+  echo "vm-exec in $(ateam-vm-exec pwd): $(ateam-vm-exec cat marker.txt)"' 2>&1)
+echo "$out" | grep -e '^PWD=' -e '^vm-exec in' | sed 's/^/      /'
+case "$out" in *"its mounts change"*) pass "the mounts of the VM that exists were changed" ;; *) fail "the mounts were not changed" "$out" ;; esac
+case "$out" in *"typed: seen through the link"*) pass "a container sees the folder by the path typed (\$PWD)" ;; *) fail "the folder by the path typed" "$out" ;; esac
+case "$out" in *"resolved: seen through the link"*) pass "a container sees the folder by the resolved path" ;; *) fail "the folder by the resolved path" "$out" ;; esac
+case "$out" in *"vm-exec in $BASE/"*"linked: seen through the link"*) pass "ateam-vm-exec starts in the folder" ;; *) fail "ateam-vm-exec in the linked folder" "$out" ;; esac
+case "$out" in *"its own disk holds files at $BASE/link/linked"*) pass "what Docker left on the VM's disk under the mount is reported" ;; *) fail "the folder left on the VM's disk was not reported" "$out" ;; esac
+out=$("$ATEAM" env 2>&1)
+case "$out" in *"VM $VM2: mounted: "*"$BASE/link/linked:w"*"$BASE/real/linked:w"*) pass "ateam env lists the VM's mounts" ;; *) fail "ateam env and the VM's mounts" "$(echo "$out" | grep -i vm)" ;; esac
+cd "$WORK" || exit 2
+
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
 echo "===== cleanup: the test's VM (the image is kept)"
 "$ATEAM" vm rm "$VM" >/dev/null 2>&1 && echo "removed $VM"
+[ -n "$VM2" ] && "$ATEAM" vm rm "$VM2" >/dev/null 2>&1 && echo "removed $VM2"
 if [ "$fails" -eq 0 ]; then echo "test-vm: all passed"; else echo "test-vm: $fails failed"; fi
 exit "$fails"

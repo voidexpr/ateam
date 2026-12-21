@@ -38,21 +38,25 @@ func TestVMBuiltin(t *testing.T) {
 	if strings.Contains(docker.CreateTemplate, "sshfs") || strings.Contains(docker.CreateTemplate, "_default/mounts") {
 		t.Error("the template of vm docker installs sshfs or mounts the home")
 	}
-	prof := cfg.Profiles["capability/docker"]
+	prof := cfg.Profiles["capability/docker-no-mounts"]
 	vms, err := cfg.LaunchVMs(&prof)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(vms) != 1 || vms[0].Name != "docker" || vms[0].Driver != "lima" || len(vms[0].Mounts) != 0 || !vms[0].ExportDockerSocket {
-		t.Errorf("the VM of capability/docker: %+v", vms)
+		t.Errorf("the VM of capability/docker-no-mounts: %+v", vms)
 	}
 	if d, ever, err := ParseIdleStop(vms[0].IdleStop); err != nil || ever || d != 0 {
 		t.Errorf("a VM is stopped for being unused by default: %v, %v, %v", d, ever, err)
 	}
+	project := cfg.Profiles["capability/docker-project"]
+	if vms, err := cfg.LaunchVMs(&project); err != nil || len(vms) != 1 || !slices.Equal(vms[0].Mounts, []string{"./:w"}) || !slices.Equal(project.Domains, prof.Domains) {
+		t.Errorf("the VM of capability/docker-project: %+v, %v", vms, err)
+	}
 	if _, ok := cfg.Profiles["capability/docker-host-danger"]; !ok {
 		t.Error("no profile capability/docker-host-danger")
 	}
-	for _, gone := range []string{"tools/docker", "tools/docker-vm"} {
+	for _, gone := range []string{"tools/docker", "tools/docker-vm", "capability/docker"} {
 		if _, ok := cfg.Profiles[gone]; ok {
 			t.Errorf("the profile %s is still there", gone)
 		}
@@ -180,8 +184,18 @@ func TestRenamedProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.ComposeProfiles([]string{"tools/docker-vm"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), `it is "capability/docker" now`) {
+	if _, err := cfg.ComposeProfiles([]string{"tools/docker-vm"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), `it is "capability/docker-project" now`) {
 		t.Errorf("an old name on the command line: %v", err)
+	}
+	// One name for two: the error gives both.
+	for _, text := range []string{`profile "p" { use = ["capability/docker"] }`, `profile "p" { outside_commands = ["make x @ current,capability/docker"] }`} {
+		cfg, err := loadText(t, text)
+		if err == nil {
+			_, err = cfg.ComposeProfiles([]string{"capability/docker"}, ProfileConfig{})
+		}
+		if err == nil || !strings.Contains(err.Error(), `"capability/docker-project"`) || !strings.Contains(err.Error(), `"capability/docker-no-mounts"`) {
+			t.Errorf("%s: %v", text, err)
+		}
 	}
 }
 

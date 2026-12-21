@@ -217,14 +217,14 @@ func TestCheckGeneratedVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := `profile "myproj" {
-  use = ["sandbox/ateam-fence/project", "dev/go", "capability/docker"]
+  use = ["sandbox/ateam-fence/project", "dev/go", "capability/docker-no-mounts"]
   vm "docker" {
     mounts          = ["./:w", "~/data"]
     domains         = ["ghcr.io"]
     domain_profiles = ["dev/node"]
   }
   outside_commands = [
-    "true x @ current,capability/docker",
+    "true x @ current,capability/docker-no-mounts",
     "true y @ current --read ~/notes",
   ]
 }
@@ -282,7 +282,7 @@ func TestProfileCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := profileCatalog(cfg, genProfileDefault)
-	for _, want := range []string{"### dev/go", "### dev/ios", "### tools/swiftpm", "### capability/docker", `vm "docker": a VM for the command`, `xcodebuild * @ unsandboxed`, `xcrun simctl * @ unsandboxed`} {
+	for _, want := range []string{"### dev/go", "### dev/ios", "### tools/swiftpm", "### capability/docker-no-mounts", `vm "docker": a VM for the command`, `xcodebuild * @ unsandboxed`, `xcrun simctl * @ unsandboxed`} {
 		if !strings.Contains(catalog, want) {
 			t.Errorf("the catalog lacks %q:\n%s", want, catalog)
 		}

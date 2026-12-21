@@ -31,7 +31,8 @@ var vmCmd = &cobra.Command{
 holds its network to an allow list.
 
 A profile gives a launch a VM by a block ` + "`vm \"NAME\" {}`" + ` (the built-in
-profile capability/docker gives Docker in one): the VM is made at the
+profiles capability/docker-project and capability/docker-no-mounts give
+Docker in one): the VM is made at the
 first launch in a folder, a clone of the image of that vm block, and
 kept. These commands look after the VMs there are.
 

@@ -721,6 +721,7 @@ vm "docker" {
 - A layer overrides a block attribute by attribute: `vm "docker" { idle_stop = "30m" }` in `~/.ateam/ateam.hcl` changes that alone. Lists replace.
 - A name is lowercase letters, digits and dashes, at most 16.
 - **The image** is built by itself at the first use: created from `create_template`, started once with `build_domains` as its only network, stopped. Lima runs the template's `provision:` scripts during that start. It is built again by itself when `create_template` or `build_domains` change; `ateam vm rebuild` builds it again with nothing changed. The former image stays until `ateam vm prune`. See [`ateam vm`](COMMANDS.md#ateam-vm), "Images".
+- **`${VAR}` in `create_template` is read by HCL as its own**, and fails on a name it does not know. A shell script there writes `$${VAR}` for the shell's `${VAR}` (and `%%{` for `%{`); `$VAR` needs nothing.
 - **A `provision:` script must leave at once when its work is done.** Lima runs these scripts at every start of a VM, not only while the image is built, and a project's VM starts with the project's hosts, not the build's. The built-in template writes a marker file at the end and tests it first (`[ -e /var/lib/ateam/built ] && exit 0`).
 - What ateam changes in a Lima template: the folders it mounts are not mounted (a VM sees the `mounts` and no other), and Lima's own containerd is not installed.
 - Transparent mode ([`ateam vm`](COMMANDS.md#ateam-vm)) needs `dnsmasq-base`, `socat` and `nftables` in the image.
@@ -728,7 +729,14 @@ vm "docker" {
 
 #### A VM in a profile
 
-A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` block defined as above. The built-in `capability/docker` is `vm "docker" {}` and `domains = ["auth.docker.io"]`, which `docker build` asks for the token of a pull.
+A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` block defined as above. Two built-in profiles give the VM of the built-in `docker` block, and say in their name what it sees of this machine:
+
+| Profile | Its block | For |
+|---|---|---|
+| `capability/docker-project` | `vm "docker" { mounts = ["./:w"] }` | `docker run -v "$PWD":...`, and commands run in the working folder with `ateam-vm-exec`. The VM reads and writes the whole folder, `.git` and `.ateam` included |
+| `capability/docker-no-mounts` | `vm "docker" {}` | `docker build`, `docker run` of an image. A `-v "$PWD":...` gets an empty folder there, with no error from Docker: the launch says so in one line |
+
+Both have `domains = ["auth.docker.io"]`, which `docker build` asks for the token of a pull. `capability/docker`, the one name of before, is refused with an error that names the two: the choice is yours to write.
 
 | Attribute of the profile's block | Meaning |
 |---|---|
@@ -739,17 +747,17 @@ A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` 
 
 - The four lists add up across `use`, on top of the definition's.
 - A VM reaches the hosts written for it: the definition's, those of the profile's block, and those of the profiles named in `domain_profiles`. It reaches the profile's own `domains` only when `current` is named, as the built-in `docker` does.
-- A VM sees the folders written for it and no other. `capability/docker` mounts nothing: add `mounts = ["./:w"]` in a profile of your own to mount the working folder. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
+- A VM sees the folders written for it and no other. `capability/docker-no-mounts` mounts nothing, `capability/docker-project` the working folder; a profile of your own adds others. A working folder reached through a link is mounted under both its paths, the one typed and the one it resolves to. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A block that names no `vm` definition is refused.
 
 ##### Hosts from profiles
 
-With `dev/go` in a profile, the VM of `capability/docker` downloads Go modules too: the built-in `docker` block has `domain_profiles = ["current"]`.
+With `dev/go` in a profile, the VM of `capability/docker-project` downloads Go modules too: the built-in `docker` block has `domain_profiles = ["current"]`.
 
 ```hcl
 profile "myproject" {
-  use = ["sandbox", "dev/go", "capability/docker"]
+  use = ["sandbox", "dev/go", "capability/docker-project"]
   vm "docker" {
     domain_profiles = ["dev/node"]   // npm for a Dockerfile, not for the command
   }
@@ -816,7 +824,8 @@ A `vm` attribute of before is refused, with an error that says what to write.
 |---|---|
 | `vm = "docker"` in a profile | A block in the profile: `vm "docker" {}` |
 | `mounts = [...]` in a profile | Inside that block: `vm "docker" { mounts = [...] }` |
-| Profile `tools/docker-vm` | `capability/docker`, plus a block with `mounts = ["./:w"]` in a profile of your own (it mounted the working folder; `capability/docker` mounts nothing) |
+| Profile `tools/docker-vm` | `capability/docker-project` (it mounted the working folder) |
+| Profile `capability/docker` | `capability/docker-project` (the working folder mounted in the VM, writable) or `capability/docker-no-mounts` (no folder: what `capability/docker` was) |
 | Profile `tools/docker` | `capability/docker-host-danger` |
 | `template`, `from`, `provision`, `cpus`, `memory`, `disk` in a `vm` block | Written in `create_template`: `base:`, `provision:`, `cpus:`, `memory:`, `disk:`. A block is no longer built on another |
 | `vm "base"` | Gone: `vm "docker"` holds its whole template |

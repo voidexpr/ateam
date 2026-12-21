@@ -11,6 +11,7 @@ import (
 
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/sandboxpolicy"
+	"github.com/ateam/internal/vm"
 )
 
 func TestLaunchVMName(t *testing.T) {
@@ -129,7 +130,7 @@ func vmTestProfile(t *testing.T, home string) {
   idle_stop = "30m"
 }
 profile "vmtest" {
-  use = ["capability/docker"]
+  use = ["capability/docker-no-mounts"]
   vm "docker" {
     mounts  = ["./:w"]
     domains = ["ghcr.io"]
@@ -141,18 +142,105 @@ profile "vmtest" {
 	}
 }
 
-// The built-in capability/docker: the VM's Docker, no folder of this
+// The built-in capability/docker-project: the VM's Docker, with the
+// working folder, writable. capability/docker, which said nothing of the
+// folder, is refused with the two names.
+func TestLaunchWithDockerProject(t *testing.T) {
+	needFence(t)
+	work := launchFixture(t)
+	shortHome(t)
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "capability/docker-project"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := plan.vm
+	if v == nil || !v.docker || !slices.Equal(v.mounts, []vm.Mount{{Path: work, Writable: true}}) || !v.seesWorkDir() {
+		t.Fatalf("vm: %+v", v)
+	}
+	_, err = planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "capability/docker"}}, modeRun, []string{"true"})
+	if err == nil || !strings.Contains(err.Error(), `"capability/docker-project"`) || !strings.Contains(err.Error(), `"capability/docker-no-mounts"`) {
+		t.Errorf("capability/docker: %v", err)
+	}
+}
+
+// A working folder reached through a link is mounted under both paths:
+// the one the shell names ($PWD) and the one it resolves to. A launch
+// started later from the resolved path keeps the VM's mounts as they are.
+func TestMountsOfALinkedFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(root, "real", "proj"), filepath.Join(root, "link")
+	if err := os.MkdirAll(filepath.Join(real, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), link); err != nil {
+		t.Fatal(err)
+	}
+	typed := filepath.Join(link, "proj")
+	t.Chdir(filepath.Join(typed, "sub"))
+	if got := typedDir(real); got != typed {
+		t.Errorf("typedDir from a folder under it: %q, want %q", got, typed)
+	}
+	if got := typedDir(filepath.Join(root, "other")); got != "" {
+		t.Errorf("typedDir of a folder that is not above: %q", got)
+	}
+	mounts := withTypedPaths([]vm.Mount{{Path: real, Writable: true}, {Path: filepath.Join(real, "sub")}, {Path: "/opt/data"}}, real, typed)
+	want := []vm.Mount{{Path: real, Writable: true}, {Path: filepath.Join(real, "sub")}, {Path: "/opt/data"},
+		{Path: typed, Writable: true}, {Path: filepath.Join(typed, "sub")}}
+	if !slices.Equal(mounts, want) {
+		t.Errorf("mounts: %+v", mounts)
+	}
+	t.Chdir(real)
+	if got := typedDir(real); got != "" {
+		t.Errorf("typedDir from the resolved path: %q", got)
+	}
+
+	state := t.TempDir()
+	v := &launchVM{machines: &vm.Machines{State: state}, name: "proj-000000-docker", workDir: real, mounts: mounts[:1]}
+	if err := os.MkdirAll(v.dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	had := typed + ":w\n" + real + ":w\n"
+	if err := os.WriteFile(v.mountsFile(), []byte(had), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := v.syncMounts(t.Context()); err != nil || stopped || v.mountsText() != had {
+		t.Errorf("a launch from the resolved path: stopped %v, %v, mounts %q", stopped, err, v.mountsText())
+	}
+}
+
+func TestSeesWorkDir(t *testing.T) {
+	for _, c := range []struct {
+		mount string
+		want  bool
+	}{{"/a/b", true}, {"/a", true}, {"/a/b/c", false}, {"/a/bc", false}, {"/x", false}} {
+		v := &launchVM{workDir: "/a/b", mounts: []vm.Mount{{Path: c.mount}}}
+		if got := v.seesWorkDir(); got != c.want {
+			t.Errorf("mount %s: sees /a/b = %v", c.mount, got)
+		}
+	}
+	if got := describeMounts("/a:w\n/b\n"); got != "mounted: /a:w, /b" {
+		t.Errorf("describeMounts: %q", got)
+	}
+	if got := describeMounts("\n"); got != "nothing of this machine mounted" {
+		t.Errorf("describeMounts of none: %q", got)
+	}
+}
+
+// The built-in capability/docker-no-mounts: the VM's Docker, no folder of this
 // machine, never stopped for being unused.
 func TestLaunchWithCapabilityDocker(t *testing.T) {
 	needFence(t)
 	launchFixture(t)
 	shortHome(t)
-	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "capability/docker"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}, modeRun, []string{"true"})
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "capability/docker-no-mounts"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}, modeRun, []string{"true"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	v := plan.vm
-	if v == nil || !v.docker || len(v.mounts) != 0 || v.idleEver || !slices.Contains(v.allow, "cdn.alpinelinux.org") {
+	if v == nil || !v.docker || len(v.mounts) != 0 || v.seesWorkDir() || v.idleEver || !slices.Contains(v.allow, "cdn.alpinelinux.org") {
 		t.Fatalf("vm: %+v", v)
 	}
 	// buildx asks for the token of a pull from inside the sandbox.
