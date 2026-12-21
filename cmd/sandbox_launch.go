@@ -290,6 +290,10 @@ func composeLaunch(f *launchFlags, layers []string) (*runtime.Config, runtime.Pr
 	if f.walks != nil {
 		cfg.UseWalks(f.walks)
 	}
+	unusable := cfg.UnusableProfiles()
+	for _, name := range slices.Sorted(maps.Keys(unusable)) {
+		fmt.Fprintf(os.Stderr, "Warning: profile %q cannot be used until it is changed: %s\n", name, unusable[name])
+	}
 	names, _, err := cfg.ExpandProfiles(order)
 	if err != nil {
 		return nil, runtime.ProfileConfig{}, nil, err

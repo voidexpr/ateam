@@ -75,10 +75,21 @@ func (c *Config) composeProfile(raw, done map[string]ProfileConfig, name string,
 			out.LeftOut = appendNew(out.LeftOut, used)
 			continue
 		}
+		// One name that became two: the profile loads, and is refused
+		// when it is used, so that one stale file does not stop every launch.
+		if _, ok := raw[used]; !ok && splitProfiles[used] != "" {
+			if out.Unusable == "" {
+				out.Unusable = fmt.Sprintf("it uses %q%s", used, renamedHint(used))
+			}
+			continue
+		}
 		out.Use = append(out.Use, used)
 		p, err := c.composeProfile(raw, done, used, append(stack, name))
 		if err != nil {
 			return ProfileConfig{}, err
+		}
+		if out.Unusable == "" {
+			out.Unusable = p.Unusable
 		}
 		mergeComposed(&out, &p, func(key string) string { return p.From[key] })
 	}
@@ -90,6 +101,18 @@ func (c *Config) composeProfile(raw, done map[string]ProfileConfig, name string,
 	out.hasFilters = out.hasFilters || out.FilterRules() > 0
 	done[name] = out
 	return out, nil
+}
+
+// UnusableProfiles are the profiles that load and are refused when used,
+// each with its reason.
+func (c *Config) UnusableProfiles() map[string]string {
+	out := map[string]string{}
+	for name, p := range c.Profiles {
+		if p.Unusable != "" {
+			out[name] = p.Unusable
+		}
+	}
+	return out
 }
 
 // appendNew appends name to names unless it is there.
@@ -184,7 +207,7 @@ func (c *Config) ComposeProfiles(names []string, extra ProfileConfig) (ProfileCo
 			}
 			return ProfileConfig{}, fmt.Errorf("unknown profile %q (known: %s)", name, strings.Join(sortedKeys(c.Profiles), ", "))
 		}
-		if err := forOtherOS(p); err != nil {
+		if err := usableHere(p); err != nil {
 			return ProfileConfig{}, err
 		}
 		mergeComposed(&out, &p, func(key string) string { return p.From[key] })
@@ -240,7 +263,7 @@ func (c *Config) ComposePlace(names []string, current *ProfileConfig, flags Prof
 			if !ok {
 				return ProfileConfig{}, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
 			}
-			if err := forOtherOS(p); err != nil {
+			if err := usableHere(p); err != nil {
 				return ProfileConfig{}, err
 			}
 			mergeComposed(&out, &p, func(key string) string { return p.From[key] })

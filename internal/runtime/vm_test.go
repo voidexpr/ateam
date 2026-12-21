@@ -188,14 +188,33 @@ func TestRenamedProfiles(t *testing.T) {
 		t.Errorf("an old name on the command line: %v", err)
 	}
 	// One name for two: the error gives both.
-	for _, text := range []string{`profile "p" { use = ["capability/docker"] }`, `profile "p" { outside_commands = ["make x @ current,capability/docker"] }`} {
-		cfg, err := loadText(t, text)
-		if err == nil {
-			_, err = cfg.ComposeProfiles([]string{"capability/docker"}, ProfileConfig{})
+	both := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), `"capability/docker-project"`) && strings.Contains(err.Error(), `"capability/docker-no-mounts"`)
+	}
+	if _, err := cfg.ComposeProfiles([]string{"capability/docker"}, ProfileConfig{}); !both(err) {
+		t.Errorf("the split name on the command line: %v", err)
+	}
+	// A profile that uses it loads, so that the other profiles still
+	// launch; it is refused when used, and so is one that uses it.
+	cfg, err = loadText(t, `profile "p" { use = ["capability/docker"] }
+profile "q" { use = ["p"] }
+profile "fine" { use = ["sandbox"] }`)
+	if err != nil {
+		t.Fatalf("a profile that uses the split name must load: %v", err)
+	}
+	for _, name := range []string{"p", "q"} {
+		if _, err := cfg.ComposeProfiles([]string{name}, ProfileConfig{}); !both(err) {
+			t.Errorf("profile %s used: %v", name, err)
 		}
-		if err == nil || !strings.Contains(err.Error(), `"capability/docker-project"`) || !strings.Contains(err.Error(), `"capability/docker-no-mounts"`) {
-			t.Errorf("%s: %v", text, err)
+		if _, _, _, err := cfg.ResolveProfile(name); !both(err) {
+			t.Errorf("profile %s resolved: %v", name, err)
 		}
+	}
+	if _, err := cfg.ComposeProfiles([]string{"fine"}, ProfileConfig{}); err != nil {
+		t.Errorf("another profile of the same configuration: %v", err)
+	}
+	if got := cfg.UnusableProfiles(); len(got) != 2 || got["p"] == "" || got["q"] == "" {
+		t.Errorf("UnusableProfiles = %v", got)
 	}
 }
 

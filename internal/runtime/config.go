@@ -347,6 +347,9 @@ type ProfileConfig struct {
 	// LeftOut names the profiles its use left out, with those its used
 	// profiles left out: they are for another system.
 	LeftOut []string
+	// Unusable is why the profile is refused when it is used, though it
+	// loads: it uses a name that became two profiles.
+	Unusable string
 	// VMs are the profile's `vm "NAME" {}` blocks: the launch gets, for
 	// its folder, the VM of each definition named, with the block's
 	// mounts and hosts on top of the definition's.
@@ -872,8 +875,12 @@ func (c *Config) validateProfileOS() error {
 	return nil
 }
 
-// forOtherOS is the error of a profile selected on a system it is not for.
-func forOtherOS(p ProfileConfig) error {
+// usableHere is the error of a profile selected though it cannot be used,
+// or on a system it is not for.
+func usableHere(p ProfileConfig) error {
+	if p.Unusable != "" {
+		return fmt.Errorf("profile %q cannot be used: %s", p.Name, p.Unusable)
+	}
 	if p.OS == "" || p.OS == HostOS {
 		return nil
 	}
@@ -1634,7 +1641,7 @@ func (c *Config) ResolveProfile(name string) (*ProfileConfig, *AgentConfig, *Con
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("unknown profile %q%s", name, c.unknownProfileHint(name))
 	}
-	if err := forOtherOS(prof); err != nil {
+	if err := usableHere(prof); err != nil {
 		return nil, nil, nil, err
 	}
 	return c.resolveBlocks(prof)

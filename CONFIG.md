@@ -745,7 +745,7 @@ A profile gives a launch a VM by a block `vm "NAME" {}`, where `NAME` is a `vm` 
 | `capability/docker-project` | `vm "docker" { mounts = ["./:w"] }` | `docker run -v "$PWD":...`, and commands run in the working folder with `ateam-vm-exec`. The VM reads and writes the whole folder, `.git` and `.ateam` included |
 | `capability/docker-no-mounts` | `vm "docker" {}` | `docker build`, `docker run` of an image. A `-v "$PWD":...` gets an empty folder there, with no error from Docker: the launch says so in one line |
 
-Both have `domains = ["auth.docker.io"]`, which `docker build` asks for the token of a pull. `capability/docker`, the one name of before, is refused with an error that names the two: the choice is yours to write.
+Both have `domains = ["auth.docker.io"]`, which `docker build` asks for the token of a pull. `capability/docker`, the one name of before, is refused with an error that names the two: the choice is yours to write. A profile that still uses it loads, with a warning at each launch, and is refused when it is used: the other profiles keep working.
 
 | Attribute of the profile's block | Meaning |
 |---|---|

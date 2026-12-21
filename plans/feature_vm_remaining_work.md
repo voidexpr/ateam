@@ -133,12 +133,14 @@ prints only the usage. To decide: an alias, or nothing.
 - The two profiles, and the error for `capability/docker`
   (`internal/runtime/profile_compose.go`, `splitProfiles`). `tools/docker-vm`
   now points at `capability/docker-project`.
-  - The error is raised when the configuration is loaded, like every
-    unknown profile in a `use` or an outside command: a saved profile that
-    still says `capability/docker` stops every launch that loads it, not
-    only the launches that use it. The owner's own files to change at the
-    merge: `~/.ateam/profiles/planify.hcl`, `minimon_sandbox.hcl`,
-    `dotf_sandbox.hcl`, `ateam-dev.hcl`.
+  - Changed at the merge (owner, 2026-12-21): warn on load, error on use.
+    A profile that still uses `capability/docker` loads, a launch names it
+    in a warning, and it is refused when it is used, as is a profile that
+    uses it (`ProfileConfig.Unusable`). The other profiles keep working.
+    An outside command's place that names it (`@ current,capability/docker`)
+    already loaded, and fails when that command is asked for.
+  - The owner's own files to change: `~/.ateam/profiles/planify.hcl`,
+    `minimon_sandbox.hcl`, `dotf_sandbox.hcl`, `ateam-dev.hcl`.
 - The line at a launch (`launchVM.sayUnseen`): for the launch's own VM,
   once. Not for the VM of a place: its name is written in the outside
   command (`@ current,capability/docker-no-mounts`), and the line would
