@@ -122,7 +122,7 @@ Assessed on 2026-12-18, the simplest first:
   2. Move fence's built-in macOS rules (the hard-coded block in `internal/sandbox/macos.go`: process, preferences, Mach list, IPC, IOKit, sysctls, ioctls) into profile rules ateam gives: the owner wants it ("much cleaner"), to be proposed before doing it.
   3. `capability/dev-logs` on Linux (`journalctl`, the journal's paths to check).
   4. The move of ateam's own development to `ateam chat --profile ateam-dev` (deferred by the owner).
-- Untracked, the owner's: `plans/feature_wrap_sandbox_outside_command_safely.md` (not to be committed by Claude).
+- The owner's `plans/feature_wrap_sandbox_outside_command_safely.md` is committed (2259b9a, by the owner).
 
 ## State on 2026-12-20
 
