@@ -47,6 +47,10 @@ type VMConfig struct {
 	// the profile of the command that gets the VM. A profile's vm block
 	// adds to the four.
 	Mounts, Domains, DenyDomains, DomainProfiles []string
+	// Ports are the ports of the VM reachable from this machine's
+	// localhost, and no other is: "PORT" or "HOST_PORT:GUEST_PORT"
+	// (ParseVMPort). A profile's vm block adds to them.
+	Ports []string
 	// HostFrom says where each host of Domains comes from, for a VM of a
 	// launch (LaunchVMs).
 	HostFrom map[string]string
@@ -67,8 +71,8 @@ const (
 // VM of that definition for its folder, with these mounts and hosts on
 // top of the definition's.
 type ProfileVM struct {
-	Name                                         string
-	Mounts, Domains, DenyDomains, DomainProfiles []string
+	Name                                                string
+	Mounts, Domains, DenyDomains, DomainProfiles, Ports []string
 }
 
 type hclVM struct {
@@ -85,6 +89,7 @@ type hclVM struct {
 	Domains            []string  `hcl:"domains,optional"`
 	DenyDomains        []string  `hcl:"deny_domains,optional"`
 	DomainProfiles     []string  `hcl:"domain_profiles,optional"`
+	Ports              []string  `hcl:"ports,optional"`
 
 	// No longer read: declared so that a config written before gets an
 	// error that says what to write (vmGone).
@@ -104,6 +109,7 @@ type hclProfileVM struct {
 	Domains        []string  `hcl:"domains,optional"`
 	DenyDomains    []string  `hcl:"deny_domains,optional"`
 	DomainProfiles []string  `hcl:"domain_profiles,optional"`
+	Ports          []string  `hcl:"ports,optional"`
 }
 
 var (
@@ -155,6 +161,8 @@ func (c *Config) mergeVM(h hclVM, label string) {
 			vc.DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
 		case "domain_profiles":
 			vc.DomainProfiles, value = h.DomainProfiles, renderList(h.DomainProfiles)
+		case "ports":
+			vc.Ports, value = h.Ports, renderList(h.Ports)
 		default:
 			if vc.gone == nil {
 				vc.gone = map[string]string{}
@@ -201,6 +209,8 @@ func (c *Config) mergeProfileVMs(p *ProfileConfig, blocks []hclProfileVM, label 
 				p.VMs[i].DenyDomains, value = h.DenyDomains, renderList(h.DenyDomains)
 			case "domain_profiles":
 				p.VMs[i].DomainProfiles, value = h.DomainProfiles, renderList(h.DomainProfiles)
+			case "ports":
+				p.VMs[i].Ports, value = h.Ports, renderList(h.Ports)
 			}
 			c.record(key+"."+attr, label, value, line)
 		}
@@ -222,6 +232,7 @@ func addProfileVMs(dst, src []ProfileVM) []ProfileVM {
 			Domains:        union(dst[i].Domains, v.Domains),
 			DenyDomains:    union(dst[i].DenyDomains, v.DenyDomains),
 			DomainProfiles: union(dst[i].DomainProfiles, v.DomainProfiles),
+			Ports:          union(dst[i].Ports, v.Ports),
 		}
 	}
 	return dst
@@ -245,6 +256,57 @@ var vmNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?$`)
 
 // vmImageRE is a clone_image: the name of a VM of the driver.
 var vmImageRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+
+// ParseVMPort reads a port of a VM to reach from this machine's
+// localhost: "PORT", the same on both sides, or "HOST_PORT:GUEST_PORT".
+// TCP only.
+func ParseVMPort(entry string) (host, guest int, err error) {
+	hostText, guestText, two := strings.Cut(entry, ":")
+	if !two {
+		guestText = hostText
+	}
+	number := func(text string) (int, error) {
+		n, err := strconv.Atoi(text)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != text {
+			return 0, fmt.Errorf("port %q: want \"PORT\" or \"HOST_PORT:GUEST_PORT\", each a number from 1 to 65535", entry)
+		}
+		return n, nil
+	}
+	if host, err = number(hostText); err != nil {
+		return 0, 0, err
+	}
+	if guest, err = number(guestText); err != nil {
+		return 0, 0, err
+	}
+	if host < 1024 {
+		// Lima listens on every address of this machine for such a port
+		// on macOS, and filters after: not on 127.0.0.1 alone. On Linux
+		// it cannot listen there at all without root.
+		return 0, 0, fmt.Errorf("port %q: a port of this machine under 1024 is not forwarded (it could not be held to 127.0.0.1): write another one before the VM's, \"8080:%d\"", entry, guest)
+	}
+	return host, guest, nil
+}
+
+// CheckVMPorts checks the ports of one VM: each is a port (ParseVMPort),
+// and no port of this machine or of the VM comes twice. A VM's port that
+// came twice would be reached by the first one only.
+func CheckVMPorts(entries []string) error {
+	hosts, guests := map[int]string{}, map[int]string{}
+	for _, entry := range entries {
+		host, guest, err := ParseVMPort(entry)
+		if err != nil {
+			return err
+		}
+		if before, ok := hosts[host]; ok {
+			return fmt.Errorf("ports %q and %q: the port %d of this machine is given twice", before, entry, host)
+		}
+		if before, ok := guests[guest]; ok {
+			return fmt.Errorf("ports %q and %q: the port %d of the VM is given twice", before, entry, guest)
+		}
+		hosts[host], guests[guest] = entry, entry
+	}
+	return nil
+}
 
 // ParseIdleStop reads an idle_stop: how long, whether ever (false for
 // "never" and for ""). "0" is no wait at all.
@@ -287,6 +349,9 @@ func (c *Config) validateVMs() error {
 		if _, _, err := ParseIdleStop(vc.IdleStop); err != nil {
 			return fmt.Errorf("vm %q (%s): %w", name, where("idle_stop"), err)
 		}
+		if err := CheckVMPorts(vc.Ports); err != nil {
+			return fmt.Errorf("vm %q (%s): %w", name, where("ports"), err)
+		}
 	}
 	return nil
 }
@@ -312,6 +377,9 @@ func (c *Config) validateProfileVMs(p *ProfileConfig) error {
 			if _, ok := c.Profiles[name]; !ok && name != CurrentProfile {
 				return fmt.Errorf("profile %q: vm %q: domain_profiles names an unknown profile %q%s", p.Name, v.Name, name, c.unknownProfileHint(name))
 			}
+		}
+		if err := CheckVMPorts(union(def.Ports, v.Ports)); err != nil {
+			return fmt.Errorf("profile %q: vm %q: %w", p.Name, v.Name, err)
 		}
 		if !def.ExportDockerSocket {
 			continue
@@ -350,6 +418,7 @@ func (c *Config) LaunchVMs(p *ProfileConfig) ([]VMConfig, error) {
 		def := c.VMs[v.Name]
 		def.Mounts = union(def.Mounts, v.Mounts)
 		def.DomainProfiles = union(def.DomainProfiles, v.DomainProfiles)
+		def.Ports = union(def.Ports, v.Ports)
 		def.HostFrom = map[string]string{}
 		own := def.Domains
 		def.Domains, def.DenyDomains = nil, union(def.DenyDomains, v.DenyDomains)

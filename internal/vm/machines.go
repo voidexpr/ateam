@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,9 @@ type Machines struct {
 	// waitDocker waits for a VM's Docker to answer on its socket: tests
 	// replace it.
 	waitDocker func(ctx context.Context, socket string) error
+	// readPort connects to a port of this machine's 127.0.0.1 and
+	// returns the first bytes it is sent: tests replace it.
+	readPort func(ctx context.Context, port int) (string, error)
 }
 
 // RunSpec is a VM to have running, and its network.
@@ -54,6 +58,11 @@ type RunSpec struct {
 	// says they were given: without it a VM keeps the list it had.
 	Allow, Deny []string
 	SetHosts    bool
+	// Ports are the ports of the VM published on this machine's
+	// 127.0.0.1. SetPorts says they were given: without it a VM keeps
+	// the ports it had.
+	Ports    []Port
+	SetPorts bool
 	// Open starts the VM with the driver's own network, not confined.
 	Open bool
 	// Build says the start is the one an image is built by.
@@ -80,6 +89,49 @@ func (m *Machines) DockerConfig(name string) string { return filepath.Join(m.Dir
 
 // startedFile records the host process a VM was started confined on.
 func (m *Machines) startedFile(name string) string { return filepath.Join(m.Dir(name), "started") }
+
+// portsFile records the ports of a VM published on this machine.
+func (m *Machines) portsFile(name string) string { return filepath.Join(m.Dir(name), "ports") }
+
+// Ports are the ports of a VM published on this machine, as its last
+// confined start set them. A clone has none until it is given some: they
+// are ateam's record, not part of the VM.
+func (m *Machines) Ports(name string) []Port {
+	data, err := os.ReadFile(m.portsFile(name))
+	if err != nil {
+		return nil
+	}
+	var ports []Port
+	for line := range strings.Lines(string(data)) {
+		var p Port
+		if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d:%d", &p.Host, &p.Guest); err == nil {
+			ports = append(ports, p)
+		}
+	}
+	return ports
+}
+
+func (m *Machines) writePorts(name string, ports []Port) error {
+	var b strings.Builder
+	for _, p := range ports {
+		fmt.Fprintf(&b, "%d:%d\n", p.Host, p.Guest)
+	}
+	return WritePrivate(m.portsFile(name), []byte(b.String()))
+}
+
+// portsFree refuses ports of this machine that something listens on
+// already: Lima would log that it cannot listen there, and start the VM
+// all the same.
+func portsFree(name string, ports []Port) error {
+	for _, p := range ports {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p.Host)))
+		if err != nil {
+			return fmt.Errorf("the port %d of this machine, which the VM %s publishes its port %d on, is taken (%w): the VM is not started. End what uses it, or write another port (ports = [\"OTHER:%d\"])", p.Host, name, p.Guest, err, p.Guest)
+		}
+		_ = l.Close()
+	}
+	return nil
+}
 
 // stopProxy ends the proxy of a VM, when one runs.
 func (m *Machines) stopProxy(name string) {
@@ -175,6 +227,9 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	if pid, _ := ReadPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
 		return fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
 	}
+	if had := m.Ports(inst.Name); spec.SetPorts && !slices.Equal(had, spec.Ports) {
+		return fmt.Errorf("the VM %s runs, and publishes other ports on this machine (%s) than asked (%s): ports are set at a start. ateam vm stop %s, then start it again", inst.Name, PortsText(had), PortsText(spec.Ports), inst.Name)
+	}
 	if !spec.SetHosts {
 		return nil
 	}
@@ -188,6 +243,14 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 // setup in the guest, then the check that it holds.
 func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
 	name, dir := inst.Name, m.Dir(inst.Name)
+	ports := spec.Ports
+	if !spec.SetPorts {
+		ports = m.Ports(name)
+	}
+	// Before anything is started: a VM is not left half started.
+	if err := portsFree(name, ports); err != nil {
+		return err
+	}
 	listen, err := FreeLoopbackPort()
 	if err != nil {
 		return err
@@ -200,6 +263,9 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		return err
 	}
 	_ = os.Remove(m.startedFile(name))
+	if err := m.writePorts(name, ports); err != nil {
+		return err
+	}
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
@@ -214,7 +280,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		_ = daemon.Signal(proxyPID, 15)
 		return err
 	}
-	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir, Build: spec.Build}
+	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir, Build: spec.Build, Ports: ports}
 	facts, err := m.Driver.Start(ctx, inst, &hold)
 	if err != nil {
 		return fail(err)
@@ -239,6 +305,9 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		return fail(err)
 	}
 	if err := m.selfCheck(ctx, name, transparent); err != nil {
+		return fail(err)
+	}
+	if err := m.checkPorts(ctx, name, ports); err != nil {
 		return fail(err)
 	}
 	if err := m.keepAgain(name); err != nil {
@@ -527,6 +596,95 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))
 	}
 	return nil
+}
+
+// portCheckSays is what the listener of the port check answers.
+const portCheckSays = "ateam-port-check"
+
+// portCheckScript listens for a while, in a VM, on the port it is
+// given, on every address, and answers portCheckSays.
+const portCheckScript = `command -v socat >/dev/null 2>&1 || { echo no-socat; exit 0; }
+setsid timeout 60 socat TCP-LISTEN:"$1",bind=0.0.0.0,reuseaddr,fork SYSTEM:'echo ` + portCheckSays + `' </dev/null >/dev/null 2>&1 &
+echo listening`
+
+// portCheckWait is how long a listener of a VM is given to show up on
+// this machine: Lima's agent in the guest reports a new one within 3
+// seconds. Tests shorten it.
+var portCheckWait = 6 * time.Second
+
+// checkPorts shows, for a VM that publishes ports, that a port of the VM
+// which is not listed does not answer on this machine: a listener is
+// started in the VM on such a port, given the time to be published, and
+// asked for from here.
+//
+// The listed ports are left alone: a listener of ateam's on one of them
+// would take it from the VM's own server, which starts at the same time.
+// A VM with no port to publish has the rules of before, and is not
+// checked.
+func (m *Machines) checkPorts(ctx context.Context, name string, ports []Port) error {
+	if len(ports) == 0 {
+		return nil
+	}
+	unlisted, err := unlistedPort(ports)
+	if err != nil {
+		return err
+	}
+	out, err := m.Driver.Exec(ctx, name, nil, "sudo", "sh", "-c", portCheckScript, "sh", strconv.Itoa(unlisted))
+	if err != nil {
+		return fmt.Errorf("checking the ports of the VM %s: %w. It was stopped", name, err)
+	}
+	if strings.Contains(string(out), "no-socat") {
+		// An image from before ateam installed it: its ports are not checked.
+		return nil
+	}
+	defer func() {
+		// [T]: the pattern is not on its own command line.
+		_, _ = m.Driver.Exec(context.WithoutCancel(ctx), name, nil, "sudo", "pkill", "-f", "[T]CP-LISTEN.*"+portCheckSays)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(portCheckWait):
+	}
+	read := m.readPort
+	if read == nil {
+		read = readLoopbackPort
+	}
+	if said, err := read(ctx, unlisted); err == nil && strings.Contains(said, portCheckSays) {
+		return fmt.Errorf("the VM %s is NOT held: its port %d, which no rule lists, answers on this machine. It was stopped", name, unlisted)
+	}
+	return nil
+}
+
+// unlistedPort is a port free on this machine now that ports does not
+// name, on either side.
+func unlistedPort(ports []Port) (int, error) {
+	for range 20 {
+		addr, err := FreeLoopbackPort()
+		if err != nil {
+			return 0, err
+		}
+		_, text, _ := net.SplitHostPort(addr)
+		port, _ := strconv.Atoi(text)
+		if !slices.ContainsFunc(ports, func(p Port) bool { return p.Host == port || p.Guest == port }) {
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free port of this machine to check the VM's ports with")
+}
+
+// readLoopbackPort connects to a port of this machine's 127.0.0.1 and
+// returns the first bytes it is sent within a moment, "" for none.
+func readLoopbackPort(ctx context.Context, port int) (string, error) {
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 64)
+	n, _ := conn.Read(buf)
+	return string(buf[:n]), nil
 }
 
 // transparentCheckName is a name the start check resolves in a VM, and

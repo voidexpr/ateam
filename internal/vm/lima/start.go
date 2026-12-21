@@ -31,6 +31,19 @@ const ignoreGuestPorts = `[` +
 	`{"guestIP":"0.0.0.0","guestPortRange":[1,65535],"proto":"any","ignore":true},` +
 	`{"guestIP":"::","guestPortRange":[1,65535],"proto":"any","ignore":true}]`
 
+// portRules are the Lima port-forward rules that publish ports of the
+// guest, each on this machine's 127.0.0.1. A rule's guest address is
+// Lima's default, 127.0.0.1, which also matches a server that listens on
+// every address (0.0.0.0, ::) and on ::1 (Lima's pkg/portfwd).
+func portRules(ports []vm.Port) string {
+	rules := []map[string]any{}
+	for _, p := range ports {
+		rules = append(rules, map[string]any{"guestPort": p.Guest, "hostPort": p.Host, "hostIP": "127.0.0.1", "proto": "tcp"})
+	}
+	text, _ := json.Marshal(rules)
+	return string(text)
+}
+
 // CanHold refuses a system, or a kind of VM, whose network this driver
 // does not hold.
 func (l *Driver) CanHold(inst vm.Instance) error {
@@ -68,7 +81,7 @@ func (l *Driver) confine(inst vm.Instance, hold vm.Hold) (confinement, error) {
 		return confinement{proxy: ProxyInVM, env: []string{env}}, err
 	}
 	profile := filepath.Join(hold.StateDir, "sandbox.sb")
-	err = vm.WritePrivate(profile, []byte(hostagentProfile(l.dir(inst.Name), inst.SSHLocalPort, port)))
+	err = vm.WritePrivate(profile, []byte(hostagentProfile(l.dir(inst.Name), inst.SSHLocalPort, port, hold.Ports)))
 	return confinement{proxy: net.JoinHostPort(HostInVM, portText), wrap: []string{vm.SandboxExec, "-f", profile}}, err
 }
 
@@ -107,10 +120,12 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 		// the macOS sandbox refuses both, and Lima does not start without
 		// them.
 		".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`,
-		// No port of the VM is published on this machine: Lima forwards
-		// the ports a guest listens on by itself otherwise. Its socket
-		// forwards (Docker's) stay.
-		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != null)] + `+ignoreGuestPorts+`)`,
+		// No port of the VM is published on this machine but those of the
+		// hold: Lima forwards the ports a guest listens on by itself
+		// otherwise. Its socket forwards (Docker's) stay. Lima takes the
+		// first rule that matches: the ports come before the rules that
+		// forward nothing.
+		`.portForwards = ([(.portForwards // [])[] | select(.guestSocket != null)] + `+portRules(hold.Ports)+` + `+ignoreGuestPorts+`)`,
 	); err != nil {
 		return vm.Facts{}, err
 	}

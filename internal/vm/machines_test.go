@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ateam/internal/vmproxy/proxy"
 )
@@ -501,5 +504,82 @@ func TestUpWithoutTransparentMode(t *testing.T) {
 	// The check for a tool that is told no proxy is not made.
 	if n := len(d.called("exec")); n != 5 {
 		t.Errorf("%d commands in the guest:\n%s", n, strings.Join(d.called("exec"), "\n"))
+	}
+}
+
+// A VM's ports: given to the driver with the hold, kept for the next
+// start, checked from this machine, and refused when a port is taken or
+// when they change under a VM that runs.
+func TestUpWithPorts(t *testing.T) {
+	d := newFakeDriver(t, map[string]string{"ref": "Stopped"})
+	d.guest = func(args []string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "TCP-LISTEN") {
+			return []byte("listening\n"), nil
+		}
+		return goodGuest(args)
+	}
+	m, _ := confined(t, d)
+	free, err := unlistedPort(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := []Port{{Host: free, Guest: 3000}}
+	portCheckWait = 0
+	t.Cleanup(func() { portCheckWait = 6 * time.Second })
+	var asked []int
+	m.readPort = func(_ context.Context, port int) (string, error) {
+		asked = append(asked, port)
+		return "", errors.New("connection refused")
+	}
+	spec := RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}, Ports: ports, SetPorts: true}
+	if _, err := m.Up(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.holds) != 1 || !slices.Equal(d.holds[0].Ports, ports) || !slices.Equal(m.Ports("build"), ports) {
+		t.Errorf("the hold %+v, the record %v", d.holds, m.Ports("build"))
+	}
+	// One port is asked for from this machine, which is not a listed one:
+	// a listed port is the VM's own server's.
+	if len(asked) != 1 || asked[0] == free || asked[0] == 3000 || len(d.called("exec build sudo sh -c "+portCheckScript+" sh "+strconv.Itoa(asked[0]))) != 1 {
+		t.Errorf("the port asked from this machine: %v\n%s", asked, strings.Join(d.calls, "\n"))
+	}
+	// Other ports under a VM that runs.
+	other := spec
+	other.Ports = nil
+	if _, err := m.Up(t.Context(), other); err == nil || !strings.Contains(err.Error(), "publishes other ports") {
+		t.Errorf("other ports under a running VM: %v", err)
+	}
+	// A start that names no ports keeps them.
+	if err := m.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.holds) != 2 || !slices.Equal(d.holds[1].Ports, ports) {
+		t.Errorf("the ports of a start that names none: %+v", d.holds)
+	}
+	// A port that is not listed answers: the VM is stopped.
+	if err := m.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	m.readPort = func(context.Context, int) (string, error) { return portCheckSays, nil }
+	if _, err := m.Up(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "NOT held") || d.vms["build"] != "Stopped" {
+		t.Errorf("an unlisted port that answers: %v, the VM %s", err, d.vms["build"])
+	}
+	// A port of this machine that is taken: nothing is started.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := l.Addr().(*net.TCPAddr).Port
+	starts := len(d.called("start"))
+	spec.Ports = []Port{{Host: taken, Guest: 3000}}
+	if _, err := m.Up(t.Context(), spec); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("the port %d of this machine", taken)) || len(d.called("start")) != starts {
+		t.Errorf("a taken port: %v", err)
+	}
+	if got := PortsText([]Port{{Host: 8080, Guest: 3000}, {Host: 5432, Guest: 5432}}); got != "8080:3000,5432" {
+		t.Errorf("PortsText: %s", got)
 	}
 }
