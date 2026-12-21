@@ -106,11 +106,23 @@ Assessed on 2026-12-18, the simplest first:
 |---|---|---|
 | A profile named by its block, not its file | Done 2026-12-19 (36ba572) | Every "unknown profile" error (`--profile`, `use`, `domain_profiles`) names a loaded `profiles/NAME.hcl` and the profiles it defines (`Config.unknownProfileHint`, `internal/runtime/profile_compose.go`) |
 | An outside command with further arguments | Done 2026-12-19 (464a881) | When an entry without `*` has the first words of the command line, the broker says so (`broker.List.Exact`): a shim prints it before running the real program in place, a refusal adds it. An entry stays exact by default (below) |
-| A built-in exclude closer than the user's include | Done 2026-12-20, not committed | `Filters.closedUnder` (`internal/sandboxpolicy/filters.go`): one warning per include of the user's that holds excludes of built-in profiles, with `override include PATH` (or `--read PATH` for a flag). Shown by the launch summary, `--dry-run`, `profile show` |
-| Links out of an included folder | Done 2026-12-20, not committed | `Policy.noteLinksOut` (`policy.go`): for a folder under the home the user included, the links directly in it whose target the launch does not open. One level, no walk; the system's folders left out (their links lead where the backend's own profiles open) |
-| A group `audio` in `mac_services` | Done 2026-12-20, not committed | `com.apple.audio.*`, and the built-in `capability/audio`. Under nono these services were open before (no group): closed now unless listed. With `speech` and `extensions` (2026-12-21) for `say`: `capability/speech` |
+| A built-in exclude closer than the user's include | Done 2026-12-20 (a8d31a2) | `Filters.closedUnder` (`internal/sandboxpolicy/filters.go`): one warning per include of the user's that holds excludes of built-in profiles, with `override include PATH` (or `--read PATH` for a flag). Shown by the launch summary, `--dry-run`, `profile show` |
+| Links out of an included folder | Done 2026-12-20 (a8d31a2) | `Policy.noteLinksOut` (`policy.go`): for a folder under the home the user included, the links directly in it whose target the launch does not open. One level, no walk; the system's folders left out (their links lead where the backend's own profiles open) |
+| A group `audio` in `mac_services` | Done 2026-12-21 (3a6e4d2) | `com.apple.audio.*`, and the built-in `capability/audio`. Under nono these services were open before (no group): closed now unless listed. With `speech` and `extensions` (2026-12-21) for `say`: `capability/speech` |
 | `launchctl bootstrap` | Nothing to do | Stays refused |
 | `log show` (Open, item 6) | Done 2026-12-20 (acbafbd) | `capability/dev-logs` gives `sandbox-refusals` on macOS. See below |
+
+## State on 2026-12-21 (latest)
+
+- Committed since 2026-12-20: a8d31a2 (the two launch notes: built-in exclude under an include, links out of an included folder), 3a6e4d2 (groups `audio`, `speech`, `extensions`, `preferences`; `capability/audio`, `capability/speech`; profile attribute `mac_system_info`; fence fork 30c80d5). fence fork (`~/SyncDatabox/projects/fence`, branch `fork`, pushed by the owner): 99d1124 `macos.systemInfo`, 30c80d5 a `mach.lookup` entry also allows the XPC service of that name.
+- Checked: `say` heard under ateam-fence with `capability/speech` and the released fence; `make run-ci`, `make test-cli`, `make test-sandbox-docker`, `make test-sandbox` (33 ok; `nono chrome` fails, not judged: Chrome cannot bind its socket under nono) and `make test-sandbox-live` pass.
+- Claude Code's sandbox (the owner's `claude-sandbox.sh`) now lets the sandbox targets out: `make test-sandbox`, `test-sandbox-live`, `test-probe`, `test-docker`, `test-vm` run from an agent session when the Bash command is exactly the target (no `cd` prefix, no redirect, no `&&`), `enableWeakerNetworkIsolation` lets Go reach TLS (`make vuln`, `go install`). The "cannot run from an agent's sandbox" notes above describe the state before.
+- Open, in order of value:
+  1. `sandbox-refusals` is too noisy (thousands of lines of other sandboxes): keep the refusals of the caller's own process tree (the broker knows the launch's processes); and an `allow`-report mode for debugging, since several refusals are not logged at all (see `capability/speech` below).
+  2. Move fence's built-in macOS rules (the hard-coded block in `internal/sandbox/macos.go`: process, preferences, Mach list, IPC, IOKit, sysctls, ioctls) into profile rules ateam gives: the owner wants it ("much cleaner"), to be proposed before doing it.
+  3. `capability/dev-logs` on Linux (`journalctl`, the journal's paths to check).
+  4. The move of ateam's own development to `ateam chat --profile ateam-dev` (deferred by the owner).
+- Untracked, the owner's: `plans/feature_wrap_sandbox_outside_command_safely.md` (not to be committed by Claude).
 
 ## State on 2026-12-20
 
