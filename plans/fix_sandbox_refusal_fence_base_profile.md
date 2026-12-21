@@ -1,7 +1,8 @@
 # Sandbox refusals of one launch, and fence's base profile as ateam rules
 
 Written 2026-12-21. Two items, both across fence (the owner's fork,
-`~/SyncDatabox/projects/fence`, branch `fork`) and ateam. Nothing is built.
+`~/SyncDatabox/projects/fence`, branch `fork`) and ateam. Item 1, steps 1
+to 3: built, not shipped (see "State" below). The rest: not started.
 They come from the `say` work recorded in
 `plans/fix_ateam_chat_for_ateam_tests.md` ("State on 2026-12-21").
 
@@ -32,12 +33,104 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   (`internal/sandbox/monitor.go`).
 - The suffix is not public: `pkg/fence` does not give it.
 
+### State (2026-12-21): steps 1 to 3 built, waiting for the fence push
+
+- **fence**, branch `fork`, commit `1b8753d`, not pushed:
+  `fence.SessionSuffix()` and `fence.SetSessionSuffix(suffix)`, tests,
+  `docs/library.md`.
+- **ateam**, on the work branch, not merged. It calls the two functions, so
+  it does not build with the committed `go.mod`: finish with "Shipping a
+  fence change" below.
+- Step 1 grew a setter. The profile is not written by the ateam that
+  resolves the entry: see "Found" below.
+- Step 2: `{{SANDBOX_REFUSAL_TAG}}`, and `{{SANDBOX_REFUSALS_PREDICATE}}`
+  for step 3.
+- Step 3: the entry is `log show --last 5m --style compact --predicate
+  '{{SANDBOX_REFUSALS_PREDICATE}}'`.
+- Ran, with a scratch modfile on the fork's folder: `make test-race` (all
+  pass but `TestNativeStamps`, which compares the fence version of the
+  build with `go.mod` and fails on any local replace), `fmt-check`,
+  `check-docs`, `lint`, `deadcode`, `vuln`, `check-tidy` (the last four in
+  a scratch copy of the tree with the replace in its `go.mod`). `ateam
+  fence-exec --refusal-tag 'bad tag'` is refused; with a good tag it
+  reaches `sandbox-exec` (which cannot nest in the session's sandbox).
+- **Not verified, for the owner after the push** (`log show` does not run
+  in an agent's sandbox, and `make test-sandbox` uses the committed
+  `go.mod`):
+  - `make test-sandbox`, `make test-sandbox-live`.
+  - The tag ends a real refusal's line, and the filter holds:
+    `ateam run --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'cat ~/.ssh/config; ls ~/Documents; sandbox-refusals'`
+    prints the refusals of `cat` and `ls` and none of another program.
+    `ateam run --dry-run --profile sandbox/ateam-fence/project,capability/dev-logs -- true`
+    shows the tag (`--refusal-tag _xxxxxxxxx_SBX`) and the entry's
+    predicate.
+  - Every kind of operation: the same with a refused Mach lookup and a
+    refused sysctl in the command, then
+    `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "_SBX"'`
+    in a plain terminal: each line must end with the tag.
+  - Under nono the entry prints every sandbox's refusals, as before.
+
+### Found (2026-12-21)
+
+- **Which process writes the profile.** ateam writes fence's JSON
+  configuration; the Seatbelt profile, with the tag, is written by fence
+  inside `ateam fence-exec`, a child process, one per sandboxed command
+  (`runFenceExec`, `cmd/sandbox_fence.go`). fence's suffix is random per
+  process, so each child had its own, which nobody else knew.
+
+  | Launch | Resolves `outside_commands`, runs the broker | Starts `ateam fence-exec` |
+  |---|---|---|
+  | `chat`, `run`, `shell` | the `ateam` typed (`planLaunch`) | the same process (`runGuarded`) |
+  | an outside command's own place (`@ PROFILE`, `@ current`) | the same `ateam` (its broker) | the broker, per command (`preparePlaces`, `sandboxPrefix`) |
+  | an unattended runner | the runner's `ateam` (`buildSandboxContainerFrom`) | the runner, per run (`SandboxContainer`) |
+
+- So the broker and the variables are always in one process, the profile
+  never. Fix: that process takes its own `fence.SessionSuffix()` as the
+  launch's tag and hands it to every `ateam fence-exec` it starts
+  (`--refusal-tag`, `FenceStart.RefusalTag`), which calls
+  `fence.SetSessionSuffix` before it wraps the command. Hence the setter
+  in fence. It accepts letters, digits and `_` only: the suffix lands in a
+  Seatbelt string and in a log predicate.
+- One tag per ateam process, as the spec expected: a launch's command and
+  its outside commands with a sandbox of their own share it; the runs of
+  one unattended runner share it (the runner's entry is resolved once,
+  before any run). A place under nono, in Docker or in a VM is not tagged.
+- An unattended run resolves a profile's `env` when each run starts, with
+  the runner's values: `AgentExecutor.SandboxRefusalTag` carries the tag
+  there, so the variable is the same in `env` and in `outside_commands`.
+- **How the entry differs by backend.** Profiles have `os` and nothing
+  for the backend. Taken: a second variable that holds the whole
+  predicate, `sender == "Sandbox" AND eventMessage ENDSWITH "<tag>"` with
+  a tag, `sender == "Sandbox"` without (nono, and anywhere the tag is
+  empty). One entry, no new profile mechanism, never `ENDSWITH ""`
+  (`TemplateVars.SandboxRefusalsPredicate`, tested). Not taken:
+  - `eventMessage LIKE "*{{SANDBOX_REFUSAL_TAG}}"`: one variable, and an
+    empty tag gives `LIKE "*"`, every line. Relies on `log`'s `LIKE`,
+    which could not be run here, and on an empty value opening the filter.
+  - A profile attribute for the backend (`backend = "ateam-fence"`, as
+    `os`): two child profiles. A new mechanism; `os` was said to be the
+    first of such conditions.
+  - An entry dropped when one of its variables is empty: a new rule of
+    outside commands, and two entries of one name.
+- The variables have no dotted form (`{{sandbox.refusal_tag}}`): the
+  dotted namespaces are also the prompt engine's (`internal/root`), where
+  a new one needs its own entry. To add if prompts should use them.
+- `ateam profile export` prints its `ateam fence-exec` command with the
+  tag of the exporting process, and `--dry-run` with its own: harmless (a
+  tag only marks log lines), not removed.
+- **Not checked**: the tag at the end of a real refusal for each kind of
+  operation (fence's monitor relies on it; commands above); whether
+  `(with report)` lines can carry the tag (step 4); nono's refusals (nono
+  writes its own Seatbelt profile, ateam gives it no message: left
+  unfiltered, as decided).
+
 ### Steps
 
 1. **fence**: `pkg/fence` gives the session suffix. Small, with a test.
+   Done, with a setter (see "Found").
 2. **ateam**: a launch variable for it, usable in `outside_commands` like any
-   `{{VAR}}` (they are resolved at the launch).
-3. **ateam**: the entry of `capability/dev-logs/macos` filters on it.
+   `{{VAR}}` (they are resolved at the launch). Done.
+3. **ateam**: the entry of `capability/dev-logs/macos` filters on it. Done.
 4. **Report mode** (after 1 to 3): a way to log what was allowed, to find
    the refusals that are never logged.
    - fence: an option that adds `(with report)` to its allow rules with a
@@ -63,10 +156,14 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   today's unfiltered line; the filter is for ateam-fence alone. How the
   entry differs by backend is left to the build (an empty variable would
   make `ENDSWITH ""` match every line).
-- **The variable's name** (`{{SANDBOX_TAG}}` is a placeholder).
+- **The variable's name**: `{{SANDBOX_REFUSAL_TAG}}` and
+  `{{SANDBOX_REFUSALS_PREDICATE}}`, chosen at the build, for the owner to
+  confirm.
 - **A longer window** than five minutes, as an argument or a second entry.
   An exact entry takes no argument today on purpose: a second `--predicate`
-  would open the whole log.
+  would open the whole log. Not built; a user's own entry with
+  `{{SANDBOX_REFUSALS_PREDICATE}}` does it (OUTSIDE_COMMANDS.md, "Sandbox
+  refusals").
 
 ### Limits
 
