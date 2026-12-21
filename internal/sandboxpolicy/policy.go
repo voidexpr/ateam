@@ -604,6 +604,7 @@ func Build(in Input) (*Policy, error) {
 		}
 	}
 	p.addLinks(in.GOOS)
+	p.noteLinksOut(in.Filters)
 	if in.Environ != nil {
 		p.closeMultiplexers(in.Environ)
 	}
@@ -1152,6 +1153,44 @@ func (p *Policy) addLinks(goos string) {
 				break
 			}
 			p.Links = append(p.Links, Rule{Path: link, Source: g.Source, Given: g.Given, Reason: "a link on the way to " + g.Given})
+		}
+	}
+}
+
+// noteLinksOut notes, for each folder under the home that the user
+// included (not one of a built-in profile, nor a wildcard match), the
+// symbolic links directly in it whose target the command cannot read: they
+// are listed with the folder and read as missing, with nothing to say why.
+// One level only: an included folder is not walked. One line per folder.
+// The system's folders are left out: what they link to, the profiles that
+// describe the backend open.
+func (p *Policy) noteLinksOut(f Filters) {
+	const maxEntries = 2000
+	for _, g := range slices.Concat(p.Read, p.Write) {
+		if g.Own || g.Expanded || f.Profiles[g.Source].Builtin || !Within(g.Path, p.Home) {
+			continue
+		}
+		entries, err := os.ReadDir(g.Path)
+		if err != nil || len(entries) > maxEntries {
+			continue
+		}
+		var out []string
+		for _, e := range entries {
+			if e.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			link := filepath.Join(g.Path, e.Name())
+			target, err := filepath.EvalSymlinks(link)
+			if err != nil || p.Readable(target) {
+				continue
+			}
+			if text := e.Name() + " -> " + homeShort(target, p.Home); !slices.Contains(out, text) {
+				out = append(out, text)
+			}
+		}
+		if len(out) > 0 {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("%s (%s) holds %s to a path this launch does not open, which read as missing: %s; include the path it leads to if it is meant",
+				homeShort(g.Path, p.Home), g.Source, countOf(len(out), "link"), firstOf(out)))
 		}
 	}
 }

@@ -967,6 +967,8 @@ A path starts with one of three anchors:
 
 - A rule covers the path and everything below it. `{a,b}` names several paths on one line: `~/.config/{gh,gcloud}`.
 - The closest rule decides: with `exclude ~/.ssh` and `include ~/.ssh/config`, the file is readable and the rest of the folder is not. A path no rule covers gets what the sandbox gives on its own.
+  - So an include of yours does not open what a built-in profile excludes below it: with `include ~/Library/Application Support/Sublime Text`, `.../Sublime Text/Local` stays closed (`sandbox/private-files`). The launch summary, `--dry-run` and `ateam profile show` say so, one line per include, with the line that opens such a path (`override include PATH` in that filter, or `--read PATH`).
+  - A symbolic link in a folder you include, under your home, that leads to a path the launch does not open is listed and reads as missing. The launch says so too, one line per folder: the links directly in it, not those deeper down.
 - An include and an exclude on one path are an error (`contradiction`), wherever the two are written. A longer path, or an `override` line, adjusts what another profile does.
 - An exclude of `write_filter` leaves reading as it is. Inside a writable folder the path is read-only: it cannot be written, renamed or removed.
 - A path that the read filter excludes and the write filter includes, on exactly the same path, is an error. A longer write include inside a read exclude needs nothing: it is a carve-out.

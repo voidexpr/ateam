@@ -852,6 +852,55 @@ func (s *side) overridesNothing() map[ruleKey]filterrules.Problem {
 }
 
 // countOf writes a number of things: "1 link", "3 links", "2 matches".
+// closedUnder notes, for each include the user wrote (not one of a
+// built-in profile), the paths under it that a built-in profile excludes.
+// The nearest rule decides, so they stay closed, which the include does
+// not say: `ls` then fails on one entry with "Operation not permitted".
+// One line per include, with the line that opens such a path. An exclude
+// of the read filter closes writing too; one of the write filter does not
+// close reading.
+func (f Filters) closedUnder(read, write []FilterRule, home string) []string {
+	builtin := func(r FilterRule) bool { return f.Profiles[r.Source].Builtin }
+	var notes []string
+	for _, side := range []struct {
+		name, flag string
+		includes   []FilterRule
+		excludes   []FilterRule
+	}{{"read filter", "--read", read, read}, {"write filter", "--write", write, slices.Concat(read, write)}} {
+		for _, in := range side.includes {
+			if !in.Include || in.Expanded || in.Backend || in.Inert || builtin(in) {
+				continue
+			}
+			var closed []string
+			for _, ex := range side.excludes {
+				if ex.Include || ex.Backend || !builtin(ex) || ex.Path == in.Path || !Within(ex.Path, in.Path) {
+					continue
+				}
+				if text := homeShort(ex.Path, home) + " (" + ex.Source + ")"; !slices.Contains(closed, text) {
+					closed = append(closed, text)
+				}
+			}
+			if len(closed) > 0 {
+				open := "write `override include PATH` in that " + side.name
+				if in.Flag {
+					open = "add " + side.flag + " PATH"
+				}
+				notes = append(notes, fmt.Sprintf("%s (%s) holds %s that a built-in profile excludes, and they stay closed: %s; to open one, %s",
+					in.Written, in.Where, countOf(len(closed), "path"), firstOf(closed), open))
+			}
+		}
+	}
+	return notes
+}
+
+// homeShort writes a path under home as ~/...
+func homeShort(path, home string) string {
+	if home != "" && Within(path, home) {
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
 func countOf(n int, what string) string {
 	switch {
 	case n == 1:
@@ -1036,6 +1085,7 @@ func (f Filters) Resolve(l Launch, root, home string) (*ResolvedFilters, error) 
 		}
 	}
 	out.Replaced = slices.Concat(read.replaced, write.replaced, out.Replaced)
+	out.Warnings = append(out.Warnings, f.closedUnder(read.rules, write.rules, home)...)
 
 	// An override line that replaced nothing is a warning. One of a write
 	// filter counts in both filters: it warns when it replaced nothing in

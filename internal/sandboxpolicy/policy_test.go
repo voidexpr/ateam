@@ -641,3 +641,56 @@ func TestAccess(t *testing.T) {
 		}
 	}
 }
+
+// An include the user wrote over a path a built-in profile excludes: the
+// exclude, nearer, still closes the path, and the launch says so with the
+// line that opens it. An override of that path says nothing more.
+func TestIncludeOverABuiltinExclude(t *testing.T) {
+	in := testInput(t)
+	in.closed = true
+	app := filepath.Join(in.Home, "Library", "Sublime")
+	in.Read = []string{app}
+	in.Filters.Profiles = map[string]ProfileFilters{"builtin/private": {Read: "exclude " + filepath.Join(app, "Local"), Builtin: true}}
+	in.Profiles = []string{"builtin/private"}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "holds 1 path that a built-in profile excludes, and they stay closed: ~/Library/Sublime/Local (builtin/private); to open one, write `override include PATH` in that read filter"
+	if !slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.HasPrefix(w, "include "+app+" (") && strings.Contains(w, want) }) {
+		t.Errorf("warnings: %q", p.Warnings)
+	}
+	in.Extra = []LaunchRule{flag(LaunchRead, filepath.Join(app, "Local"))}
+	if p, err = in.build(); err != nil || slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, "built-in profile excludes") }) {
+		t.Errorf("with the override: %q, %v", p.Warnings, err)
+	}
+}
+
+// A link in a folder the user included, to a path the launch does not
+// open, reads as missing: the launch names it. One to a path it opens does
+// not draw a note.
+func TestLinkOutOfAnIncludedFolder(t *testing.T) {
+	in := testInput(t)
+	in.closed = true
+	app := filepath.Join(in.Home, "Sublime")
+	elsewhere := filepath.Join(in.Home, "Dropbox", "Packages")
+	for _, dir := range []string{filepath.Join(app, "User"), elsewhere} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"Packages": elsewhere, "Mine": filepath.Join(app, "User")} {
+		if err := os.Symlink(target, filepath.Join(app, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in.Read = []string{app}
+	p, err := in.build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "~/Sublime (mine) holds 1 link to a path this launch does not open, which read as missing: Packages -> ~/Dropbox/Packages; include the path it leads to if it is meant"
+	if !slices.Contains(p.Warnings, want) {
+		t.Errorf("warnings: %q", p.Warnings)
+	}
+}
