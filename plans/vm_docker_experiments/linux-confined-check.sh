@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step 5 of plans/feature_vm_lima_build_spec.md, run for real on Linux:
+# Step 5 of the first VM build (its spec is in git history), run for real on Linux:
 # `ateam vm up` starts a VM whose network QEMU holds to its proxy, then
 # `make test-docker` runs through that VM's Docker.
 #

@@ -8,9 +8,9 @@ VMs, HTTP and SOCKS on one port), with sections 11 and 12 for how it
 came to be. Section 2 is the first state, with two proxies, kept for the
 reasons. What is left to build: section 10 (ssh).
 
-Related: `plans/feature_vm_followups.md` (state of the VM work, open
-issues, other ideas), `plans/feature_vm_lima_build_spec.md` (what was
-built, with every real run).
+Related: `plans/feature_vm_remaining_work.md` (state of the VM work, what is left, the
+decisions that hold). The record of what was built, with every real run,
+is in the plans it replaced (git history).
 
 ## 1. Words
 
@@ -224,8 +224,8 @@ proxy and that path needs no password:
    `docker {}` and `vm {}` blocks. Until then every proxy of a launch is
    seeded with the profile's `domains`.
 2. **SOCKS: given up for now** (owner, 2026-12-10). **Reversed on
-   2026-12-11: ateam's proxy gets SOCKS** (`plans/feature_vm_followups.md`,
-   section 4, row 4 and R3.7). Built 2026-12-15 (section 13). What follows is the first
+   2026-12-11: ateam's proxy gets SOCKS** (the critical review of that day,
+   in git history). Built 2026-12-15 (section 13). What follows is the first
    decision. ateam's proxy is
    an HTTP proxy; the command gets no SOCKS proxy once ateam's takes
    over from fence's. What this costs: traffic that is not HTTP, from a

@@ -1,6 +1,6 @@
 // Package vm is the Linux VM ateam gives a project beside a launch: its
 // network proxy, and later its image, its clone and its confinement
-// (plans/feature_vm_lima_build_spec.md).
+// (plans/feature_vm_remaining_work.md).
 package vm
 
 import (

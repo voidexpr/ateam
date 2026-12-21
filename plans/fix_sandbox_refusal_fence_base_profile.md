@@ -59,13 +59,10 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
 
 ### To decide
 
-- **The entry under nono.** An empty variable would make
-  `ENDSWITH ""` match every line. Options:
-  - a variable that holds the whole predicate, with today's unfiltered one
-    under nono;
-  - a small hidden ateam command behind the entry, which builds the predicate
-    for the backend of the launch;
-  - the entry is for ateam-fence alone, and nono keeps today's line.
+- **The entry under nono: decided (owner, 2026-12-21).** nono keeps
+  today's unfiltered line; the filter is for ateam-fence alone. How the
+  entry differs by backend is left to the build (an empty variable would
+  make `ENDSWITH ""` match every line).
 - **The variable's name** (`{{SANDBOX_TAG}}` is a placeholder).
 - **A longer window** than five minutes, as an argument or a second entry.
   An exact entry takes no argument today on purpose: a second `--predicate`

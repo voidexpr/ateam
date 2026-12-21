@@ -126,7 +126,7 @@ Whatever is open, what cannot be read cannot leave.
   The VM has no keychain, no home, no login of the user's.
 - Prefer `sandbox/BACKEND/project` (closed home) to `open`.
 - Keep credentials out of both: a secret put in by the proxy, for one host,
-  that the command never sees (later work, `feature_vm_followups.md`).
+  that the command never sees (later work, `feature_vm_remaining_work.md`).
 
 ### 4. See it
 

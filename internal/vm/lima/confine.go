@@ -16,7 +16,7 @@ import (
 //
 // It limits the network only. A host process taken over from the guest
 // still reads and writes the user's files: tightening it is a later step
-// (plans/feature_vm_lima_build_spec.md).
+// (plans/feature_vm_remaining_work.md, phase 4).
 var hostagentTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb": vm.SeatbeltString}).Parse(`(version 1)
 (allow default)
 (deny network-outbound)

@@ -18,7 +18,7 @@ Still to do: the names. Messages a user reads say "ateam proxy". Inside
 the code "devvm" remains in comments, in reserved host names
 (`devvm.proxy`, `transparent.devvm.proxy`, also in `guest/transparent.sh`)
 and in test data. A later cleanup renames them to plain "proxy"
-(`plans/feature_vm_impl_plan.md`).
+(`plans/feature_vm_remaining_work.md`, phase 4).
 
 ## What is here
 

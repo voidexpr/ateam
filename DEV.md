@@ -383,7 +383,7 @@ Rules: a sandbox feature is written once, in what attended and unattended launch
 
 ## VMs: where the pieces are
 
-A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `export_docker_socket` its Docker ([`ateam vm`](COMMANDS.md#ateam-vm)). The decisions and the record of each real run are in `plans/feature_vm_lima_build_spec.md`.
+A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `export_docker_socket` its Docker ([`ateam vm`](COMMANDS.md#ateam-vm)). The state of the work, what is left and the decisions that hold are in `plans/feature_vm_remaining_work.md`; the record of each real run is in the plans it replaced (git history, at e0f9102).
 
 | What | Where |
 |---|---|

@@ -1,0 +1,405 @@
+# VMs: the work that is left, with planify as the first user
+
+Written 2026-12-21, at e0f9102. One file for the state of the VM work and
+what is left of it. Nothing below is built unless section 1 says so.
+
+- **It replaces** five plans, removed from the tree on 2026-12-21:
+  `feature_vm_followups.md`, `feature_vm_impl_plan.md`,
+  `feature_vm_critic.md`, `feature_vm_lima_build_spec.md`,
+  `feature_vm_limactl_spec.md`. They held the build log with each real run
+  and the discussions. What they left open, and the decisions that hold,
+  are carried here. To read one: `git show e0f9102:plans/NAME`.
+- **Kept**: `feature_vm_docker_capability.md`, the investigation before the
+  build (why Lima, the tools compared, how DevVM handles ssh).
+- **What is built is described in the docs**, not here: CONFIG.md "VMs",
+  COMMANDS.md "`ateam vm`", ISOLATION.md "What a VM sees of this machine",
+  `VM_DOCKER_PROXY_DESIGN.md`, DEV.md "VMs: where the pieces are".
+- **Plans of their own, not replaced**: `feature_egress_escape_hatches.md`,
+  `feature_sandbox_tests_random_port.md`,
+  `feature_outside_command_from_vm_and_identity_approaches.md`,
+  `agent-vm-shortlist.md` (the survey of VM tools),
+  `vm_docker_experiments/` (the scripts of the experiments).
+- **planify's requests** (2026-12-21), carried here:
+  `~/projects/planify/plans/ateam_vm_feature_requests.md` and
+  `ateam_vm_port_mapping_spec.md`.
+
+## 1. Where it stands
+
+Built, and run for real on macOS and on Linux:
+
+- A `vm` block: `create_template` or `clone_image`, `build_domains`,
+  `idle_stop`, `export_docker_socket`, `mounts`, `domains`, `deny_domains`,
+  `domain_profiles`. A profile's `vm "NAME" {}` block. `capability/docker`.
+- A VM's network held to its proxy by a rule on this machine, checked at
+  each start. Transparent mode in the VM.
+- One proxy for a sandbox and a VM, HTTP and SOCKS5 on one port.
+- `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up` and
+  `ateam-vm-exec` from a session; the skill file that tells the agent.
+- `make test-vm`.
+
+Built, and not run for real (state of 2026-12-16):
+
+- `clone_image`, `ateam vm rebuild`, `ateam vm prune` beyond `--dry-run`.
+  planify uses `clone_image` since 2026-12-21: its first real use.
+- Changed mounts applied to a VM that exists.
+- Whether Codex reads the skill in `.agents/skills`.
+
+Limits that matter below:
+
+- No port of a guest is published on this machine.
+- `ateam-vm-exec` passes no input.
+- One VM a launch.
+- A VM is shared by the launches of a folder; its hosts are those of the
+  last launch that started or used it.
+- Transparent mode carries HTTP and TLS, on 34 ports at most. Not ssh, a
+  database's own protocol, UDP.
+
+## 2. The goal now
+
+planify moves its development environment into one VM: Postgres, the app
+server, the tests and Playwright. The agent stays outside, in the sandbox,
+and reaches the VM with `ateam-vm-exec`.
+
+- This is the step the owner set after the VM build (2026-12-11): a profile
+  for each of the owner's projects, tested until it is solid, with
+  Playwright. planify is the first; minimon (Docker builds) was the trial
+  before.
+- It is the first use of a VM as a whole machine, not as Docker alone.
+
+Done when, in planify:
+
+- start, test and end-to-end targets run through `ateam-vm-exec` from a
+  sandboxed session, day after day, across a stop of the VM and a sleep of
+  the machine;
+- the owner's browser reaches the app in the VM through a listed port;
+- a second checkout gets a VM of its own, made from the first one's, on
+  its own port;
+- day-to-day work needs nothing typed by hand in a plain terminal;
+- each workaround of planify's request file is gone, or written in the
+  docs as the way.
+
+Works today, checked by planify (2026-12-21): `vm` blocks, `clone_image`,
+`mounts = ["./:w"]`, `domains`; `ateam-vm-exec make TARGET`; a process put
+in the background with its output redirected survives the end of
+`ateam-vm-exec`; `/etc/environment` applies to every command.
+
+## 3. The work, in order
+
+### Phase 1: what blocks planify
+
+#### 1.1 Port mapping
+
+A server that listens in a VM is reachable from this machine's
+`localhost`, for the ports the configuration lists and no other.
+
+Configuration:
+
+```hcl
+vm "planify" {
+  ports = ["39496", "8080:3000"]
+}
+```
+
+- An entry: `"PORT"` (the same on both sides) or `"HOST_PORT:GUEST_PORT"`.
+  TCP only.
+- On the `vm` definition and on a profile's `vm "NAME" {}` block. The
+  profile's list adds to the definition's, like `mounts`.
+- This machine's side always binds `127.0.0.1`. No option for another
+  address.
+- In the VM, a listener on `127.0.0.1` or on `0.0.0.0` both match.
+- By hand: `ateam vm up NAME --port PORT[:GUEST_PORT]`, repeatable, kept
+  with the VM like `--mount`.
+
+Behaviour:
+
+- No `ports`: nothing is forwarded, as today.
+- The list changed on a VM that exists: as for mounts. Stop, apply, start;
+  refused while another launch uses the VM.
+- A port of this machine already taken: the start fails and names the
+  port. The VM is not left half started.
+- The start check gains: a port of the guest that is not listed does not
+  answer on this machine.
+- A sandboxed session reaches a forwarded port only with `localhost:PORT`
+  in its `domains`. No new rule.
+- `ateam vm ls`, `--dry-run`, `ateam profile show` and the `ateam-vm`
+  skill show the ports.
+- A clone does not start with the ports of its source, only with those its
+  own configuration lists.
+
+In ateam's code:
+
+- `internal/vm/lima/start.go`: the `portForwards` expression keeps the
+  socket forwards and adds `ignoreGuestPorts`. A rule per entry goes before
+  those: Lima takes the first rule that matches.
+- `internal/vm/lima/confine.go` (macOS): the profile of Lima's host process
+  denies every bind but the ssh port and the sockets of the VM's folder. A
+  bind of `localhost:HOST_PORT` per entry.
+- `internal/runtime/vm.go`: the attribute and its checks (a number from 1
+  to 65535, no port of this machine twice, a port under 1024 refused with
+  its reason).
+- `make test-vm`: a listed port reaches a listener bound to `127.0.0.1`
+  and one bound to `0.0.0.0`; an unlisted one is refused; two different
+  numbers; a changed list; a taken port; a clone.
+
+To trace before building:
+
+- How Lima carries a forwarded connection on macOS: through its ssh
+  connection or its guest agent's socket. The profile allows both today.
+  Whether the bind is the only thing to open.
+- On Linux nothing is sandboxed on this machine's side, and QEMU's
+  `restrict=on` does not cut Lima's ssh connection. To run.
+- Whether one Lima rule covers both listener addresses, or two are needed.
+
+Accepted by the owner (2026-12-21), for a VM that publishes ports:
+
+- Until now nothing of a guest was published on this machine, on purpose
+  (2026-12-11: nothing ateam starts may be a local service that sandboxes
+  could reach each other through). A forwarded port is such a service.
+- Who reaches it: any process of the user. A launch under ateam-fence only
+  with `localhost:PORT` in its `domains`. A launch under nono with any host
+  in its `domains`, since nono opens all of localhost then. Another VM:
+  never.
+- Nothing of ateam's stands in front of it: the app's own login is the
+  only one.
+
+Not in the first version: UDP, ranges, another bind address, the other
+direction (the VM reaching this machine's localhost).
+
+Open:
+
+- **Two checkouts of one project need two ports**, and a number written in
+  the project's profile is the same for both. planify keeps its port in
+  the checkout's `.env`. Options: a profile file per checkout; a port read
+  from a file of the working folder; an entry that takes any free port and
+  tells the launch which. To settle with 2.1, which makes the second
+  checkout real.
+
+#### 1.2 File watchers through a mount
+
+planify wants `node --watch` and vite, in the VM, to see edits made on the
+Mac. Lima has `mountInotify: true` for it, written in `create_template`.
+
+- ateam gives a clone its mounts itself (`--mount-only`), and edits them
+  when they change. Not checked: whether `mountInotify` is still in the
+  clone's configuration after both.
+- To run: a watcher in the VM, an edit on this machine, on macOS and on
+  Linux (the shared folder is not served the same way on the two).
+- If the setting is lost: ateam keeps it when it writes the mounts.
+
+#### 1.3 Three lines of docs
+
+- CONFIG.md: in `create_template`, HCL reads `${VAR}` as its own. A shell
+  script there writes `$${VAR}`.
+- The `ateam-vm` skill: a VM that was started again has lost its
+  background processes.
+- COMMANDS.md and the skill: what to expect of the VM's clock after a
+  sleep of the machine, until 2.3 is done.
+
+### Phase 2: day-to-day use
+
+#### 2.1 This folder's VM made from another VM
+
+- Today `ateam vm up NAME --from VM` makes a VM literally named `NAME`.
+  Typed with a block's name, it does not make this folder's VM of that
+  block.
+- Wanted: a second checkout starts from the first checkout's working VM,
+  with its installed dependencies and its database.
+- The workaround, cloning the working VM as the stopped VM `clone_image`
+  names, replaces the base of every later checkout.
+
+Proposed:
+
+- `ateam vm up BLOCK --from VM`, where `BLOCK` is a `vm` block of this
+  folder's configuration and the folder has no VM of it yet: this folder's
+  VM of the block is made as a clone of `VM`.
+- Its mounts, hosts and ports are those the configuration writes for the
+  block, never the source's. `--mount` and `--domain` are refused with it.
+- ateam records that the VM was made from `VM` on purpose, so that a
+  launch does not say at each start that it is from another image than its
+  block's.
+
+To decide:
+
+- This changes what `up docker --from X` means today (a VM named
+  `docker`). A block's name already means "this folder's VM of that block"
+  in every other `ateam vm` command, so the change is the consistent one.
+  The other way is a flag of its own.
+- `--from` wants a stopped VM. The first checkout's VM runs: refuse and
+  say to stop it, or stop it and start it again.
+
+#### 2.2 VM management from a session
+
+Two things, not to mix (owner, 2026-12-21):
+
+- **Running commands in the VM**: built. `ateam-vm-exec make test1 test2`
+  is "ssh VM command": it runs in the launch's VM, in the working folder
+  when it is mounted, and returns the output and the exit code. Under it
+  is `limactl shell`, which is ssh. The agent needs no VM name.
+- **The VM's life cycle** (stop, clone, remove, list): by hand in a
+  terminal today. This section.
+
+Background: a brokered `limactl` with a filter on its arguments
+(2026-12-11) was set aside. Decided 2026-12-14: ateam does not handle
+`limactl`; it gives the agent one VM, `ateam-vm-exec` and `ateam-vm-up`.
+
+**Services that keep running** (a database, a dev server). Options, the
+first two with nothing to build:
+
+- A process put in the background with its output redirected survives
+  the end of `ateam-vm-exec` (checked by planify). It is lost at a restart
+  of the VM, and nothing starts it again.
+- A systemd unit in the VM (`sudo systemctl enable --now NAME`, or
+  `systemd-run --unit NAME CMD` for one made on the spot): it has logs
+  (`journalctl -u NAME`), a status, a stop, and comes back at a restart
+  of the VM. Recommended for Postgres and the app server; the unit files
+  go in the image's provision script.
+- To build only if those fall short: nothing known yet. The `ateam-vm`
+  skill gets a paragraph on the two ways.
+
+Proposed, first: two more outside commands that ateam adds to a launch
+with a VM, for that launch's VM alone.
+
+- `ateam-vm-stop`: with `ateam-vm-up`, a restart.
+- `ateam-vm-ls`: the launch's VM, its state, its ports.
+
+To decide (owner): a clone and a removal from a session.
+
+- A removal destroys a disk: the folder's database and what was installed.
+- A clone under a name is a new VM. It must get the mounts and hosts of
+  the launch's block and no other, and something has to remove it later.
+- What is it for in planify? If it is "try something and go back", a pair
+  of verbs for that (keep a copy of the launch's VM, put it back) says it
+  better than a free clone and a free removal, and is easier to bound.
+
+#### 2.3 The clock and the services after a sleep
+
+- Seen 2026-12-21: the Mac idled during a long test, the VM froze, and on
+  resume chrony logged "Forward time jump". The tests timed out.
+- A VM has no time server: its network is its proxy's port, and UDP is
+  closed. So chrony corrects nothing by itself.
+
+To find out first:
+
+- What stepped the clock in that run. Lima's guest agent is the likely
+  one. To confirm in Lima's source.
+- Whether the tests failed on the jump or on the freeze. A freeze in the
+  middle of a test cannot be hidden from it.
+
+Proposed, after that:
+
+- `ateam-vm-up`, and a launch that finds its VM running, compare the
+  guest's clock with this machine's and set it when they differ.
+- The docs say what a sleep does to a VM (1.3).
+- To decide: whether ateam keeps the machine awake while a launch uses a
+  VM. It costs battery.
+
+#### 2.4 A provision script kept in a file
+
+- Today a `provision:` script is text inside `create_template`. A script
+  shared with a Dockerfile is copied into the HCL.
+- planify's workaround: a bare system in the block, a base VM made by hand
+  where the script is run from the mounted folder, then `clone_image`. It
+  works.
+- History: the first design had `provision = ["vm/base.sh"]`, paths beside
+  the file that names them, their content part of the image's key. It was
+  dropped on 2026-12-14 for `create_template`: Lima's own format, and a
+  definition read whole in `ateam.hcl` in an audit.
+
+Options:
+
+- An attribute that names script files; ateam adds each as a `provision:`
+  entry. The path stays under the folder of the file that names it. The
+  content is part of the image's key. ateam can add the "leave when the
+  work is done" test itself.
+- An HCL function `file("path")` inside the template. The text of a script
+  then has to be indented to fit the YAML around it: clumsy.
+
+Recommended: the attribute. `ateam profile show --full` then has to print
+the scripts, since the definition is no longer in one file. Last of this
+phase: the workaround holds.
+
+### Phase 3: prove what is built
+
+- `make test-vm` gains: a block with `clone_image`, `ateam vm rebuild`,
+  `ateam vm prune` for real, a change of mounts applied, and the tests of
+  1.1.
+- `make test-vm` on Linux (`meerdog`) at the commit that ends phase 1.
+- One real Codex session with a VM: does it read
+  `.agents/skills/ateam-vm`.
+
+### Phase 4: later, each when a project needs it
+
+| What | State |
+|---|---|
+| Input for an outside command (`psql < file`, a pipe into `ateam-vm-exec`) | A change of the broker's protocol, useful to every outside command. Low: planify passes file paths |
+| ssh through the proxy: a small command of ateam's as `ProxyCommand`, set for git by `GIT_SSH_COMMAND` | Put off (owner, 2026-12-15). The proxy side is built: `HOST:22` in `domains`. `VM_DOCKER_PROXY_DESIGN.md`, section 10 |
+| `.git` and `.ateam` protected from a VM that mounts the project; a check of `.ateam` around a command, like the git check | Put off: the important state leaves `.ateam` first. Accepted and documented (ISOLATION.md) |
+| Mounts checked against the launch's file rules | Proposed by the review of 2026-12-11, not decided |
+| Plain "proxy" names for "devvm" in the code; `internal/vmproxy` becomes `internal/proxy` | Decided 2026-12-15: a step of its own, no change of behaviour, `make test-vm` on both systems after |
+| The ways out an allowed host leaves | `feature_egress_escape_hatches.md` |
+| Tests on a random localhost port, on macOS | Not planned: `feature_sandbox_tests_random_port.md` |
+| Faster VMs: overlay disks on Linux (a clone is a full copy there), folders shared read-only between VMs, a maintenance VM | Not started |
+| Two VMs a launch | Refused today; the configuration holds a list |
+| A Playwright server as a capability of its own | planify runs Playwright in its VM. To look at again after planify: with 1.1, a session reaches a server in the VM by `localhost:PORT` |
+| Outside commands asked from inside a VM or a container | Discussed: `feature_outside_command_from_vm_and_identity_approaches.md` |
+| The agent itself inside the VM (a container type `lima`) | Lowered: a VM tool's job |
+| Secrets put in by the proxy | Last, by the owner's order |
+| The files of Lima's host process | Not done, on purpose |
+| `ateam vm doctor` | The first use says what is missing |
+| The proxy's log (`network.jsonl`) is not known to be rotated | To check |
+| fence's own proxies still run for a command with no host, and for `domains = ["*"]` | Open; fence work |
+
+## 4. Decisions that hold
+
+Kept from the replaced files, so that they are not opened again by
+accident.
+
+- A VM is a resource beside a launch, not a container. A command uses a
+  VM; ateam controls it.
+- A VM sees the folders written for it and no other. Never the home
+  folder by default. What is mounted is open to the VM whole, `.git` and
+  `.ateam` included.
+- A VM reaches the hosts written for it and no other, by a rule on this
+  machine that root in the VM cannot change. Checked from inside at each
+  start; a VM that fails is stopped.
+- Nothing ateam starts is a local service that sandboxes could reach each
+  other through. Port mapping (1.1) is the first exception, and says so.
+- No secret on a command line.
+- ateam does not handle `limactl`. The agent is free inside its VM.
+- A definition is read in one place for an audit (this bears on 2.4).
+- A VM keeps running unless its block sets `idle_stop`. A VM that exists
+  is kept when its definition changes.
+- In a folder, a VM needs no name.
+- One proxy, ateam's own code.
+
+## 5. The trial in planify
+
+- The owner runs planify's sessions: `~/projects/planify` is not a folder
+  ateam's own development session writes.
+- planify runs the ateam built from `main`. So each step lands on `main`
+  when it passes `make run-ci` and `make test-vm`, and is tried in planify
+  then, not at the end.
+- After each step, written in this file: what worked, what was still typed
+  by hand, the hosts refused (`ateam vm log --blocked`), what `clone_image`
+  showed in its first real use.
+- planify's two files stay in planify. A request done here is marked there
+  by planify's side.
+
+## 6. Order
+
+| # | Step | Why there |
+|---|---|---|
+| 1 | 1.1 Port mapping | Blocks the browser, so the whole trial |
+| 2 | 1.2 File watchers, 1.3 docs | Small; planify's daily loop needs the first |
+| 3 | 2.1 This folder's VM from another VM, with the port of a second checkout | The second checkout |
+| 4 | 2.2 `ateam-vm-stop`, `ateam-vm-ls` | Ends the terminal by hand for the simple cases |
+| 5 | 2.3 The clock | After finding out what happened |
+| 6 | Phase 3 | Before calling the VM work finished |
+| 7 | 2.4 Script files | The workaround holds |
+| 8 | 2.2 clone and removal from a session | Needs the owner's answer first |
+
+Beside the fence work (`plans/fix_sandbox_refusal_fence_base_profile.md`):
+the two do not share code. They share `defaults/ateam.hcl`, CONFIG.md and
+ISOLATION.md, in different sections. The fence plan's item 2 changes every
+ateam-fence launch on macOS: it lands after planify's phase 1 is tried, so
+that the trial does not run on a sandbox that is changing under it.
