@@ -201,7 +201,7 @@ To keep the session closed and give one command a few extra things:
 
 ```hcl
 outside_commands = [
-  "make test-docker @ current,capability/docker",
+  "make test-docker @ current,capability/docker-no-mounts",
   "gh issue * @ current --domain api.github.com --read ~/.config/gh",
   "make deploy-docs @ current --write ~/sites/docs",
 ]

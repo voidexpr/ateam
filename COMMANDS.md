@@ -680,28 +680,32 @@ ateam proxy run --domain example.com --domain '*.github.com'
 
 ### `ateam vm`
 
-The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one by a block `vm "NAME" {}` (the built-in `capability/docker` gives Docker in one); the commands below look after the VMs there are, and make one by hand.
+The Linux VM of a project and the proxy that holds its network to an allow list. A profile gives a launch one by a block `vm "NAME" {}` (the built-in `capability/docker-project` and `capability/docker-no-mounts` give Docker in one); the commands below look after the VMs there are, and make one by hand.
 
 **A VM for a launch.** A profile with a `vm "NAME" {}` block gives its command a VM named after the working folder and the block (`myproject-1a2b3c-docker`): a clone of the block's image, made at the first use and kept. When the block has `export_docker_socket = true`, as the built-in `docker` has, the command gets the VM's Docker in `DOCKER_HOST`.
 
 ```bash
-ateam run --profile sandbox/ateam-fence/project,capability/docker -- docker ps
+ateam run --profile sandbox/ateam-fence/project,capability/docker-project -- docker run --rm -v "$PWD":/src alpine ls /src
 # or, for one command of a session, a place of its own (ateam.hcl):
-#   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,capability/docker"]
+#   outside_commands = ["make test-docker @ sandbox/ateam-fence/project,capability/docker-no-mounts"]
 ```
 
 - The VM is made when the launch starts (the first time builds the image: minutes) and started before the command runs. A place's VM is started when one of its commands runs, each time it is found stopped.
 - Its hosts and its mounts are those written for it: the `domains`, `deny_domains` and `mounts` of the `vm` block ([CONFIG.md](CONFIG.md#vms)), then those of the profile's block for it, then the hosts of the profiles in `domain_profiles`: for the built-in `docker`, the command's own profile ([Hosts from profiles](CONFIG.md#hosts-from-profiles)). `ateam shell --dry-run ...` shows both on the `vm` line.
-- `capability/docker` mounts nothing: enough for `docker build` and `docker run` of an image, not for `docker run -v "$PWD":...`. A profile of your own adds folders and hosts:
+- What the VM sees of this machine is in the profile's name. `capability/docker-project` mounts the working folder, writable, at the same path: `docker run -v "$PWD":...` works, and files a container writes there are yours on this machine. `capability/docker-no-mounts` mounts nothing: enough for `docker build` and `docker run` of an image. `capability/docker` alone is refused, with an error that names the two. A profile of your own adds folders and hosts:
   ```hcl
   profile "my-docker" {
-    use = ["capability/docker"]
+    use = ["capability/docker-no-mounts"]
     vm "docker" {
-      mounts  = ["./:w"]
+      mounts  = ["./src", "~/data"]
       domains = ["ghcr.io"]
     }
   }
   ```
+- **A VM that gives Docker and does not see the working folder**: the launch says so in one line. `docker run -v "$PWD":...` gets an empty folder there, which Docker makes on the VM's own disk, with no error.
+- **A working folder reached through a link** (`~/projects` to `~/SyncDatabox/projects`) is mounted under both paths, the one typed and the one it resolves to.
+- **A folder of the VM's own disk under a path that is now mounted** (left by such an empty `-v`, or copied there by hand) is hidden by the mount. A launch that starts the VM says so and names the path; nothing is removed.
+- **Ports**: no port of the VM is reachable from this machine but those of `ports` in the `vm` block or the profile's block (`ports = ["8080:3000"]`: `localhost:8080` here is port 3000 of the VM), on `127.0.0.1` alone. See [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm). A VM that runs with other ports than the profile's now is stopped and started again, as for mounts. `ateam shell --dry-run ...` and `ateam vm ls` show them.
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
 - A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image.
@@ -709,7 +713,8 @@ ateam run --profile sandbox/ateam-fence/project,capability/docker -- docker ps
 - **Idle stop**: none by default (`idle_stop`, default `"never"`). With `idle_stop = "30m"` in the `vm` block, the VM is stopped once no launch that uses it still runs and its proxy let nothing through for that long. Nothing on disk is lost.
 - **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm` block.
 - **A command in the VM, from the session**: `ateam-vm-exec CMD ARGS...`, the other outside command ateam adds to such a launch. It runs `ateam vm exec` for the launch's VM: as the VM's user, `sudo` for root, in the launch's folder when the VM mounts it.
-- **The agent is told by a skill file**: at each such launch ateam writes `.claude/skills/ateam-vm/SKILL.md` (Claude Code) and `.agents/skills/ateam-vm/SKILL.md` (Codex) in the launch's folder, the same file. It says what the VM is, the two commands, and what the VM sees and reaches. The file is ateam's: it is written again at each launch, its folder ignores itself for git, and it stays after the launch (its text tells the agent to check that `ateam-vm-exec` exists). Whether Codex reads `.agents/skills` in the version you run was not checked with a real Codex session: its docs name that folder.
+- **A process that keeps running in the VM** (a database, a dev server): a systemd unit (`ateam-vm-exec sudo systemd-run --unit NAME CMD`, or a unit file and `systemctl enable --now` for one that comes back at a restart), which has a status, logs and a stop. A process put in the background with its output redirected also outlives `ateam-vm-exec`. A VM that was started again has lost both, except the enabled units.
+- **The agent is told by a skill file**: at each such launch ateam writes `.claude/skills/ateam-vm/SKILL.md` (Claude Code) and `.agents/skills/ateam-vm/SKILL.md` (Codex) in the launch's folder, the same file. It says what the VM is, the two commands, how to keep a process running, and what the VM sees and reaches. The file is ateam's: it is written again at each launch, its folder ignores itself for git, and it stays after the launch (its text tells the agent to check that `ateam-vm-exec` exists). Whether Codex reads `.agents/skills` in the version you run was not checked with a real Codex session: its docs name that folder.
 
 ```bash
 ateam vm ls                                    # the VMs and the images, this folder's first
@@ -723,6 +728,7 @@ ateam vm rebuild docker                        # build the image of the block do
 ateam vm prune --dry-run                       # the images nothing uses
 # a VM by hand, outside any profile:
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
+ateam vm up build --port 8080:3000             # localhost:8080 here is port 3000 of the VM (set at a start)
 ```
 
 **Which VMs a command means.** `up`, `stop`, `rm`, `log` and `rebuild` take the same argument. The folder is the current one (the project's root inside a project).
@@ -751,11 +757,13 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 | `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
 | `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
+| `--port PORT[:GUEST_PORT]` | A port of the VM reachable from this machine's `127.0.0.1`: `PORT` here leads to `GUEST_PORT` there, the same number when one is given. Repeatable. The ports given replace the VM's list and are kept with it: a later `up` with no `--port` publishes the same. They are set at a start: a VM that runs with other ports is refused, `ateam vm stop` it first. For one VM. Not with `--open`. |
 | `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
 | `--all` | Every folder's VMs, not this folder's. |
 
 - **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
+- **No port of a VM is published on this machine** but those it was given (`ports`, `--port`), each on `127.0.0.1`: Lima forwards every port a guest listens on by itself, and ateam's rules for a VM forward the listed ones and no other. For a VM with ports the start also checks, from this machine, that a port of the VM that is not listed does not answer (about 6 seconds). A clone starts with no port of its source.
 - A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
 - Given no `--domain`, a VM keeps the list it had, over a stop too.
 - **Transparent mode**: in a confined VM every name resolves to one stand-in address, and what connects to it is carried to the VM's proxy, which reads the host in the connection's first bytes (a TLS server name, an HTTP Host) and judges it like any request. So a container, a build step or a tool that is told no proxy works, held to the same list, and the `docker` command is given no proxy setting and no password. A connection to an address by number, or one that names no host, is refused. An image with no `dnsmasq`, `socat` and `nft` in it has no transparent mode: its containers are told the proxy by `DOCKER_CONFIG`.
@@ -1008,7 +1016,7 @@ TOTAL                                                                           
 Show what a run in this project will use, then the environment around it.
 
 ```bash
-ateam env                      # profiles in use, layers, container mode, credentials, project
+ateam env                      # profiles in use, layers, container mode, credentials, this folder's VMs, project
 ateam env --models             # plus the per-layer model/effort chain for each profile
 ateam env --roles              # plus the role table with the last report time per role
 ateam env --trace              # every merged attribute with the file:line that set it
@@ -1038,6 +1046,8 @@ Agent in container mode: false
 ```
 
 See [ISOLATION.md](ISOLATION.md#detection-of-an-outer-sandbox-or-container) for what each row means.
+
+The section ends with a line for each VM a launch made for this folder, with what it sees of this machine (`VM myproject-1a2b3c-docker: mounted: /Users/me/myproject:w`, or `nothing of this machine mounted`).
 
 The model warnings under each profile cover: no model pinned (the agent CLI then picks its own default), a pinned model priced above `expensive_output_per_mtok`, or a `--model` / `--effort` hidden inside `args`. Each names the file and block to edit. The same warnings print to stderr when a run starts, including `--dry-run`.
 

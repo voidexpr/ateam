@@ -205,7 +205,7 @@ func printComposedProfile(w io.Writer, p *runtime.ProfileConfig) {
 		for _, attr := range []struct {
 			name    string
 			entries []string
-		}{{"mounts", v.Mounts}, {"domains", v.Domains}, {"deny_domains", v.DenyDomains}, {"domain_profiles", v.DomainProfiles}} {
+		}{{"mounts", v.Mounts}, {"domains", v.Domains}, {"deny_domains", v.DenyDomains}, {"domain_profiles", v.DomainProfiles}, {"ports", v.Ports}} {
 			for _, entry := range attr.entries {
 				fmt.Fprintf(w, "  %-10s   %s %s\n", "", attr.name, entry)
 			}

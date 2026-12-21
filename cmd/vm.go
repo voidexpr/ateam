@@ -31,7 +31,8 @@ var vmCmd = &cobra.Command{
 holds its network to an allow list.
 
 A profile gives a launch a VM by a block ` + "`vm \"NAME\" {}`" + ` (the built-in
-profile capability/docker gives Docker in one): the VM is made at the
+profiles capability/docker-project and capability/docker-no-mounts give
+Docker in one): the VM is made at the
 first launch in a folder, a clone of the image of that vm block, and
 kept. These commands look after the VMs there are.
 
@@ -128,6 +129,7 @@ var (
 	vmUpImage   string
 	vmUpFrom    string
 	vmUpMounts  []string
+	vmUpPorts   []string
 	vmUpDomains []string
 	vmUpDenied  []string
 	vmUpOpen    bool
@@ -155,7 +157,7 @@ func dirExists(path string) bool {
 }
 
 var vmUpCmd = &cobra.Command{
-	Use:   "up [NAME] [--all] [--image BLOCK | --from VM] [--mount PATH[:w]]... [--domain HOST]...",
+	Use:   "up [NAME] [--all] [--image BLOCK | --from VM] [--mount PATH[:w]]... [--domain HOST]... [--port PORT[:GUEST_PORT]]...",
 	Short: "Have VMs running: this folder's, or the one named, started when stopped",
 	Long: `With no name, starts the VMs of this folder that are stopped, each as
 its last launch left it: the same folders, the same hosts. With a name,
@@ -178,6 +180,12 @@ other, by a rule on this machine that root in the VM cannot change: no
 it runs; given none, it keeps the list it had. ` + "`ateam vm log NAME --blocked`" + `
 says what to add. With --open the VM gets Lima's own network instead:
 the internet and this machine's localhost.
+
+No port of the VM is reachable from this machine but those given with
+--port: PORT of this machine's 127.0.0.1 leads to GUEST_PORT of the VM
+(the same number when one is given). Ports are set when a VM starts and
+kept with it: a later ` + "`ateam vm up NAME`" + ` publishes the same; a VM that
+runs is stopped first to change them (ateam vm stop).
 `,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runVMUp,
@@ -195,6 +203,18 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	if spec.Open && spec.SetHosts {
 		return fmt.Errorf("--open gives the VM Lima's own network: --domain and --deny-domain do not apply")
 	}
+	if spec.SetPorts = cmd.Flags().Changed("port"); spec.SetPorts {
+		if spec.Open {
+			return fmt.Errorf("--open gives the VM Lima's own network, which publishes its ports by itself: --port does not apply")
+		}
+		if err := runtime.CheckVMPorts(vmUpPorts); err != nil {
+			return err
+		}
+		for _, entry := range vmUpPorts {
+			host, guest, _ := runtime.ParseVMPort(entry)
+			spec.Ports = append(spec.Ports, vm.Port{Host: host, Guest: guest})
+		}
+	}
 	// A VM made by hand is named in full.
 	if vmUpImage != "" || vmUpFrom != "" || len(vmUpMounts) > 0 {
 		if len(args) != 1 || vmAll {
@@ -208,6 +228,9 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 	names, err := vmCommandTargets(cmd, machines, args)
 	if err != nil {
 		return err
+	}
+	if spec.SetPorts && len(names) > 1 {
+		return fmt.Errorf("--port is for one VM: name one of %s", strings.Join(names, ", "))
 	}
 	for _, name := range names {
 		spec.UpSpec = vm.UpSpec{Name: name}
@@ -508,15 +531,16 @@ var vmLsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		printVMList(os.Stdout, list, prefix)
+		printVMList(os.Stdout, list, prefix, (&vm.Machines{State: vmStateRoot()}).Ports)
 		return nil
 	},
 }
 
 // printVMList prints the VMs, with what each really takes on disk beside
 // the ceiling of its disk. The VMs of this folder, whose names start
-// with prefix, come first and are marked.
-func printVMList(w io.Writer, list []vm.Instance, prefix string) {
+// with prefix, come first and are marked. ports gives the ports of a VM
+// published on this machine.
+func printVMList(w io.Writer, list []vm.Instance, prefix string, ports func(name string) []vm.Port) {
 	if len(list) == 0 {
 		fmt.Fprintln(w, "no VM")
 		return
@@ -535,7 +559,7 @@ func printVMList(w io.Writer, list []vm.Instance, prefix string) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	// The mark is the last column: the ones before keep their place for
 	// a script that reads them.
-	fmt.Fprintln(tw, "NAME\tKIND\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX\tFOLDER")
+	fmt.Fprintln(tw, "NAME\tKIND\tSTATUS\tCPUS\tMEMORY\tON DISK\tDISK MAX\tPORTS\tFOLDER")
 	for _, inst := range list {
 		kind, folder := "vm", ""
 		switch {
@@ -544,8 +568,8 @@ func printVMList(w io.Writer, list []vm.Instance, prefix string) {
 		case here(inst):
 			folder = "this one"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", inst.Name, kind, inst.Status, inst.CPUs,
-			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk), folder)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", inst.Name, kind, inst.Status, inst.CPUs,
+			gib(inst.Memory), gib(vm.DiskUsed(inst.Dir)), gib(inst.Disk), vm.PortsText(ports(inst.Name)), folder)
 	}
 	_ = tw.Flush()
 }
@@ -851,6 +875,7 @@ func init() {
 	vmUpCmd.Flags().StringVar(&vmUpImage, "image", "", "the vm block (ateam.hcl) whose image is cloned when NAME does not exist; built when missing")
 	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist, by its own name")
 	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")
+	vmUpCmd.Flags().StringArrayVar(&vmUpPorts, "port", nil, "port of the VM reachable from this machine's 127.0.0.1: PORT, or PORT:GUEST_PORT; replaces the VM's list (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpDomains, "domain", nil, "host the VM reaches: HOST, *.HOST, or either with :PORT; replaces the VM's list (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpDenied, "deny-domain", nil, "host the VM is refused, even when a --domain covers it (repeatable)")
 	vmUpCmd.Flags().BoolVar(&vmUpOpen, "open", false, "Lima's own network, not confined: the internet and this machine's localhost")

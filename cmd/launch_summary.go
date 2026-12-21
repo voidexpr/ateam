@@ -265,6 +265,11 @@ func (p *launchPlan) summarizeVM(s summaryWriter) {
 	}
 	s.rows("reach", reach, summaryWrites, "hosts", "nothing")
 	s.rows("deny", values(v.deny), summaryWrites, "hosts", "nothing")
+	var ports []string
+	for _, p := range v.ports {
+		ports = append(ports, fmt.Sprintf("127.0.0.1:%d to its port %d", p.Host, p.Guest))
+	}
+	s.rows("ports", values(ports), summaryWrites, "ports", "none published on this machine")
 	idle := "never"
 	if v.idleEver {
 		idle = "after " + v.idle.String() + " unused"

@@ -38,21 +38,25 @@ func TestVMBuiltin(t *testing.T) {
 	if strings.Contains(docker.CreateTemplate, "sshfs") || strings.Contains(docker.CreateTemplate, "_default/mounts") {
 		t.Error("the template of vm docker installs sshfs or mounts the home")
 	}
-	prof := cfg.Profiles["capability/docker"]
+	prof := cfg.Profiles["capability/docker-no-mounts"]
 	vms, err := cfg.LaunchVMs(&prof)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(vms) != 1 || vms[0].Name != "docker" || vms[0].Driver != "lima" || len(vms[0].Mounts) != 0 || !vms[0].ExportDockerSocket {
-		t.Errorf("the VM of capability/docker: %+v", vms)
+		t.Errorf("the VM of capability/docker-no-mounts: %+v", vms)
 	}
 	if d, ever, err := ParseIdleStop(vms[0].IdleStop); err != nil || ever || d != 0 {
 		t.Errorf("a VM is stopped for being unused by default: %v, %v, %v", d, ever, err)
 	}
+	project := cfg.Profiles["capability/docker-project"]
+	if vms, err := cfg.LaunchVMs(&project); err != nil || len(vms) != 1 || !slices.Equal(vms[0].Mounts, []string{"./:w"}) || !slices.Equal(project.Domains, prof.Domains) {
+		t.Errorf("the VM of capability/docker-project: %+v, %v", vms, err)
+	}
 	if _, ok := cfg.Profiles["capability/docker-host-danger"]; !ok {
 		t.Error("no profile capability/docker-host-danger")
 	}
-	for _, gone := range []string{"tools/docker", "tools/docker-vm"} {
+	for _, gone := range []string{"tools/docker", "tools/docker-vm", "capability/docker"} {
 		if _, ok := cfg.Profiles[gone]; ok {
 			t.Errorf("the profile %s is still there", gone)
 		}
@@ -180,8 +184,18 @@ func TestRenamedProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.ComposeProfiles([]string{"tools/docker-vm"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), `it is "capability/docker" now`) {
+	if _, err := cfg.ComposeProfiles([]string{"tools/docker-vm"}, ProfileConfig{}); err == nil || !strings.Contains(err.Error(), `it is "capability/docker-project" now`) {
 		t.Errorf("an old name on the command line: %v", err)
+	}
+	// One name for two: the error gives both.
+	for _, text := range []string{`profile "p" { use = ["capability/docker"] }`, `profile "p" { outside_commands = ["make x @ current,capability/docker"] }`} {
+		cfg, err := loadText(t, text)
+		if err == nil {
+			_, err = cfg.ComposeProfiles([]string{"capability/docker"}, ProfileConfig{})
+		}
+		if err == nil || !strings.Contains(err.Error(), `"capability/docker-project"`) || !strings.Contains(err.Error(), `"capability/docker-no-mounts"`) {
+			t.Errorf("%s: %v", text, err)
+		}
 	}
 }
 
@@ -257,5 +271,84 @@ profile "chosen" {
 	}
 	if _, err = loadText(t, "profile \"x\" {\n  vm \"docker\" { domain_profiles = [\"no-such\"] }\n}\n"); err == nil || !strings.Contains(err.Error(), `unknown profile "no-such"`) {
 		t.Errorf("an unknown name: %v", err)
+	}
+}
+
+// ports: on a vm block and on a profile's block, added up; each a port
+// or two, none of this machine under 1024, none twice.
+func TestVMPorts(t *testing.T) {
+	const text = `
+vm "app" {
+  clone_image = "x"
+  ports       = ["39496"]
+}
+profile "one" {
+  vm "app" { ports = ["8080:3000"] }
+}
+profile "two" {
+  use = ["one"]
+  vm "app" { ports = ["39496", "5433:5432"] }
+}
+`
+	cfg, err := loadText(t, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := func(name string) ([]string, error) {
+		prof, err := cfg.ComposeProfiles([]string{name}, ProfileConfig{})
+		if err != nil {
+			return nil, err
+		}
+		vms, err := cfg.LaunchVMs(&prof)
+		if err != nil {
+			return nil, err
+		}
+		return vms[0].Ports, nil
+	}
+	if got, err := ports("two"); err != nil || !slices.Equal(got, []string{"39496", "8080:3000", "5433:5432"}) {
+		t.Errorf("the ports of the definition and of the profiles: %v, %v", got, err)
+	}
+	for more, want := range map[string]string{
+		`profile "twice" {
+  use = ["one"]
+  vm "app" { ports = ["8080:3001"] }
+}`: "the port 8080 of this machine is given twice",
+		`profile "same-guest" {
+  vm "app" { ports = ["39497:39496"] }
+}`: "the port 39496 of the VM is given twice",
+	} {
+		if _, err := loadText(t, text+more); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", more, err)
+		}
+	}
+	for entry, want := range map[string]string{
+		"80":        "under 1024",
+		"443:8443":  "under 1024",
+		"0":         "from 1 to 65535",
+		"70000":     "from 1 to 65535",
+		"8080:":     "from 1 to 65535",
+		"8080:0":    "from 1 to 65535",
+		"a:b":       "from 1 to 65535",
+		"08080":     "from 1 to 65535",
+		"1:2:3":     "from 1 to 65535",
+		"8080/udp":  "from 1 to 65535",
+		"127.0.0.1": "from 1 to 65535",
+	} {
+		if _, _, err := ParseVMPort(entry); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ParseVMPort(%q): %v", entry, err)
+		}
+		if _, err := loadText(t, `vm "app" {
+  clone_image = "x"
+  ports       = ["`+entry+`"]
+}`); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a vm block with ports = [%q]: %v", entry, err)
+		}
+	}
+	// A port of the VM may be under 1024: it is the VM's.
+	if host, guest, err := ParseVMPort("8080:80"); err != nil || host != 8080 || guest != 80 {
+		t.Errorf("8080:80: %d, %d, %v", host, guest, err)
+	}
+	if host, guest, err := ParseVMPort("39496"); err != nil || host != 39496 || guest != 39496 {
+		t.Errorf("39496: %d, %d, %v", host, guest, err)
 	}
 }

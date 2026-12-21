@@ -3,24 +3,40 @@
 #
 # Starts real Lima VMs, so it runs from a plain terminal, not from inside
 # an agent's sandbox. Needs limactl 2.2+, the docker command, and on Linux
-# qemu-system-<arch>. The first run builds the image of vm "docker"
-# (several minutes, a few GiB under ~/.ateam/lima); it is kept. The
-# test's own VM is removed at the end.
+# qemu-system-<arch>. ateam's folder is the test's own
+# (ATEAM_HOME=~/.cache/ateam-vm-test/home): your configuration is not
+# read (a profile of yours that no longer loads does not stop the test),
+# and your VMs (~/.ateam/lima) are not listed or touched. The first run
+# builds the image of vm "docker" there (several minutes, a few GiB); it
+# is kept. The test's own VMs are removed at the end.
 #
 # What it shows, with a launch under sandbox/ateam-fence/project and the
-# built-in profile capability/docker:
+# built-in profile capability/docker-project:
 #   1. the launch reaches the Docker of a VM of its own
 #   2. the VM reaches nothing without its proxy
 #   3. a container, told no proxy, reaches a host of the VM's domains,
 #      and no other (transparent mode)
 #      (and `docker build` pulls its base image: the token of the pull is
 #      asked for from inside the sandbox)
-#   4. a container sees the launch's folder, mounted
+#   4. a container sees the launch's folder, mounted; a file it writes
+#      there is on this machine, owned by the user
 #   5. the VM is stopped once unused (idle_stop, 10 s here)
 #   6. a place's command starts it again by itself
 #   7. ateam-vm-up starts it again from inside a session
 #   8. ateam-vm-exec runs a command in it from inside a session, and the
 #      skill that tells an agent of its VM is installed
+#   9. a working folder reached through a link, first with
+#      capability/docker-no-mounts (the launch says the folder is not
+#      seen), then with capability/docker-project: the mounts of a VM that
+#      exists are changed, the folder is seen under the path typed and
+#      the resolved one, and what Docker left on the VM's disk under the
+#      mount is reported
+#  10. ports: a listed port of the VM answers on this machine's
+#      127.0.0.1, for a server on 127.0.0.1 and for one on 0.0.0.0, under
+#      another number too; a port that is not listed does not; a session
+#      reaches one only with localhost:PORT in its domains; a changed
+#      list is applied; a port of this machine that is taken stops the
+#      start; a clone publishes none; `ateam vm up --port`
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -35,10 +51,13 @@ command -v docker >/dev/null || { echo "the docker command is not installed"; ex
 WORK="$HOME/.cache/ateam-vm-test/vmtest"
 mkdir -p "$WORK" && cd "$WORK" || exit 2
 echo "seen from the VM" > marker.txt
+rm -f by-root.txt by-user.txt
 # A profile file. It changes the built-in vm "docker" for this folder's
-# launches: how long the VM idles (never, by default) and what it sees
-# (nothing, by default). Its profile adds nothing: a file that is named
-# is loaded for the session and for its places alike.
+# launches: how long the VM idles (never, by default) and what it sees,
+# so that every launch of the folder gives the VM the same mounts,
+# whatever its profiles (vmtest-npm below gives a session the VM too).
+# Its first profile adds nothing: a file that is named is loaded for the
+# session and for its places alike.
 cat > vmtest.hcl <<'HCL'
 vm "docker" {
   idle_stop = "10s"
@@ -52,13 +71,15 @@ profile "vmtest-npm" {
   vm "docker" { domain_profiles = ["dev/node"] }
 }
 HCL
-export LIMA_HOME="$HOME/.ateam/lima"
-SESSION="--profile sandbox/ateam-fence/project --profile dev/go --profile capability/docker --profile ./vmtest.hcl"
-PLACE="sandbox/ateam-fence/project,capability/docker"
+export ATEAM_HOME="$HOME/.cache/ateam-vm-test/home"
+export LIMA_HOME="$ATEAM_HOME/lima"
+SESSION="--profile sandbox/ateam-fence/project --profile dev/go --profile capability/docker-project --profile ./vmtest.hcl"
+PLACE="sandbox/ateam-fence/project,capability/docker-project"
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; [ $# -gt 1 ] && echo "$2" | sed 's/^/      /' | tail -12; fails=$((fails + 1)); }
-vm_name() { "$ATEAM" vm ls 2>/dev/null | awk '$1 ~ /^vmtest-[0-9a-f]+-docker$/ {print $1}'; }
+vm_name() { "$ATEAM" vm ls 2>/dev/null | awk -v re="^${1:-vmtest}-[0-9a-f]+-docker\$" '$1 ~ re {print $1}'; }
+owner() { ls -ln "$1" 2>/dev/null | awk '{print $3}'; }
 vm_status() { "$ATEAM" vm ls 2>/dev/null | awk -v n="$1" '$1 == n {print $3}'; }
 wait_status() { # NAME STATUS SECONDS
   i=0
@@ -117,9 +138,17 @@ echo "===== 4. a container sees the launch's folder"
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $SESSION -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl sh -c "cat /w/marker.txt"' 2>&1)
 case "$out" in *"seen from the VM"*) pass "the folder is mounted" ;; *) fail "the mount" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c '
+  docker run --rm --user 0 -v "$PWD:/w" curlimages/curl sh -c "echo root > /w/by-root.txt"
+  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" curlimages/curl sh -c "echo user > /w/by-user.txt"' 2>&1)
+for f in by-root.txt by-user.txt; do
+  if [ -f "$f" ] && [ "$(owner "$f")" = "$(id -u)" ]; then pass "a file the container wrote is here, owned by the user ($f)"
+  else fail "$f, written in the container: owner '$(owner "$f")', want $(id -u)" "$out"; fi
+done
 
 echo "===== 5. idle stop (10 s with no launch and no request)"
-if wait_status "$VM" Stopped 90; then pass "the VM was stopped"; else fail "the VM still runs after 90 s" "$(cat "$HOME/.ateam/state/vm/$VM/logs/keeper.log" 2>/dev/null)"; fi
+if wait_status "$VM" Stopped 90; then pass "the VM was stopped"; else fail "the VM still runs after 90 s" "$(cat "$ATEAM_HOME/state/vm/$VM/logs/keeper.log" 2>/dev/null)"; fi
 
 echo "===== 6. a place's command starts it again"
 out=$("$ATEAM" run --profile sandbox/ateam-fence/project --profile ./vmtest.hcl \
@@ -145,9 +174,105 @@ case "$out" in *"
 case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
 if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
 
+echo "===== 9. a folder reached through a link: no mount, then the folder mounted on the VM that exists"
+BASE=$(dirname "$WORK")
+mkdir -p "$BASE/real/linked" && ln -sfn "$BASE/real" "$BASE/link" && cd "$BASE/link/linked" || exit 2
+echo "seen through the link" > marker.txt
+SANDBOX="--profile sandbox/ateam-fence/project"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SANDBOX --profile capability/docker-no-mounts -- sh -c 'docker run --rm --user 0 -v "$PWD:/w" curlimages/curl sh -c "cat /w/marker.txt; echo left > /w/left-on-the-vm-disk.txt"' 2>&1)
+VM2=$(vm_name linked)
+case "$out" in *"does not see the working folder"*) pass "the launch says its VM does not see the working folder" ;; *) fail "no line about the working folder" "$out" ;; esac
+case "$out" in *"seen through the link"*) fail "capability/docker-no-mounts showed the folder" "$out" ;; *) pass "no folder with capability/docker-no-mounts" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SANDBOX --profile capability/docker-project -- sh -c '
+  echo "PWD=$PWD physical=$(pwd -P)"
+  docker run --rm -v "$PWD:/w" curlimages/curl sh -c "echo typed: \$(cat /w/marker.txt)"
+  docker run --rm -v "$(pwd -P):/w" curlimages/curl sh -c "echo resolved: \$(cat /w/marker.txt)"
+  echo "vm-exec in $(ateam-vm-exec pwd): $(ateam-vm-exec cat marker.txt)"' 2>&1)
+echo "$out" | grep -e '^PWD=' -e '^vm-exec in' | sed 's/^/      /'
+case "$out" in *"its mounts change"*) pass "the mounts of the VM that exists were changed" ;; *) fail "the mounts were not changed" "$out" ;; esac
+case "$out" in *"typed: seen through the link"*) pass "a container sees the folder by the path typed (\$PWD)" ;; *) fail "the folder by the path typed" "$out" ;; esac
+case "$out" in *"resolved: seen through the link"*) pass "a container sees the folder by the resolved path" ;; *) fail "the folder by the resolved path" "$out" ;; esac
+case "$out" in *"vm-exec in $BASE/"*"linked: seen through the link"*) pass "ateam-vm-exec starts in the folder" ;; *) fail "ateam-vm-exec in the linked folder" "$out" ;; esac
+case "$out" in *"its own disk holds files at $BASE/link/linked"*) pass "what Docker left on the VM's disk under the mount is reported" ;; *) fail "the folder left on the VM's disk was not reported" "$out" ;; esac
+out=$("$ATEAM" env 2>&1)
+case "$out" in *"VM $VM2: mounted: "*"$BASE/link/linked:w"*"$BASE/real/linked:w"*) pass "ateam env lists the VM's mounts" ;; *) fail "ateam env and the VM's mounts" "$(echo "$out" | grep -i vm)" ;; esac
+cd "$WORK" || exit 2
+
+echo "===== 10. ports of the VM on this machine's 127.0.0.1 (47811 to 47816 here)"
+for f in ports:'"47811", "47812:8000"' ports2:'"47814:8000"' taken:'"47815"'; do
+  printf 'profile "vmtest-%s" {\n  vm "docker" { ports = [%s] }\n}\n' "${f%%:*}" "${f#*:}" > "vm${f%%:*}.hcl"
+done
+# Without vmtest.hcl: its idle stop would end the VM under the checks
+# made from this machine, which are no launch and no request of the VM.
+WITH="--profile sandbox/ateam-fence/project --profile capability/docker-project --profile"
+vm_serve() { # VM ADDRESS PORT: an HTTP server in the VM, which says its port
+  limactl shell --start=false "$1" -- sh -c "mkdir -p /tmp/ateam-ports/$3 && cd /tmp/ateam-ports/$3 && echo 'guest port $3' > id && nohup python3 -m http.server $3 --bind $2 </dev/null >/dev/null 2>&1 &" 2>/dev/null
+}
+from_here() { curl -s -m 3 "http://127.0.0.1:$1/id" 2>/dev/null; }
+wait_port() { # PORT TEXT: until the port of this machine answers TEXT, 30 s at most
+  i=0
+  while [ "$i" -lt 30 ]; do
+    case "$(from_here "$1")" in *"$2"*) return 0 ;; esac
+    sleep 1; i=$((i + 1))
+  done
+  return 1
+}
+vm_ports() { "$ATEAM" vm ls 2>/dev/null | awk -v n="$1" '$1 == n {print $11}'; }
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl -- true 2>&1)
+if [ "$(vm_status "$VM")" = Running ] && [ "$(vm_ports "$VM")" = "47811,47812:8000" ]; then pass "the VM started with its ports, and the start check passed ($(vm_ports "$VM"))"
+else fail "the start of a VM with ports ($(vm_status "$VM"), ports '$(vm_ports "$VM")')" "$out"; fi
+vm_serve "$VM" 127.0.0.1 47811; vm_serve "$VM" 0.0.0.0 8000; vm_serve "$VM" 0.0.0.0 47813
+if wait_port 47811 "guest port 47811"; then pass "a listed port answers: a server on 127.0.0.1 in the VM"; else fail "47811, a server on 127.0.0.1 in the VM" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if wait_port 47812 "guest port 8000"; then pass "a listed port answers under another number: a server on 0.0.0.0 in the VM"; else fail "47812 to 8000, a server on 0.0.0.0 in the VM" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if [ -z "$(from_here 47813)" ]; then pass "a port that is not listed does not answer"; else fail "47813, on no list, answers on this machine"; fi
+if [ -z "$(from_here 8000)" ]; then pass "a port listed under another number does not answer under its own"; else fail "8000 answers on this machine"; fi
+grep -e 'orwarding TCP' "$LIMA_HOME/$VM/ha.stderr.log" | tail -6 | sed 's/.*"msg":"\([^"]*\)".*/      Lima: \1/'
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl --domain localhost:47811 -- curl -s -m 5 http://localhost:47811/id 2>&1)
+case "$out" in *"guest port 47811"*) pass "a session reaches the port with localhost:47811 in its domains" ;; *) fail "a session with localhost:47811 in its domains" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl -- curl -s -m 5 http://localhost:47811/id 2>&1)
+case "$out" in *"guest port 47811"*) fail "a session with no localhost in its domains reached the port" "$out" ;; *) pass "a session without it does not" ;; esac
+
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports2.hcl -- true 2>&1)
+case "$out" in *"its ports change"*) pass "a changed list: the VM is stopped and started again" ;; *) fail "the ports were not changed" "$out" ;; esac
+vm_serve "$VM" 0.0.0.0 8000
+if wait_port 47814 "guest port 8000"; then pass "the new port answers"; else fail "47814 to 8000 after the change" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if [ -z "$(from_here 47812)" ]; then pass "the port of before no longer answers"; else fail "47812 still answers after the change"; fi
+
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+nc -l 127.0.0.1 47815 >/dev/null 2>&1 &
+taker=$!
+sleep 1
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmtaken.hcl -- true 2>&1)
+kill "$taker" 2>/dev/null
+case "$out" in *"the port 47815 of this machine"*) pass "a port of this machine that is taken: the launch names it" ;; *) fail "a taken port" "$out" ;; esac
+if [ "$(vm_status "$VM")" = Stopped ]; then pass "and the VM is not started"; else fail "the VM is $(vm_status "$VM") after a start that was refused"; fi
+
+CLONE=vmtest-clone
+out=$("$ATEAM" vm up "$CLONE" --from "$VM" 2>&1)
+if [ "$(vm_status "$CLONE")" = Running ] && [ "$(vm_ports "$CLONE")" = "-" ] && [ "$(vm_ports "$VM")" = "47814:8000" ]; then
+  pass "a clone of a VM with ports is given none"
+  vm_serve "$CLONE" 0.0.0.0 8000
+  sleep 10
+  if [ -z "$(from_here 47814)" ]; then pass "and its source's port does not answer"; else fail "47814 answers from the clone"; fi
+else fail "the clone ($(vm_status "$CLONE"), ports '$(vm_ports "$CLONE")'; its source '$(vm_ports "$VM")')" "$out"; fi
+"$ATEAM" vm rm "$CLONE" >/dev/null 2>&1
+
+out=$("$ATEAM" vm up "$VM" --port 47816:8000 2>&1)
+vm_serve "$VM" 127.0.0.1 8000
+if [ "$(vm_ports "$VM")" = "47816:8000" ] && wait_port 47816 "guest port 8000"; then pass "ateam vm up --port: the port answers"; else fail "ateam vm up --port (ports '$(vm_ports "$VM")')" "$out"; fi
+
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
 echo "===== cleanup: the test's VM (the image is kept)"
 "$ATEAM" vm rm "$VM" >/dev/null 2>&1 && echo "removed $VM"
+[ -n "$VM2" ] && "$ATEAM" vm rm "$VM2" >/dev/null 2>&1 && echo "removed $VM2"
 if [ "$fails" -eq 0 ]; then echo "test-vm: all passed"; else echo "test-vm: $fails failed"; fi
 exit "$fails"

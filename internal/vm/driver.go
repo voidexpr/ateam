@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -20,8 +21,9 @@ import (
 //
 // A VM started with a Hold reaches one thing, the port of its proxy on
 // this machine, by a rule on this machine that root in the VM cannot
-// change. No port of the VM is published on this machine. The driver's
-// documentation says how its technology does it. The Lima driver:
+// change. No port of the VM is published on this machine but those of
+// Hold.Ports, each on 127.0.0.1 alone. The driver's documentation says
+// how its technology does it. The Lima driver:
 //
 //   - macOS: Lima's own start command, run under a profile file written
 //     for the VM. Everything allowed, the network closed but the VM's ssh
@@ -120,6 +122,9 @@ type Hold struct {
 	// Build says the start is the one an image is built by: what the
 	// template installs is installed during it, which takes minutes.
 	Build bool
+	// Ports are the ports of the VM to publish on this machine's
+	// 127.0.0.1, and no other is.
+	Ports []Port
 }
 
 // URLFor is the proxy's URL as named from where the proxy is at addr
@@ -157,6 +162,34 @@ type Instance struct {
 
 // Running reports whether the VM runs.
 func (i Instance) Running() bool { return i.Status == "Running" }
+
+// Port is a TCP port of a VM reachable from this machine: Host on
+// 127.0.0.1 here leads to Guest in the VM, whether its server listens on
+// 127.0.0.1 or on every address there.
+type Port struct {
+	Host, Guest int
+}
+
+// String is the port as a configuration writes it: "PORT", or
+// "HOST_PORT:GUEST_PORT" when the two differ.
+func (p Port) String() string {
+	if p.Host == p.Guest {
+		return strconv.Itoa(p.Host)
+	}
+	return strconv.Itoa(p.Host) + ":" + strconv.Itoa(p.Guest)
+}
+
+// PortsText is ports as one line, "-" for none.
+func PortsText(ports []Port) string {
+	if len(ports) == 0 {
+		return "-"
+	}
+	texts := make([]string, len(ports))
+	for i, p := range ports {
+		texts[i] = p.String()
+	}
+	return strings.Join(texts, ",")
+}
 
 // Mount is a folder of the host a VM sees, at the same path.
 type Mount struct {

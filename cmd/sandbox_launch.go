@@ -1087,6 +1087,7 @@ func runLaunch(f *launchFlags, mode launchMode, args []string) error {
 		return err
 	}
 	plan.vm.tellAgent(plan.policy.WorkDir)
+	plan.vm.sayUnseen()
 	warnFilters(os.Stderr, plan.policy, false)
 	warnPlaces(os.Stderr, plan.broker)
 	for _, warning := range outsideWarnings(plan.outside, plan.policy) {

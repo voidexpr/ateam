@@ -375,12 +375,21 @@ func (c *Config) WithChatProfile(prof ProfileConfig) ProfileConfig {
 var renamedProfiles = map[string]string{
 	"desktop/clipboard": ChatProfile,
 	"tools/docker":      "capability/docker-host-danger",
-	"tools/docker-vm":   "capability/docker",
+	"tools/docker-vm":   "capability/docker-project",
+}
+
+// splitProfiles are built-in profiles that are gone for two that say
+// what the one left to guess: the hint names both.
+var splitProfiles = map[string]string{
+	"capability/docker": `it is "capability/docker-project" (the working folder mounted in the VM, writable) or "capability/docker-no-mounts" (no folder of this machine in the VM) now`,
 }
 
 func renamedHint(name string) string {
 	if now, ok := renamedProfiles[name]; ok {
 		return fmt.Sprintf(": it is %q now", now)
+	}
+	if now, ok := splitProfiles[name]; ok {
+		return ": " + now
 	}
 	return ""
 }

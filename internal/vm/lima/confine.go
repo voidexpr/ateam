@@ -27,16 +27,22 @@ var hostagentTmpl = template.Must(template.New("sb").Funcs(template.FuncMap{"sb"
 (deny network-bind)
 (allow network-bind (local tcp "localhost:{{.SSHPort}}"))
 (allow network-bind (local unix-socket (subpath {{sb .LimaDir}})))
-`))
+{{range .Ports}}(allow network-bind (local tcp "localhost:{{.Host}}"))
+{{end}}`))
 
 // hostagentProfile is the Seatbelt profile limactl starts a VM under:
 // limaDir is the VM's Lima folder, where its sockets are, sshPort the
-// port Lima reaches the VM's ssh on, proxyPort the VM's proxy's.
-func hostagentProfile(limaDir string, sshPort, proxyPort int) string {
+// port Lima reaches the VM's ssh on, proxyPort the VM's proxy's. ports
+// are the VM's ports to publish: Lima's host process listens itself on
+// each, on this machine, and carries a connection to its agent in the
+// guest over the link it already has (a vsock with vz, a socket of the
+// VM's folder with QEMU). So a bind is all a port opens here.
+func hostagentProfile(limaDir string, sshPort, proxyPort int, ports []vm.Port) string {
 	var b bytes.Buffer
 	_ = hostagentTmpl.Execute(&b, struct {
 		LimaDir            string
 		SSHPort, ProxyPort int
-	}{vm.Physical(limaDir), sshPort, proxyPort})
+		Ports              []vm.Port
+	}{vm.Physical(limaDir), sshPort, proxyPort, ports})
 	return b.String()
 }

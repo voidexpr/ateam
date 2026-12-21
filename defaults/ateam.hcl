@@ -1651,28 +1651,44 @@ profile "capability/docker-host-danger" {
 // and the VM, its containers and its builds reach the hosts of the VM's
 // domains and of this launch's profile, and no other, by a rule root in the VM cannot change.
 //
-// The VM sees no folder of this machine here: enough for `docker build`
-// and `docker run` of an image, not for `docker run -v "$PWD":...`. Give
-// it folders and more hosts in a profile of your own, whose block adds to
-// this one's and to the definition's (`ateam vm log --blocked` names
-// the hosts a build was refused):
+// Two profiles, so that what the VM sees of this machine is written in
+// the name:
+//   capability/docker-project   the working folder, writable, at the same
+//                               path: `docker run -v "$PWD":...` works,
+//                               and ateam-vm-exec starts in the folder.
+//                               What is mounted is open to the VM whole,
+//                               with what the sandbox closes in it
+//                               (.git/hooks, .ateam): ISOLATION.md, "What
+//                               a VM sees".
+//   capability/docker-no-mounts no folder of this machine: enough for
+//                               `docker build` and `docker run` of an
+//                               image. `docker run -v "$PWD":...` gets an
+//                               empty folder there, with no error.
+// More folders and hosts in a profile of your own, whose block adds to
+// these and to the definition's (`ateam vm log --blocked` names the hosts
+// a build was refused):
 //   profile "my-docker" {
-//     use = ["capability/docker"]
+//     use = ["capability/docker-no-mounts"]
 //     vm "docker" {
-//       mounts  = ["./:w"]
+//       mounts  = ["./src"]
 //       domains = ["ghcr.io"]
 //     }
 //   }
-// What is mounted is open to the VM whole, with what the sandbox closes
-// in it (.git/hooks, .ateam): ISOLATION.md, "What a VM sees".
 // For a place:
-//   outside_commands = ["make test-docker @ current,my-docker"]
+//   outside_commands = ["make test-docker @ current,capability/docker-project"]
 //
 // auth.docker.io, for the command itself and not only for the VM: with
 // buildx, `docker build` asks Docker Hub for the token of a pull from where
 // it is typed. Another registry needs its token host in `domains` of the
 // profile, beside its hosts in the vm block.
-profile "capability/docker" {
+profile "capability/docker-project" {
+  domains = ["auth.docker.io"]
+  vm "docker" {
+    mounts = ["./:w"]
+  }
+}
+
+profile "capability/docker-no-mounts" {
   domains = ["auth.docker.io"]
   vm "docker" {}
 }

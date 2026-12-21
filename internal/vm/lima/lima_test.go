@@ -535,8 +535,40 @@ func TestPipe(t *testing.T) {
 }
 
 func TestHostagentProfile(t *testing.T) {
-	p := hostagentProfile("/x/lima/vm", 60906, 54321)
+	p := hostagentProfile("/x/lima/vm", 60906, 54321, nil)
 	if strings.Count(p, "allow network-outbound") != 3 || !strings.Contains(p, `(deny mach-lookup (global-name "com.apple.dnssd.service"))`) {
 		t.Errorf("profile:\n%s", p)
+	}
+	// A published port is one more bind of localhost, and nothing else.
+	if strings.Count(p, "allow network-bind (local tcp") != 1 {
+		t.Errorf("binds of a VM with no port:\n%s", p)
+	}
+	with := hostagentProfile("/x/lima/vm", 60906, 54321, []vm.Port{{Host: 8080, Guest: 3000}, {Host: 39496, Guest: 39496}})
+	want := p + `(allow network-bind (local tcp "localhost:8080"))` + "\n" + `(allow network-bind (local tcp "localhost:39496"))` + "\n"
+	if with != want {
+		t.Errorf("profile with ports:\n%s", with)
+	}
+}
+
+// The ports of a hold are Lima rules of their own, before the rules that
+// forward nothing: Lima takes the first rule that matches.
+func TestStartHeldPorts(t *testing.T) {
+	lima, fake := newFakeLima(t, map[string]string{"build": "Stopped"})
+	hold := testHold(t)
+	hold.Ports = []vm.Port{{Host: 8080, Guest: 3000}}
+	if _, err := lima.Start(t.Context(), instance(t, lima, "build"), &hold); err != nil {
+		t.Fatal(err)
+	}
+	edit := fake.called("edit")[0]
+	rule, ignore := strings.Index(edit, `{"guestPort":3000,"hostIP":"127.0.0.1","hostPort":8080,"proto":"tcp"}`), strings.Index(edit, `"ignore":true`)
+	if rule < 0 || ignore < rule {
+		t.Errorf("the port's rule, before the ignore rules: %s", edit)
+	}
+	profile, _ := os.ReadFile(filepath.Join(hold.StateDir, "sandbox.sb"))
+	if !strings.Contains(string(profile), `(allow network-bind (local tcp "localhost:8080"))`) {
+		t.Errorf("the host process may not listen on the port:\n%s", profile)
+	}
+	if got := portRules(nil); got != "[]" {
+		t.Errorf("no port: %s", got)
 	}
 }

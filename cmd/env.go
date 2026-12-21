@@ -218,6 +218,25 @@ func printRuntimeSection(env *root.ResolvedEnv, cwd string) {
 	}
 
 	printDockerfileLine(env, cwd)
+	printVMLines()
+}
+
+// printVMLines lists the VMs of this folder that a launch made, each
+// with what it was made to see of this machine.
+func printVMLines() {
+	prefix, err := vmFolderPrefix()
+	if err != nil {
+		return
+	}
+	entries, _ := os.ReadDir(vmStateRoot())
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		if text, err := os.ReadFile(filepath.Join(vmStateRoot(), e.Name(), "mounts")); err == nil {
+			fmt.Printf("  VM %s: %s\n", e.Name(), describeMounts(string(text)))
+		}
+	}
 }
 
 // printProfilesInUse answers, for every profile a flag-less run in this

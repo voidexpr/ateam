@@ -22,12 +22,38 @@ session has no VM, and nothing below holds.
 - If the `docker` command works in this session, it already talks to the
   Docker daemon of this VM.
 
+## A process that keeps running
+
+A server, a database, a watcher: anything that must outlive the command
+that starts it.
+
+- Prefer a systemd unit. It has a status, logs and a stop, and an enabled
+  unit comes back when the VM is started again.
+  - Made on the spot:
+    `ateam-vm-exec sudo systemd-run --unit NAME --working-directory "$PWD" CMD ARGS...`
+    (it runs as root; `--uid USER` for another user)
+  - Then: `ateam-vm-exec systemctl status NAME`,
+    `ateam-vm-exec journalctl -u NAME -n 50 --no-pager`,
+    `ateam-vm-exec sudo systemctl stop NAME`.
+  - A unit made by `systemd-run` is gone at a restart of the VM. One that
+    must come back is a unit file in `/etc/systemd/system`, then
+    `sudo systemctl enable --now NAME`.
+- A process put in the background with its output redirected
+  (`ateam-vm-exec sh -c 'nohup CMD > /tmp/CMD.log 2>&1 &'`) also outlives
+  the command, with no status and no stop but `kill`.
+- **A VM that was started again has lost its background processes**, and
+  the units that are not enabled. After `ateam-vm-up`, or when a service
+  no longer answers, check what runs before going on, and start it again.
+
 ## What the VM sees and reaches
 
 - **Folders:** only the folders its profile mounts, at the same path as
   on this machine. When the working folder is mounted, a command starts
   in it. Otherwise it starts in the VM's home, and files must be passed
-  another way. The command gets no input (`< file` and a pipe into
+  another way. `docker run -v "$PWD":...` shows a container the folder
+  only when the VM mounts it: when it does not, the container gets an
+  empty folder, with no error. Tell the user (the profile
+  `capability/docker-project` mounts the working folder). The command gets no input (`< file` and a pipe into
   `ateam-vm-exec` pass nothing), so a small text file goes as an argument:
   `ateam-vm-exec sh -c 'printf %s "$1" > /tmp/in.txt' sh "$(cat in.txt)"`.
 - **Network:** only the hosts its profile lists, through a proxy. A host
@@ -38,6 +64,11 @@ session has no VM, and nothing below holds.
 - **What stays:** the VM's disk is kept between sessions of this folder.
   What you install is there next time. Other sessions of this folder
   share the VM.
+
+- **Ports:** nothing that listens in the VM is reachable from this
+  machine, unless a section "Ports of the VM reachable from this machine"
+  ends this file. Without it, reach a server in the VM from inside the VM:
+  `ateam-vm-exec curl -s http://localhost:PORT/`.
 
 ## What it is not
 

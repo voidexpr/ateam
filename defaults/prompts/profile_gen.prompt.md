@@ -39,12 +39,12 @@ Keep the session closed. Give what a few commands need to those commands alone. 
 
 1. **In the session's sandbox**: building, linters, unit tests that need no server and no Docker.
 2. **In a sandbox of its own, with the rules of the session and a little more**: an outside command `@ current`. `current` is this profile, with the profiles it uses. Add a profile with a comma, or flags after it: `--read PATH`, `--write PATH`, `--exclude PATH`, `--domain HOST`, `--socket PATH`. A path with a space cannot be written there.
-   - `"make test-docker @ current,capability/docker"`
+   - `"make test-docker @ current,capability/docker-no-mounts"`
    - `"make fetch-data @ current --domain data.example.com --write ~/.cache/data"`
    - The session can edit a Makefile or a script, and so use these extras. Prefer a command that runs no project file.
-3. **In a VM.** `capability/docker` gives Docker in a Linux VM of the project's own, not this machine's Docker. It needs Lima (`limactl` in "This machine"; when it is missing, say so under "Not covered").
-   - For `docker build`, and `docker run` of an image: the outside command above is enough, with no `vm` block. This is the usual case. When a Dockerfile installs packages of another toolchain, add its profile to the entry: `"make test-docker @ current,capability/docker,dev/node"`.
-   - To mount the project in containers (`docker run -v "$PWD":...`), or to let the session run commands in Linux: put `capability/docker` in `use`, and a `vm "docker"` block with `mounts = ["./:w"]` (`"./"` is read-only). Inside the session, `ateam-vm-exec COMMAND` then runs a command in the VM.
+3. **In a VM.** `capability/docker-no-mounts` and `capability/docker-project` give Docker in a Linux VM of the project's own, not this machine's Docker. The first mounts no folder of this machine in the VM, the second the working folder, writable. They need Lima (`limactl` in "This machine"; when it is missing, say so under "Not covered").
+   - For `docker build`, and `docker run` of an image: the outside command above is enough, with no `vm` block. This is the usual case. When a Dockerfile installs packages of another toolchain, add its profile to the entry: `"make test-docker @ current,capability/docker-no-mounts,dev/node"`.
+   - To mount the project in containers (`docker run -v "$PWD":...`), or to let the session run commands in Linux: use `capability/docker-project` instead, in the entry or in `use`. For a read-only mount: `capability/docker-no-mounts` and a `vm "docker"` block with `mounts = ["./"]`. Inside the session, `ateam-vm-exec COMMAND` then runs a command in the VM.
    - The VM reaches Docker Hub, the mirrors of Alpine, Debian and Ubuntu, and the `domains` of the profile it is given with: `current` and what follows it in an entry. Read the Dockerfiles to find what they download. Write a `vm` block only for `mounts`, or for a host no profile has (`domains = ["ghcr.io"]`).
    - Never use `capability/docker-host-danger`: it gives the Docker of this machine, which can mount any folder.
 4. **`@ unsandboxed`**: only what can run in no sandbox, such as a test that starts sandboxes.
@@ -86,10 +86,11 @@ profile "NAME" {
   outside_commands = [                                 // "ASKED [=> RUN] @ WHERE"
     "make fetch @ current --domain data.example.com",
   ]
-  vm "docker" {                                        // rarely needed, only with capability/docker in use
+  vm "docker" {                                        // rarely needed, only with a capability/docker-* profile in use
     mounts          = ["./"]                           // read-only; "./:w" writable
     domains         = ["ghcr.io"]                      // hosts for the VM alone
     domain_profiles = ["dev/node"]                     // the domains of these profiles, for the VM alone
+    ports           = ["8080:3000"]                    // localhost:8080 here is port 3000 of the VM; only when asked for
   }
 }
 ```
