@@ -90,6 +90,7 @@ profile "NAME" {
     mounts          = ["./"]                           // read-only; "./:w" writable
     domains         = ["ghcr.io"]                      // hosts for the VM alone
     domain_profiles = ["dev/node"]                     // the domains of these profiles, for the VM alone
+    ports           = ["8080:3000"]                    // localhost:8080 here is port 3000 of the VM; only when asked for
   }
 }
 ```

@@ -70,7 +70,7 @@ func TestPrintVMLogFollows(t *testing.T) {
 
 func TestPrintVMList(t *testing.T) {
 	var out bytes.Buffer
-	printVMList(&out, nil, "proj-0a1b2c-")
+	printVMList(&out, nil, "proj-0a1b2c-", nil)
 	if out.String() != "no VM\n" {
 		t.Errorf("no VM: %q", out.String())
 	}
@@ -79,11 +79,16 @@ func TestPrintVMList(t *testing.T) {
 		{Name: "build", Status: "Running", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()},
 		{Name: "img-docker-0a1b2c3d", Status: "Stopped", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()},
 		{Name: "proj-0a1b2c-docker", Status: "Stopped", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()},
-	}, "proj-0a1b2c-")
-	want := "NAME                 KIND   STATUS   CPUS  MEMORY   ON DISK  DISK MAX  FOLDER\n" +
-		"proj-0a1b2c-docker   vm     Stopped  2     4.0 GiB  0.0 GiB  20.0 GiB  this one\n" +
-		"build                vm     Running  2     4.0 GiB  0.0 GiB  20.0 GiB  \n" +
-		"img-docker-0a1b2c3d  image  Stopped  2     4.0 GiB  0.0 GiB  20.0 GiB  \n"
+	}, "proj-0a1b2c-", func(name string) []vm.Port {
+		if name == "build" {
+			return []vm.Port{{Host: 8080, Guest: 3000}, {Host: 5432, Guest: 5432}}
+		}
+		return nil
+	})
+	want := "NAME                 KIND   STATUS   CPUS  MEMORY   ON DISK  DISK MAX  PORTS           FOLDER\n" +
+		"proj-0a1b2c-docker   vm     Stopped  2     4.0 GiB  0.0 GiB  20.0 GiB  -               this one\n" +
+		"build                vm     Running  2     4.0 GiB  0.0 GiB  20.0 GiB  8080:3000,5432  \n" +
+		"img-docker-0a1b2c3d  image  Stopped  2     4.0 GiB  0.0 GiB  20.0 GiB  -               \n"
 	if out.String() != want {
 		t.Errorf("got:\n%swant:\n%s", out.String(), want)
 	}

@@ -467,6 +467,13 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm)) sees **nothing of this machi
   - A session whose profile has the VM (`--profile sandbox,my-docker`): the session's command uses the VM, and reaches its mounts.
   - A place (`"make test-docker @ sandbox,my-docker"`): only the commands of that place use the VM, and the session has no Docker of its own. That keeps the VM's mounts from the session only when the place's command runs no file the session can write. `make ANYTHING` in a project the session edits does not: the session writes the Makefile, the Dockerfile or the test script, and the place runs it against the VM.
 
+**A port of a VM is published on this machine only when the configuration lists it** (`ports` in a `vm` block or a profile's block: [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm)). Without `ports`, nothing that listens in a VM is reachable from here. A listed port is a local service like any other, and the first thing ateam starts that is one:
+
+- It listens on `127.0.0.1` of this machine. Any process of yours reaches it, with no login of ateam's in front: the server's own is the only one.
+- A sandboxed launch reaches it as it reaches any local port: under ateam-fence with `localhost:PORT` in its `domains`, under nono with any host in its `domains`. So two sandboxes that both list the port can talk through the server behind it.
+- Another VM does not reach it: a VM has no way to this machine's localhost.
+- What is behind it is root's in the VM: a session that has the VM decides what answers on the port.
+
 **A session whose profile has a VM is root in that VM.** ateam adds the outside command `ateam-vm-exec` to it, which runs any command in the VM, `sudo` included. This opens nothing the VM's Docker did not: a command given a VM's Docker is root in that VM already. What holds is around the VM, not in it: the folders it mounts, and the hosts it reaches, by a rule on this machine that root in the VM cannot change.
 
 **What is mounted is open to the VM whole, including what the sandbox closes in it.** The rules of a launch's sandbox are for the command on this machine. What runs in the VM is not under them: it reads every file of a mount, and writes every file of a writable one. A VM that mounts the project folder mounts `.git` (its hooks, its config) and `.ateam` (ateam's own state: its database, the logs of other agents' runs) with it, so a command that uses the VM can change them. With the working folder mounted writable (`mounts = ["./:w"]`), that means in particular:

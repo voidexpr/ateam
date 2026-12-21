@@ -75,6 +75,17 @@ func TestLaunchWithAVM(t *testing.T) {
 	if !v.idleEver || v.idle.Minutes() != 30 {
 		t.Errorf("idle stop: %v %v", v.idle, v.idleEver)
 	}
+	// Its ports, in the launch's line and in the skill; a VM with none
+	// says so, and its skill has no section for them.
+	if !slices.Equal(v.ports, []vm.Port{{Host: 8080, Guest: 3000}, {Host: 39496, Guest: 39496}}) ||
+		!strings.Contains(v.describe(), "ports published on 127.0.0.1: 8080:3000,39496") ||
+		!strings.Contains(v.portsSkill(), "`localhost:8080` on this machine reaches port 3000 of the VM") {
+		t.Errorf("ports %v:\n%s\n%s", v.ports, v.describe(), v.portsSkill())
+	}
+	none := &launchVM{}
+	if none.portsSkill() != "" || !strings.Contains(none.describe(), "no port published on this machine") {
+		t.Errorf("a VM with no port: %q, %s", none.portsSkill(), none.describe())
+	}
 	socket := filepath.Join(home, "lima", v.name, "sock", "docker.sock")
 	config := filepath.Join(home, "state", "vm", v.name, "docker")
 	if goruntime.GOOS == "linux" {
@@ -134,6 +145,7 @@ profile "vmtest" {
   vm "docker" {
     mounts  = ["./:w"]
     domains = ["ghcr.io"]
+    ports   = ["8080:3000", "39496"]
   }
 }
 `

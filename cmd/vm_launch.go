@@ -36,8 +36,10 @@ type launchVM struct {
 	// docker says the launch gets the VM's Docker daemon.
 	docker bool
 	// workDir is the folder the launch works in, resolved.
-	workDir  string
-	mounts   []vm.Mount
+	workDir string
+	mounts  []vm.Mount
+	// ports are the VM's ports published on this machine's 127.0.0.1.
+	ports    []vm.Port
 	allow    []string
 	from     map[string]string // where each host of allow comes from
 	deny     []string
@@ -141,6 +143,13 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		v.mounts = append(v.mounts, mount)
 	}
 	v.mounts = withTypedPaths(v.mounts, workDir, typedDir(workDir))
+	for _, entry := range def.Ports {
+		host, guest, err := runtime.ParseVMPort(entry)
+		if err != nil {
+			return fail(err)
+		}
+		v.ports = append(v.ports, vm.Port{Host: host, Guest: guest})
+	}
 	// The VM reaches the hosts written for it, in its definition and in
 	// the profile's block, and those of the profiles they name
 	// (domain_profiles).
@@ -440,6 +449,21 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 	return true, os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
 }
 
+// syncPorts stops a running VM that publishes other ports than the
+// profile's now, for the start that follows to give it the profile's:
+// ports are set at a start. Not under another launch that uses it.
+func (v *launchVM) syncPorts(ctx context.Context) (stopped bool, err error) {
+	had := v.machines.Ports(v.name)
+	if slices.Equal(had, v.ports) {
+		return false, nil
+	}
+	if others := v.machines.OtherUsers(v.name, os.Getpid()); others > 0 {
+		return false, fmt.Errorf("the VM %s publishes other ports on this machine (%s) than the profile's now (%s), and %d other launch(es) use it: it is not restarted under them. End them, or use the same ports", v.name, vm.PortsText(had), vm.PortsText(v.ports), others)
+	}
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: its ports change (now: %s): it is stopped and started again\n", v.name, vm.PortsText(v.ports))
+	return true, v.machines.Stop(ctx, v.name)
+}
+
 // up has the VM running for this process, which holds a lease on it
 // until it ends: made when missing, started when stopped, its network
 // held to the profile's hosts, its keeper started.
@@ -469,10 +493,19 @@ func (v *launchVM) up(ctx context.Context) error {
 			inst.Status = "Stopped"
 		}
 	}
+	if inst.Running() {
+		stopped, err := v.syncPorts(ctx)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			inst.Status = "Stopped"
+		}
+	}
 	if !inst.Running() {
 		fmt.Fprintf(os.Stderr, "ateam: VM %s: starting it (a few seconds)\n", v.name)
 	}
-	if _, err := v.machines.Up(ctx, vm.RunSpec{UpSpec: vm.UpSpec{Name: v.name}, Allow: v.allow, Deny: v.deny, SetHosts: true}); err != nil {
+	if _, err := v.machines.Up(ctx, vm.RunSpec{UpSpec: vm.UpSpec{Name: v.name}, Allow: v.allow, Deny: v.deny, SetHosts: true, Ports: v.ports, SetPorts: true}); err != nil {
 		return err
 	}
 	if inst.Running() {
@@ -496,9 +529,23 @@ func (v *launchVM) tellAgent(workDir string) {
 	if v == nil {
 		return
 	}
-	if err := skills.Install(workDir, skills.VM); err != nil {
+	if err := skills.Install(workDir, skills.VM, v.portsSkill()); err != nil {
 		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s and %s all the same\n", err, vmExecCommand, vmUpCommand)
 	}
+}
+
+// portsSkill is what the skill says of this VM's ports, "" for none.
+func (v *launchVM) portsSkill() string {
+	if len(v.ports) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Ports of the VM reachable from this machine\n\n")
+	for _, p := range v.ports {
+		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM.\n", p.Host, p.Guest)
+	}
+	b.WriteString("\nA server in the VM that listens on one of these ports is reachable there\na few seconds after it starts listening. No other port of the VM is.\nFrom this session `localhost:PORT` answers only when the profile's\n`domains` list it: tell the user when it is refused.\n")
+	return b.String()
 }
 
 // describe says, for a launch's summary, what VM it gets.
@@ -516,7 +563,11 @@ func (v *launchVM) describe() string {
 	if !v.docker {
 		docker = "no Docker socket given"
 	}
-	return fmt.Sprintf("%s (vm %q); %s; %s; %s; %s", v.name, v.block, docker, mounts, network, idle)
+	ports := "no port published on this machine"
+	if len(v.ports) > 0 {
+		ports = "ports published on 127.0.0.1: " + vm.PortsText(v.ports)
+	}
+	return fmt.Sprintf("%s (vm %q); %s; %s; %s; %s; %s", v.name, v.block, docker, mounts, network, ports, idle)
 }
 
 // describeMounts says what a VM sees of this machine, from the text of

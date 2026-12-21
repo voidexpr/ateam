@@ -714,6 +714,7 @@ vm "docker" {
 | `idle_stop` | How long a VM a launch started stays up unused (no launch that uses it still runs, and its proxy let nothing through): a duration (`"30m"`), `"0"` (stops with its last launch) or `"never"`. Default `"never"`. Stopping loses nothing on disk; it ends running containers. |
 | `export_docker_socket` | `true`: a launch gets the Docker daemon of the VM (its socket, `DOCKER_HOST`, `DOCKER_CONFIG`). The template installs Docker; ateam adds the forward of the VM's `/var/run/docker.sock` to this machine. Default `false`. |
 | `mounts` | Folders of this machine every VM of the block sees, at the same path: `"PATH"` (read-only) or `"PATH:w"`. `"./"` is the launch's working folder. None by default. |
+| `ports` | The ports of a VM of the block reachable from this machine's `localhost`, and no other is: `"PORT"` (the same number on both sides) or `"HOST_PORT:GUEST_PORT"`. TCP. None by default. See [Ports](#ports-of-a-vm). |
 | `domains` | The hosts every VM of the block reaches: `HOST`, `*.HOST`, or either with `:PORT`. No `localhost` entry. With none, no network. |
 | `deny_domains` | Hosts refused even when a `domains` entry covers them. |
 | `domain_profiles` | Profiles whose `domains` and `deny_domains` the VM gets too, and nothing else of them: `["current", "dev/go"]`. `current` is the profile of the command that gets the VM. Default: none. The built-in `docker` has `["current"]`. See [Hosts from profiles](#hosts-from-profiles). |
@@ -744,12 +745,37 @@ Both have `domains = ["auth.docker.io"]`, which `docker build` asks for the toke
 | `domains` | Hosts added to the definition's `domains`. |
 | `deny_domains` | Hosts added to the definition's `deny_domains`. |
 | `domain_profiles` | Profiles added to the definition's `domain_profiles`. |
+| `ports` | Ports added to the definition's `ports`. |
 
-- The four lists add up across `use`, on top of the definition's.
+- The five lists add up across `use`, on top of the definition's.
 - A VM reaches the hosts written for it: the definition's, those of the profile's block, and those of the profiles named in `domain_profiles`. It reaches the profile's own `domains` only when `current` is named, as the built-in `docker` does.
 - A VM sees the folders written for it and no other. `capability/docker-no-mounts` mounts nothing, `capability/docker-project` the working folder; a profile of your own adds others. A working folder reached through a link is mounted under both its paths, the one typed and the one it resolves to. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A block that names no `vm` definition is refused.
+
+##### Ports of a VM
+
+A server that listens in a VM is reachable from this machine for the ports written, and no other.
+
+```hcl
+vm "app" {
+  clone_image = "app-base"
+  ports       = ["39496", "8080:3000"]   // localhost:39496 to the VM's 39496, localhost:8080 to its 3000
+}
+```
+
+- This machine's side is `127.0.0.1` alone, always: not another machine of your network. There is no option for another address.
+- In the VM, a server that listens on `127.0.0.1` or on every address (`0.0.0.0`) is reached alike. It answers on this machine a few seconds after it starts listening.
+- A port of this machine is a number from 1024 to 65535, and comes once in a VM's list; so does a port of the VM, from 1. For a server on a port under 1024 in the VM: `"8080:80"`.
+- With no `ports`, nothing of a VM is reachable from this machine, as before.
+- **Who reaches a published port: any process of yours on this machine.** Nothing of ateam's stands in front of it: the server's own login is the only one. A sandboxed launch reaches it like any port of this machine: under ateam-fence only with `localhost:PORT` in its `domains`, under nono with any host in its `domains` (nono opens all of localhost then). Another VM never does.
+- A port of this machine that something already listens on: the start fails and names it, and the VM is not started.
+- Ports are set when a VM starts. A launch that finds its VM running with another list stops it and starts it again, and is refused while another launch uses the VM, as for `mounts`.
+- Checked at each start of a VM with ports: a port of the VM that is not listed does not answer on this machine. The check takes about 6 seconds.
+- A server restarted on the same port within a few seconds, on another address than before (`127.0.0.1` then `0.0.0.0`), can lose its port on this machine until it is started again: Lima opens the new forward before it closes the one of before.
+- A VM made as a clone of another (`ateam vm up NAME --from VM`) gets the ports written for it, never its source's.
+- Two checkouts of one project that list the same port cannot both run: the second start is refused, with the port named. Give each its own number (a profile file a checkout).
+- By hand: `ateam vm up NAME --port PORT[:GUEST_PORT]`. `ateam vm ls` shows the ports of each VM.
 
 ##### Hosts from profiles
 
@@ -901,7 +927,7 @@ profile "myproject" {
 | `mac_sysctls` | macOS system values (`sysctl`) the command may read besides the backend's own list: a name (`"kern.hostid"`), a prefix (`"net.inet.*"`) or `"*"`. For a tool that fails with "Operation not permitted" under ateam-fence and reads one. See [ISOLATION.md → System values](ISOLATION.md#system-values-macos). |
 | `mac_system_info` | Kinds of macOS system information the command may ask the kernel for (Seatbelt `system-info`), which ateam-fence refuses otherwise: `"vfs.disk-space"` (the free space of a volume), or `"*"`. nono gives them. See [ISOLATION.md → System values](ISOLATION.md#system-values-macos). |
 | `sockets` | Unix sockets the command may connect to, by path: `"~/.colima/default/docker.sock"`. A path starts with `~` or `/`. Each is readable too, and replaces an exclude on that path. See [ISOLATION.md → Unix sockets](ISOLATION.md#unix-sockets). |
-| `vm "NAME" { }` | A block, not an attribute: the launch gets a VM of its own, a clone of the image of the [`vm` block](#vms) `NAME`, and with `export_docker_socket` its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The block takes `mounts`, `domains`, `deny_domains` and `domain_profiles`, added to the definition's. The VM reaches those hosts, and the profile's `domains` when `domain_profiles` holds `current` (the built-in `docker`), by a rule root in the VM cannot change. See [A VM in a profile](#a-vm-in-a-profile). |
+| `vm "NAME" { }` | A block, not an attribute: the launch gets a VM of its own, a clone of the image of the [`vm` block](#vms) `NAME`, and with `export_docker_socket` its Docker (`DOCKER_HOST`, `DOCKER_CONFIG`). The block takes `mounts`, `domains`, `deny_domains`, `domain_profiles` and `ports`, added to the definition's. The VM reaches those hosts, and the profile's `domains` when `domain_profiles` holds `current` (the built-in `docker`), by a rule root in the VM cannot change. See [A VM in a profile](#a-vm-in-a-profile). |
 | `env` | Variables set in the command's environment: `"NAME=VALUE"`. A value starting with `~/` is under the home. Across `use` the last entry of a name wins. Under a sandbox backend only, as every rule. |
 | `outside_commands` | Command lines the sandboxed command may have run outside its sandbox, typed as they are or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`), `current` for the rules of this launch, with flags for a few more (`"gh issue * @ current --domain api.github.com"`), or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. A hole by design, for what cannot run in a sandbox: see [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `command` | Saved command for `ateam run`. |

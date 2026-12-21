@@ -35,7 +35,7 @@ func TestTexts(t *testing.T) {
 // Codex), replaces the one before, and keeps itself out of git.
 func TestInstall(t *testing.T) {
 	work := t.TempDir()
-	if err := Install(work, VM); err != nil {
+	if err := Install(work, VM, ""); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := Text(VM)
@@ -54,7 +54,7 @@ func TestInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := Install(work, VM); err != nil {
+	if err := Install(work, VM, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range files {
@@ -65,13 +65,20 @@ func TestInstall(t *testing.T) {
 			t.Errorf("temporary files left: %v", left)
 		}
 	}
+	// What is the launch's own comes after the text.
+	if err := Install(work, VM, "\n## More\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(files[0]); !bytes.Equal(got, append(bytes.Clone(want), "\n## More\n"...)) {
+		t.Errorf("the skill with more:\n%s", got)
+	}
 	// One agent's folder that cannot be written: the other is told all the
 	// same, and the error says which was not.
 	blocked := t.TempDir()
 	if err := os.WriteFile(filepath.Join(blocked, ".claude"), []byte("a file, not a folder"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(blocked, VM); err == nil || !strings.Contains(err.Error(), ".claude") {
+	if err := Install(blocked, VM, ""); err == nil || !strings.Contains(err.Error(), ".claude") {
 		t.Errorf("an agent's folder that cannot be made: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(blocked, ".agents", "skills", "ateam-vm", "SKILL.md")); err != nil {

@@ -60,7 +60,7 @@ func TestLaunchSummarySections(t *testing.T) {
 	for section, says := range map[string][]string{
 		"PROFILE":          {"\n                  sandbox\n                    sandbox/ateam-fence/project\n", "vmtest\n                    capability/docker-no-mounts\n"},
 		"FILES":            {"paths  ", "sandbox/secrets"},
-		"VM":               {". (read and write)", "ghcr.io", "after 30m0s unused", "given to the command"},
+		"VM":               {". (read and write)", "ghcr.io", "after 30m0s unused", "given to the command", "127.0.0.1:8080 to its port 3000"},
 		"OUTSIDE COMMANDS": {"ateam-vm-exec *"},
 		"BY LAUNCH":        {"run, shell      nothing", "api.anthropic.com", "extra.example.com"},
 	} {

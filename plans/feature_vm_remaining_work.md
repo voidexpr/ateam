@@ -3,6 +3,9 @@
 Written 2026-12-21, at e0f9102. One file for the state of the VM work and
 what is left of it. Nothing below is built unless section 1 says so.
 
+- **State on 2026-12-21**: 1.0 and 1.1 are built and run on macOS, on
+  the branch `worktree-agent-a1bda3ec8678e14c6`, not merged. Each says
+  what was found and what is left, under its section.
 - **It replaces** five plans, removed from the tree on 2026-12-21:
   `feature_vm_followups.md`, `feature_vm_impl_plan.md`,
   `feature_vm_critic.md`, `feature_vm_lima_build_spec.md`,
@@ -37,6 +40,8 @@ Built, and run for real on macOS and on Linux:
 - `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up` and
   `ateam-vm-exec` from a session; the skill file that tells the agent.
 - `make test-vm`.
+- On macOS only so far: Docker and the working folder (1.0), port
+  mapping (1.1).
 
 Built, and not run for real (state of 2026-12-16):
 
@@ -47,7 +52,8 @@ Built, and not run for real (state of 2026-12-16):
 
 Limits that matter below:
 
-- No port of a guest is published on this machine.
+- A port of a guest is published on this machine only when listed
+  (`ports`, 1.1).
 - `ateam-vm-exec` passes no input.
 - One VM a launch.
 - A VM is shared by the launches of a folder; its hosts are those of the
@@ -264,14 +270,99 @@ In ateam's code:
   and one bound to `0.0.0.0`; an unlisted one is refused; two different
   numbers; a changed list; a taken port; a clone.
 
-To trace before building:
+Traced before building (2026-12-21, Lima 2.2.1: its source,
+`pkg/hostagent` and `pkg/portfwd`, then a real run on macOS):
 
-- How Lima carries a forwarded connection on macOS: through its ssh
-  connection or its guest agent's socket. The profile allows both today.
-  Whether the bind is the only thing to open.
-- On Linux nothing is sandboxed on this machine's side, and QEMU's
-  `restrict=on` does not cut Lima's ssh connection. To run.
-- Whether one Lima rule covers both listener addresses, or two are needed.
+- **How Lima carries a forwarded connection.** Lima's host process
+  listens itself on the port of this machine (`portfwd.Listen`), and
+  carries each connection to its agent in the guest as a gRPC stream,
+  over the link it already has: a vsock with vz
+  (`LimaVzDriver.GuestAgentConn`), the socket `ga.sock` of the VM's
+  folder with QEMU. The agent dials the port in the guest. ssh is the
+  older way (`LIMA_SSH_PORT_FORWARDER=true`), not the default since
+  Lima 1.1.
+  - So on macOS **the bind is the only thing to open** in the profile of
+    the host process: `(allow network-bind (local tcp "localhost:PORT"))`.
+    Inbound connections were never closed there, and the link to the
+    guest is not a network operation the profile judges (vsock) or is
+    already allowed (a socket of the VM's folder). Confirmed by the run.
+  - The listener is made when the guest starts listening, not at the
+    start: the agent reports its listeners every 3 seconds or so. A port
+    answers a few seconds after its server starts.
+  - A port of this machine under 1024: on macOS Lima listens on every
+    address for it (`0.0.0.0`) and filters after it accepts. Refused in
+    the configuration for that reason.
+  - A port of this machine that is taken: Lima logs it and goes on, the
+    start does not fail. ateam tries the port itself before it starts
+    anything.
+- **One rule covers both listener addresses.** A rule's guest address
+  defaults to `127.0.0.1`, and `forwardingAddresses` then matches a
+  listener on `127.0.0.1`, on `::1`, and on every address (`0.0.0.0`,
+  `::`). Confirmed by the run: a server on `127.0.0.1` and one on
+  `0.0.0.0` both answer. Not matched: a server bound to one other
+  address of the VM.
+- **Linux: not run.** Read only: nothing is sandboxed on this machine's
+  side there, the host process listens as on macOS, and with QEMU the
+  agent's link is `ga.sock` in the VM's folder, which `restrict=on` has
+  no hand in. To run on `meerdog` (`make test-vm`, step 10).
+- Found on the way, for 2.3: Lima's host process sets the guest's clock
+  itself, every 10 seconds, through the agent
+  (`pkg/hostagent/timesync.go`). That is what steps the clock after a
+  sleep of the machine.
+
+**Done (2026-12-21, branch `worktree-agent-a1bda3ec8678e14c6`).**
+
+- `ports` on a `vm` block and on a profile's block
+  (`internal/runtime/vm.go`), `ateam vm up --port`, the Lima rules
+  (`start.go`), the bind in the macOS profile (`confine.go`).
+- The ports of a VM are ateam's record (`~/.ateam/state/vm/NAME/ports`),
+  not kept in Lima's config: each confined start writes the rules again.
+  So a clone has no port, a start that names none keeps the list, and
+  `ateam vm ls` reads them with no call more.
+- A changed list: `launchVM.syncPorts`, like `syncMounts`.
+- Shown by `ateam vm ls` (a column), the `vm` line of a launch and of
+  `--dry-run`, the launch summary, `ateam profile show`, and the skill
+  file, which gets a section with the launch's ports.
+- `make test-vm`, step 10. Run for real on macOS (2026-12-21), all of
+  it passes: a listed port with a server on `127.0.0.1` and one on
+  `0.0.0.0`, under another number; an unlisted port and the guest's own
+  number closed; a sandboxed session (ateam-fence) with and without
+  `localhost:PORT` in its `domains`; a changed list; a taken port, with
+  the VM left stopped; a clone; `ateam vm up --port`.
+- Seen once in these runs, not looked into: a VM stopped and started
+  twice in a row (two launches that disagreed on its mounts) failed the
+  start check of transparent mode the second time ("names resolve to
+  ''"), and was stopped. The test's profiles no longer disagree.
+
+Decisions taken, to look at:
+
+- **The start check is the negative one only.** A listener is started
+  in the VM on a port no rule lists, given 6 seconds, and asked for from
+  this machine. Only for a VM with ports.
+  - A first version also started a listener on the first listed port and
+    waited for it to answer here, to know when Lima had seen both. It was
+    dropped: ateam's listener took the port from the VM's own server
+    when that one starts with the VM, and the run showed a second fault
+    (next point).
+  - So the check rests on a wait. And a listed port that does not work
+    is not found at the start: `make test-vm` covers it.
+- **A port of the VM comes once in a list** too, not only a port of this
+  machine: Lima takes the first rule that matches a guest port, and a
+  second one would publish nothing.
+- **`--port` is not "like `--mount`" in one way**: `--mount` is for a VM
+  to make, `--port` applies to any VM at its next start, and is refused
+  under a VM that runs with another list (stop it first).
+- **Found in Lima**: when a listener on a port is replaced within one
+  report of the agent by a listener on another address (`0.0.0.0:P` ends,
+  `127.0.0.1:P` starts), Lima opens the new forward before it closes the
+  old one, the new one fails to listen, and the port stays closed on this
+  machine until the server is started again. A server restarted on the
+  same address is not concerned. Written in CONFIG.md.
+
+Left of 1.1:
+
+- The run on Linux.
+- Two checkouts and one port (the "Open" point below): not touched.
 
 Accepted by the owner (2026-12-21), for a VM that publishes ports:
 

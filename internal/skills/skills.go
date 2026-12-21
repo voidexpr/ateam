@@ -65,12 +65,14 @@ func Dirs(workDir, name string) []string {
 // has it, and not meant to be edited. Its folder ignores itself for git,
 // so the project's own .gitignore is not touched. The file is left there
 // after the launch: other launches of the folder may be using it, and
-// its text says how an agent checks that it applies.
-func Install(workDir, name string) error {
+// its text says how an agent checks that it applies. more is added at
+// its end: what is this launch's own (the ports of its VM), "" for none.
+func Install(workDir, name, more string) error {
 	text, err := Text(name)
 	if err != nil {
 		return err
 	}
+	text = append(text, more...)
 	// Each agent's is tried: one that cannot be written (a folder the
 	// project protects) does not keep the other from being told.
 	var errs []error

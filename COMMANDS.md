@@ -705,6 +705,7 @@ ateam run --profile sandbox/ateam-fence/project,capability/docker-project -- doc
 - **A VM that gives Docker and does not see the working folder**: the launch says so in one line. `docker run -v "$PWD":...` gets an empty folder there, which Docker makes on the VM's own disk, with no error.
 - **A working folder reached through a link** (`~/projects` to `~/SyncDatabox/projects`) is mounted under both paths, the one typed and the one it resolves to.
 - **A folder of the VM's own disk under a path that is now mounted** (left by such an empty `-v`, or copied there by hand) is hidden by the mount. A launch that starts the VM says so and names the path; nothing is removed.
+- **Ports**: no port of the VM is reachable from this machine but those of `ports` in the `vm` block or the profile's block (`ports = ["8080:3000"]`: `localhost:8080` here is port 3000 of the VM), on `127.0.0.1` alone. See [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm). A VM that runs with other ports than the profile's now is stopped and started again, as for mounts. `ateam shell --dry-run ...` and `ateam vm ls` show them.
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
 - A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image.
@@ -727,6 +728,7 @@ ateam vm rebuild docker                        # build the image of the block do
 ateam vm prune --dry-run                       # the images nothing uses
 # a VM by hand, outside any profile:
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
+ateam vm up build --port 8080:3000             # localhost:8080 here is port 3000 of the VM (set at a start)
 ```
 
 **Which VMs a command means.** `up`, `stop`, `rm`, `log` and `rebuild` take the same argument. The folder is the current one (the project's root inside a project).
@@ -755,11 +757,13 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 | `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
 | `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
+| `--port PORT[:GUEST_PORT]` | A port of the VM reachable from this machine's `127.0.0.1`: `PORT` here leads to `GUEST_PORT` there, the same number when one is given. Repeatable. The ports given replace the VM's list and are kept with it: a later `up` with no `--port` publishes the same. They are set at a start: a VM that runs with other ports is refused, `ateam vm stop` it first. For one VM. Not with `--open`. |
 | `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
 | `--all` | Every folder's VMs, not this folder's. |
 
 - **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
+- **No port of a VM is published on this machine** but those it was given (`ports`, `--port`), each on `127.0.0.1`: Lima forwards every port a guest listens on by itself, and ateam's rules for a VM forward the listed ones and no other. For a VM with ports the start also checks, from this machine, that a port of the VM that is not listed does not answer (about 6 seconds). A clone starts with no port of its source.
 - A VM that runs and was not started by `ateam vm up` (by `limactl start`) is refused: its network is not confined.
 - Given no `--domain`, a VM keeps the list it had, over a stop too.
 - **Transparent mode**: in a confined VM every name resolves to one stand-in address, and what connects to it is carried to the VM's proxy, which reads the host in the connection's first bytes (a TLS server name, an HTTP Host) and judges it like any request. So a container, a build step or a tool that is told no proxy works, held to the same list, and the `docker` command is given no proxy setting and no password. A connection to an address by number, or one that names no host, is refused. An image with no `dnsmasq`, `socat` and `nft` in it has no transparent mode: its containers are told the proxy by `DOCKER_CONFIG`.

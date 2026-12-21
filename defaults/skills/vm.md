@@ -65,6 +65,11 @@ that starts it.
   What you install is there next time. Other sessions of this folder
   share the VM.
 
+- **Ports:** nothing that listens in the VM is reachable from this
+  machine, unless a section "Ports of the VM reachable from this machine"
+  ends this file. Without it, reach a server in the VM from inside the VM:
+  `ateam-vm-exec curl -s http://localhost:PORT/`.
+
 ## What it is not
 
 - Not a place for secrets: whatever is in the VM can be read by anything

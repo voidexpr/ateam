@@ -31,6 +31,12 @@
 #      exists are changed, the folder is seen under the path typed and
 #      the resolved one, and what Docker left on the VM's disk under the
 #      mount is reported
+#  10. ports: a listed port of the VM answers on this machine's
+#      127.0.0.1, for a server on 127.0.0.1 and for one on 0.0.0.0, under
+#      another number too; a port that is not listed does not; a session
+#      reaches one only with localhost:PORT in its domains; a changed
+#      list is applied; a port of this machine that is taken stops the
+#      start; a clone publishes none; `ateam vm up --port`
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -47,12 +53,15 @@ mkdir -p "$WORK" && cd "$WORK" || exit 2
 echo "seen from the VM" > marker.txt
 rm -f by-root.txt by-user.txt
 # A profile file. It changes the built-in vm "docker" for this folder's
-# launches: how long the VM idles (never, by default). Its profile adds
-# nothing: a file that is named is loaded for the session and for its
-# places alike.
+# launches: how long the VM idles (never, by default) and what it sees,
+# so that every launch of the folder gives the VM the same mounts,
+# whatever its profiles (vmtest-npm below gives a session the VM too).
+# Its first profile adds nothing: a file that is named is loaded for the
+# session and for its places alike.
 cat > vmtest.hcl <<'HCL'
 vm "docker" {
   idle_stop = "10s"
+  mounts    = ["./:w"]
 }
 profile "vmtest-idle" {
 }
@@ -190,6 +199,75 @@ case "$out" in *"its own disk holds files at $BASE/link/linked"*) pass "what Doc
 out=$("$ATEAM" env 2>&1)
 case "$out" in *"VM $VM2: mounted: "*"$BASE/link/linked:w"*"$BASE/real/linked:w"*) pass "ateam env lists the VM's mounts" ;; *) fail "ateam env and the VM's mounts" "$(echo "$out" | grep -i vm)" ;; esac
 cd "$WORK" || exit 2
+
+echo "===== 10. ports of the VM on this machine's 127.0.0.1 (47811 to 47816 here)"
+for f in ports:'"47811", "47812:8000"' ports2:'"47814:8000"' taken:'"47815"'; do
+  printf 'profile "vmtest-%s" {\n  vm "docker" { ports = [%s] }\n}\n' "${f%%:*}" "${f#*:}" > "vm${f%%:*}.hcl"
+done
+# Without vmtest.hcl: its idle stop would end the VM under the checks
+# made from this machine, which are no launch and no request of the VM.
+WITH="--profile sandbox/ateam-fence/project --profile capability/docker-project --profile"
+vm_serve() { # VM ADDRESS PORT: an HTTP server in the VM, which says its port
+  limactl shell --start=false "$1" -- sh -c "mkdir -p /tmp/ateam-ports/$3 && cd /tmp/ateam-ports/$3 && echo 'guest port $3' > id && nohup python3 -m http.server $3 --bind $2 </dev/null >/dev/null 2>&1 &" 2>/dev/null
+}
+from_here() { curl -s -m 3 "http://127.0.0.1:$1/id" 2>/dev/null; }
+wait_port() { # PORT TEXT: until the port of this machine answers TEXT, 30 s at most
+  i=0
+  while [ "$i" -lt 30 ]; do
+    case "$(from_here "$1")" in *"$2"*) return 0 ;; esac
+    sleep 1; i=$((i + 1))
+  done
+  return 1
+}
+vm_ports() { "$ATEAM" vm ls 2>/dev/null | awk -v n="$1" '$1 == n {print $11}'; }
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl -- true 2>&1)
+if [ "$(vm_status "$VM")" = Running ] && [ "$(vm_ports "$VM")" = "47811,47812:8000" ]; then pass "the VM started with its ports, and the start check passed ($(vm_ports "$VM"))"
+else fail "the start of a VM with ports ($(vm_status "$VM"), ports '$(vm_ports "$VM")')" "$out"; fi
+vm_serve "$VM" 127.0.0.1 47811; vm_serve "$VM" 0.0.0.0 8000; vm_serve "$VM" 0.0.0.0 47813
+if wait_port 47811 "guest port 47811"; then pass "a listed port answers: a server on 127.0.0.1 in the VM"; else fail "47811, a server on 127.0.0.1 in the VM" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if wait_port 47812 "guest port 8000"; then pass "a listed port answers under another number: a server on 0.0.0.0 in the VM"; else fail "47812 to 8000, a server on 0.0.0.0 in the VM" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if [ -z "$(from_here 47813)" ]; then pass "a port that is not listed does not answer"; else fail "47813, on no list, answers on this machine"; fi
+if [ -z "$(from_here 8000)" ]; then pass "a port listed under another number does not answer under its own"; else fail "8000 answers on this machine"; fi
+grep -e 'orwarding TCP' "$LIMA_HOME/$VM/ha.stderr.log" | tail -6 | sed 's/.*"msg":"\([^"]*\)".*/      Lima: \1/'
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl --domain localhost:47811 -- curl -s -m 5 http://localhost:47811/id 2>&1)
+case "$out" in *"guest port 47811"*) pass "a session reaches the port with localhost:47811 in its domains" ;; *) fail "a session with localhost:47811 in its domains" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports.hcl -- curl -s -m 5 http://localhost:47811/id 2>&1)
+case "$out" in *"guest port 47811"*) fail "a session with no localhost in its domains reached the port" "$out" ;; *) pass "a session without it does not" ;; esac
+
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmports2.hcl -- true 2>&1)
+case "$out" in *"its ports change"*) pass "a changed list: the VM is stopped and started again" ;; *) fail "the ports were not changed" "$out" ;; esac
+vm_serve "$VM" 0.0.0.0 8000
+if wait_port 47814 "guest port 8000"; then pass "the new port answers"; else fail "47814 to 8000 after the change" "$(tail -5 "$LIMA_HOME/$VM/ha.stderr.log")"; fi
+if [ -z "$(from_here 47812)" ]; then pass "the port of before no longer answers"; else fail "47812 still answers after the change"; fi
+
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+nc -l 127.0.0.1 47815 >/dev/null 2>&1 &
+taker=$!
+sleep 1
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $WITH ./vmtaken.hcl -- true 2>&1)
+kill "$taker" 2>/dev/null
+case "$out" in *"the port 47815 of this machine"*) pass "a port of this machine that is taken: the launch names it" ;; *) fail "a taken port" "$out" ;; esac
+if [ "$(vm_status "$VM")" = Stopped ]; then pass "and the VM is not started"; else fail "the VM is $(vm_status "$VM") after a start that was refused"; fi
+
+CLONE=vmtest-clone
+out=$("$ATEAM" vm up "$CLONE" --from "$VM" 2>&1)
+if [ "$(vm_status "$CLONE")" = Running ] && [ "$(vm_ports "$CLONE")" = "-" ] && [ "$(vm_ports "$VM")" = "47814:8000" ]; then
+  pass "a clone of a VM with ports is given none"
+  vm_serve "$CLONE" 0.0.0.0 8000
+  sleep 10
+  if [ -z "$(from_here 47814)" ]; then pass "and its source's port does not answer"; else fail "47814 answers from the clone"; fi
+else fail "the clone ($(vm_status "$CLONE"), ports '$(vm_ports "$CLONE")'; its source '$(vm_ports "$VM")')" "$out"; fi
+"$ATEAM" vm rm "$CLONE" >/dev/null 2>&1
+
+out=$("$ATEAM" vm up "$VM" --port 47816:8000 2>&1)
+vm_serve "$VM" 127.0.0.1 8000
+if [ "$(vm_ports "$VM")" = "47816:8000" ] && wait_port 47816 "guest port 8000"; then pass "ateam vm up --port: the port answers"; else fail "ateam vm up --port (ports '$(vm_ports "$VM")')" "$out"; fi
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'

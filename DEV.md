@@ -387,13 +387,14 @@ A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `
 
 | What | Where |
 |---|---|
-| The `vm` block and a profile's `vm "NAME" {}` block (`ProfileVM`): layering, checks, the errors for the attributes of before, `LaunchVMs` | `internal/runtime/vm.go` |
+| The `vm` block and a profile's `vm "NAME" {}` block (`ProfileVM`): layering, checks (`ParseVMPort`, `CheckVMPorts`), the errors for the attributes of before, `LaunchVMs` | `internal/runtime/vm.go` |
 | A profile's `vm` blocks read and added up across `use`; the profile attributes `vm` and `mounts` of before, refused | `internal/runtime/config.go`, `profile_compose.go` |
 | The built-in `vm "docker"` block (one Lima template), the profiles `capability/docker-project`, `capability/docker-no-mounts` and `capability/docker-host-danger` | `defaults/ateam.hcl` |
 | `Driver`, the interface of a VM technology, and what a driver must do to hold a VM's network | `internal/vm/driver.go` |
 | What is the same for any driver: a confined start (the proxy, the setup in the guest, the start check), stop, remove | `internal/vm/machines.go`, `up.go` |
 | The Lima driver, over `limactl` (no Lima library) | `internal/vm/lima/lima.go` |
-| Lima: a held start (the VM's config told its proxy, closed to this machine) | `internal/vm/lima/start.go` |
+| Lima: a held start (the VM's config told its proxy, closed to this machine but for the ports listed) | `internal/vm/lima/start.go` |
+| A VM's ports: the record, the refusal of a taken port, the check from this machine at a start (an unlisted port does not answer; the listed ones are not touched) | `internal/vm/machines.go` (`Ports`, `portsFree`, `checkPorts`) |
 | Lima on macOS: the sandbox of Lima's host process | `internal/vm/lima/confine.go` |
 | Lima on Linux: the QEMU wrapper (`_vm-qemu`) and the pipe to the proxy (`_vm-pipe`) | `internal/vm/lima/qemu.go` |
 | Images: one a block (`img-BLOCK-KEY`), its key (driver, template, build hosts), the build by one confined start, the images nothing uses (`ateam vm prune`) | `internal/vm/image.go` |
@@ -414,12 +415,14 @@ On disk:
   - `started`: the pid of Lima's host process as ateam started it. A VM whose `ha.pid` differs was started another way and is refused.
   - `docker/`: the Docker client config handed to a launch (`DOCKER_CONFIG`).
   - `leases/PID`, `keeper.pid`, `idle_stop`: who uses the VM, and what stops it.
+  - `ports`: the ports of the VM published on this machine at its last confined start, `HOST:GUEST` a line. Read back by a start that names none, by `ateam vm ls`, and by a launch to know whether to restart.
   - `mounts`: what the VM was made to see. `image`: the image it was cloned from; `image-told`: the newer image a launch last said it is not a clone of. `built`: an image whose build ended well.
 
 Rules that are easy to break:
 
 - Planning a launch makes nothing (`planLaunchVM`): a dry run and `profile show` plan one too. The VM is made in `create` and started in `up`.
 - A confined start fails closed: any error after `limactl start` stops the VM and its proxy.
+- Ports are not part of a VM's Lima config between starts: every confined start writes `.portForwards` again from the hold (the socket forwards, the listed ports, then the rules that forward nothing, in that order: Lima takes the first that matches). On macOS each listed port is one more `network-bind` of the host process's sandbox (`confine.go`). A port's rule keeps Lima's default guest address, `127.0.0.1`, which also matches a server on `0.0.0.0`.
 - On Linux ateam is built without cgo (`make build`), or the proxy's child cannot confine itself and `up` refuses.
 - Real runs: `make test-vm`, from a plain terminal.
 
