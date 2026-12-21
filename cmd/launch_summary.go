@@ -207,6 +207,7 @@ func (p *launchPlan) summarize(out io.Writer) {
 			s.row(group, state, source)
 		}
 		s.rows("system values", entriesOf(p.prof, "mac_sysctls", policy.Sysctls), summaryReads, "values", "none")
+		s.rows("system info", entriesOf(p.prof, "mac_system_info", policy.SystemInfo), summaryReads, "kinds", "none")
 	} else {
 		s.row("clipboard", "no rule on Linux: what the display's socket allows", "")
 	}

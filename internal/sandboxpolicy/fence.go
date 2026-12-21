@@ -28,6 +28,7 @@ type fenceMacOS struct {
 	Sysctl struct {
 		Read []string `json:"read,omitempty"`
 	} `json:"sysctl"`
+	SystemInfo []string `json:"systemInfo,omitempty"`
 }
 
 type fenceNetwork struct {
@@ -188,11 +189,12 @@ func RenderFence(p *Policy, goos string) (*FenceConfig, error) {
 		Command:  fenceCommand{UseDefaults: false},
 		AllowPty: true,
 	}
-	if names := p.machServices(true); goos == "darwin" && len(names)+len(p.Sysctls) > 0 {
+	if names := p.machServices(true); goos == "darwin" && len(names)+len(p.Sysctls)+len(p.SystemInfo) > 0 {
 		cfg.MacOS = &fenceMacOS{}
 		cfg.MacOS.Mach.Lookup = names
 		cfg.MacOS.Mach.Register = p.registeredServices()
 		cfg.MacOS.Sysctl.Read = p.Sysctls
+		cfg.MacOS.SystemInfo = p.SystemInfo
 	}
 	// fence's list holds names alone. The rest is given to ateam's proxy
 	// when the command starts (FenceReach).

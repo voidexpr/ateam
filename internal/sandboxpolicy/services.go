@@ -16,7 +16,8 @@ import (
 // The names were read in the system's log of refusals, from pbpaste,
 // diskutil list, system_profiler SPStorageDataType and
 // networksetup -listallhardwareports under ateam-fence (macOS 26,
-// 2026-12-07). A tool may ask for more once these answer.
+// 2026-12-07), and from say (2026-12-17, 2026-12-21). A tool may ask for
+// more once these answer.
 var serviceGroups = map[string][]string{
 	// The pasteboard: what was copied last, a password included.
 	"clipboard": {"com.apple.pasteboard.1"},
@@ -24,6 +25,21 @@ var serviceGroups = map[string][]string{
 	"disks": {"com.apple.DiskArbitration.diskarbitrationd", "com.apple.storagekitd", "com.apple.storagekitd.dm"},
 	// The authorization service: networksetup asks it even to list.
 	"authorization": {"com.apple.authd"},
+	// Core Audio: playing and recording sound (say, afplay). Recording
+	// still needs the microphone permission macOS gives the terminal.
+	"audio": {"com.apple.audio.*", "com.apple.audioanalyticsd"},
+	// Speech: the list of voices say and the speech synthesizers read.
+	"speech": {"com.apple.accessibility.voices", "com.apple.ax.MauiTTSSupport.*"},
+	// App extensions: finding and starting one (a speech synthesizer is
+	// an audio extension, run as its own process outside the sandbox), and
+	// the privacy checks (TCC) it makes. A group of openOnlyGroups.
+	"extensions": {"com.apple.pluginkit.pkd", "com.apple.CoreServices.coreservicesd", "com.apple.tccd", "com.apple.tccd.system", "com.apple.runningboard"},
+	// The preferences daemon: a program reads its preferences through it.
+	// fence allows reading preferences, but not reaching the daemon, so a
+	// program falls back on the files, which a profile closes; say then
+	// produces nothing. Refused without a trace in the system's log. A group
+	// of openOnlyGroups.
+	"preferences": {"com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent"},
 	// Chrome's own: its first process registers the service, and the ones
 	// it starts (a tab, the network) look it up to be given their part.
 	// Without it Chrome stops at launch. A group of registeredGroups.
@@ -41,6 +57,12 @@ var serviceGroups = map[string][]string{
 // itself (a Mach register), besides reaching them. Both backends refuse
 // every other registration.
 var registeredGroups = []string{"chrome"}
+
+// openOnlyGroups are the groups that listing opens under ateam-fence, and
+// that nono leaves as it is when they are not listed: services much of
+// macOS asks for, which nono reaches by default; denying them in every
+// launch that does not list the group would break unrelated tools.
+var openOnlyGroups = []string{"extensions", "preferences"}
 
 // ServiceGroups lists the names a profile's services may hold.
 func ServiceGroups() []string {
@@ -67,11 +89,11 @@ func (p *Policy) addServices(groups []string) error {
 }
 
 // machServices returns the service names of the groups the policy opens
-// (open) or of every other group ateam knows.
+// (open) or of every other group ateam knows, but openOnlyGroups.
 func (p *Policy) machServices(open bool) []string {
 	var names []string
 	for _, group := range ServiceGroups() {
-		if slices.Contains(p.Services, group) == open {
+		if slices.Contains(p.Services, group) == open && (open || !slices.Contains(openOnlyGroups, group)) {
 			names = append(names, serviceGroups[group]...)
 		}
 	}
@@ -110,6 +132,27 @@ func serviceRules(p *Policy) []string {
 		rules = append(rules, fmt.Sprintf("(allow mach-register %s)", machName(name)))
 	}
 	return rules
+}
+
+// systemInfoEntry is a kind of system information, or "*".
+var systemInfoEntry = regexp.MustCompile(`^(\*|[A-Za-z0-9_][A-Za-z0-9_.-]*)$`)
+
+// addSystemInfo records the kinds of system information a launch may ask
+// the kernel for (Seatbelt system-info), each once: the free space of a
+// volume ("vfs.disk-space"), which say asks for. A program gets it by kind,
+// not through a file or a system value. fence refuses every kind; nono
+// gives them, so the entries change nothing there.
+func (p *Policy) addSystemInfo(kinds []string) error {
+	for _, kind := range kinds {
+		if !systemInfoEntry.MatchString(kind) {
+			return fmt.Errorf(`mac_system_info entry %q: want a kind ("vfs.disk-space") or "*"`, kind)
+		}
+		if !slices.Contains(p.SystemInfo, kind) {
+			p.SystemInfo = append(p.SystemInfo, kind)
+		}
+	}
+	slices.Sort(p.SystemInfo)
+	return nil
 }
 
 // sysctlEntry is a system value's name, a prefix ending in "*", or "*".

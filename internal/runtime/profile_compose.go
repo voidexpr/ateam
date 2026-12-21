@@ -150,6 +150,7 @@ func mergeComposed(dst, src *ProfileConfig, origin func(key string) string) {
 	set("listen", &dst.Listen, src.Listen)
 	set("mac_services", &dst.Services, src.Services)
 	set("mac_sysctls", &dst.Sysctls, src.Sysctls)
+	set("mac_system_info", &dst.SystemInfo, src.SystemInfo)
 	set("sockets", &dst.Sockets, src.Sockets)
 	set("env", &dst.Env, src.Env)
 	for _, v := range src.VMs {

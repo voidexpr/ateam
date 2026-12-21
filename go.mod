@@ -48,4 +48,4 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 )
 
-replace github.com/fencesandbox/fence => github.com/voidexpr/fence v0.0.0-20261217012821-96143a8d255b
+replace github.com/fencesandbox/fence => github.com/voidexpr/fence v0.0.0-20261221131539-30c80d5c98be

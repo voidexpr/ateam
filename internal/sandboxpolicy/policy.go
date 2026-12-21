@@ -134,6 +134,11 @@ type Policy struct {
 	// the backend's own list, sorted: a name, a prefix ending in "*", or
 	// "*". Under nono every value is readable already. No effect on Linux.
 	Sysctls []string
+	// SystemInfo lists the kinds of macOS system information the command
+	// may ask the kernel for besides what the backend gives, sorted
+	// ("vfs.disk-space", or "*"). nono gives them on its own. No effect on
+	// Linux.
+	SystemInfo []string
 	// Sockets lists the Unix sockets the command may connect to. Each is
 	// also a read: a backend needs the path visible. No other socket can
 	// be connected to on macOS; on Linux the fence backend has no rule on
@@ -203,6 +208,8 @@ type Input struct {
 	Services []string
 	// Sysctls entries: "kern.hostid", "net.inet.*" or "*".
 	Sysctls []string
+	// SystemInfo entries: "vfs.disk-space" or "*".
+	SystemInfo []string
 
 	// Sockets are the Unix sockets the launch itself serves for the command
 	// (the command broker's), by path: "why" says what for.
@@ -325,6 +332,9 @@ func Build(in Input) (*Policy, error) {
 		return nil, err
 	}
 	if err := p.addSysctls(in.Sysctls); err != nil {
+		return nil, err
+	}
+	if err := p.addSystemInfo(in.SystemInfo); err != nil {
 		return nil, err
 	}
 	if err := p.addEnv(in.Env); err != nil {

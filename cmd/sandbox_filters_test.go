@@ -951,3 +951,51 @@ profile "acc" {
 		t.Error("an unknown --mode is refused")
 	}
 }
+
+// mac_system_info of a profile reaches fence, which refuses every kind of
+// system information otherwise; the summary names the entries.
+func TestProfileSystemInfo(t *testing.T) {
+	launchFixture(t)
+	file := writeProfileFile(t, `
+profile "info" {
+  use             = ["sandbox/ateam-fence/open"]
+  mac_system_info = ["vfs.disk-space"]
+}
+`)
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.policy.SystemInfo, []string{"vfs.disk-space"}) {
+		t.Fatalf("system info = %v", plan.policy.SystemInfo)
+	}
+	if goruntime.GOOS != "darwin" {
+		return
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "mac_system_info vfs.disk-space\n") {
+		t.Errorf("the summary does not name the system information:\n%s", out.String())
+	}
+	rendered, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS)
+	if err != nil || rendered.MacOS == nil || !slices.Equal(rendered.MacOS.SystemInfo, []string{"vfs.disk-space"}) {
+		t.Fatalf("fence config: %+v, %v", rendered.MacOS, err)
+	}
+	configFile := filepath.Join(t.TempDir(), "fence.json")
+	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := loadFenceConfig(configFile); err != nil || !slices.Equal(cfg.MacOS.SystemInfo, []string{"vfs.disk-space"}) {
+		t.Errorf("fence reads the system information: %v, %v", cfg, err)
+	}
+
+	bad := writeProfileFile(t, `
+profile "infobad" {
+  use             = ["sandbox/ateam-fence/open"]
+  mac_system_info = ["vfs.*"]
+}
+`)
+	if _, err := planLaunch(&launchFlags{profiles: []string{bad}}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "mac_system_info") {
+		t.Errorf("a kind with a wildcard: %v", err)
+	}
+}

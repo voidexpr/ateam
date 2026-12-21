@@ -68,8 +68,8 @@ github.com/vbauerster/mpb/v8 v8.12.0 h1:+gneY3ifzc88tKDzOtfG8k8gfngCx615S2ZmFM4l
 github.com/vbauerster/mpb/v8 v8.12.0/go.mod h1:V02YIuMVo301Y1VE9VtZlD8s84OMsk+EKN6mwvf/588=
 github.com/voidexpr/autoversion v0.0.0-20261204162744-3f035f962ac1 h1:TZksMCB7d+ijftwl1MEuWM+GmyG+A01gpnAcH+t3bgs=
 github.com/voidexpr/autoversion v0.0.0-20261204162744-3f035f962ac1/go.mod h1:hRdzJ3bwgEhLUhMONyhyTite225eCaoeuPtv8cIFREQ=
-github.com/voidexpr/fence v0.0.0-20261217012821-96143a8d255b h1:kdtbXvFP8Cuk7MEyUpHMhxTM6cJ2vmB1KO933HGFho8=
-github.com/voidexpr/fence v0.0.0-20261217012821-96143a8d255b/go.mod h1:OOJYEswHfU0VLnHRgVIjoGdnf9VwikUfqDhUbM3GjB4=
+github.com/voidexpr/fence v0.0.0-20261221131539-30c80d5c98be h1:b+rE0Uyu5Jcqt5cSNuRy19TMy9gVIJ48oYGTofXqQWU=
+github.com/voidexpr/fence v0.0.0-20261221131539-30c80d5c98be/go.mod h1:OOJYEswHfU0VLnHRgVIjoGdnf9VwikUfqDhUbM3GjB4=
 github.com/yuin/goldmark v1.8.2 h1:kEGpgqJXdgbkhcOgBxkC0X0PmoPG1ZyoZ117rDVp4zE=
 github.com/yuin/goldmark v1.8.2/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc7iBKg=
 github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPccHs=

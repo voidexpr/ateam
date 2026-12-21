@@ -74,7 +74,7 @@ Requires `nono` in `PATH` (tested with 0.82). macOS only for now. A second backe
 | Network | The profile's `domains`: hosts, `localhost`, `localhost:PORT`; `deny_domains` refuses a host inside them. Without any, the network is closed, localhost included. localhost is opened by its own entries: on macOS it is this machine's, under ateam-fence one port at a time or whole (nono opens all of it with any host); on Linux the sandbox has one of its own. See [CONFIG.md → Network rules](CONFIG.md#network-rules). |
 | ateam's own files | Closed: the user's ateam directory, and in the project's `.ateam/` everything but `runtime/`, `shared/`, `prompts/`, `cache/` and `.gitignore`. |
 | Git | `.git/config` and `.git/hooks` of the working folder are read-only where the folder is writable. A hook planted there would run outside the sandbox later. |
-| System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`, `chrome`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
+| System services (macOS) | The groups of the profile's `mac_services`: `clipboard`, `disks`, `authorization`, `audio`, `speech`, `extensions`, `preferences`, `chrome`. The others are closed. `ateam chat` opens the clipboard on its own. See [System services](#system-services-macos). |
 | System values (macOS) | Under ateam-fence a command reads a fixed list of `sysctl` values, plus the profile's `mac_sysctls`. Under nono it reads them all. See [System values](#system-values-macos). |
 | Unix sockets | On macOS, only the profile's `sockets` (and `--socket`) can be connected to: a read rule shows a socket and no more. See [Unix sockets](#unix-sockets). |
 
@@ -348,9 +348,13 @@ profile "mine" {
 | `clipboard` | `com.apple.pasteboard.1` | `pbpaste`, `pbcopy`, an image pasted into an agent. It holds what you copied last, a password included |
 | `disks` | `com.apple.DiskArbitration.diskarbitrationd`, `com.apple.storagekitd`, `com.apple.storagekitd.dm` | `diskutil list`, `system_profiler SPStorageDataType` |
 | `authorization` | `com.apple.authd` | `networksetup` asks it even to list; a command also asks it to act as an administrator, and macOS then prompts you |
+| `audio` | `com.apple.audio.*` | Playing and recording sound: `say`, `afplay`. Recording still needs the microphone permission macOS gives your terminal. The built-in `capability/audio` lists it. Under nono these services were open before the group existed; they are closed now unless a profile lists it |
+| `speech` | `com.apple.accessibility.voices` | The list of voices `say` reads. With `audio` and `extensions` in the built-in `capability/speech` |
+| `extensions` | `com.apple.pluginkit.pkd`, `com.apple.CoreServices.coreservicesd`, `com.apple.tccd`, `com.apple.tccd.system` | Finding and starting an app extension (a speech synthesizer is one, run as its own process outside the sandbox), and the privacy checks it makes; macOS still decides what it is allowed. **Not closed under nono when unlisted**: much of macOS asks for these, and nono reaches them by default |
+| `preferences` | `com.apple.cfprefsd.daemon`, `com.apple.cfprefsd.agent` | The preferences daemon. ateam-fence allows reading preferences but not reaching the daemon: a program then reads the files, which a profile closes, and may fail without a trace (`say` produces nothing). Not closed under nono when unlisted |
 | `chrome` | `com.google.Chrome.MachPortRendezvousServer.*`, and the same name for Chrome Beta, Dev and Canary, Chrome for Testing and Chromium | Starting a Chrome in the sandbox: its first process offers this service, and the ones it starts reach it. See [Chrome in the sandbox](#chrome-in-the-sandbox-macos) |
 
-- **A group no profile of the launch lists is closed**, under both backends.
+- **A group no profile of the launch lists is closed**, under both backends, but `extensions` and `preferences`: nono leaves them open.
 - **`ateam chat` opens the clipboard**: it adds the profile `capability/clipboard`. `run`, `shell` and the unattended commands do not. `ateam chat --no-clipboard` keeps it closed for one chat. For every chat, write `profile "capability/clipboard" { mac_services = [] }` in `~/.ateam/ateam.hcl`: an empty block changes nothing, a layer replaces only what it writes. For one `run`, `--profile capability/clipboard` opens it. The terminal's own paste (Cmd-V) types text and needs none of this.
 - Typing and pasting text into an attended session needs none of this: your terminal does the paste.
 - `--dry-run` and the launch summary print a `mac_services` line.
@@ -399,6 +403,8 @@ profile "mine" {
 - An entry is a name, a prefix ending in `*`, or `"*"` for every value.
 - Reading only: no setting lets a command change a system value.
 - `--dry-run` and the launch summary print a `mac_sysctls` line when the launch has entries.
+
+Some information comes from the kernel by kind, not by name (Seatbelt `system-info`): the free space of a volume, `vfs.disk-space`, which `say` asks for. ateam-fence refuses every kind; nono gives them. `mac_system_info = ["vfs.disk-space"]` lists the kinds a tool needs (`"*"` for all). The system's log of refusals shows the kind: `deny(1) system-info vfs.disk-space`. It needs the fence version that reads `macos.systemInfo`: an older one ignores the entry.
 - To find the name a tool needs: run it with `mac_sysctls = ["*"]`. If it works, the cause is a system value; narrow the list by prefix (`"kern.*"`, `"security.*"`), then by name (`sysctl -a` lists them).
 - No built-in profile uses it. Not run with a real tool yet: the plan of the launch and what fence makes of it are unit tests.
 - Run on macOS, 2026-12-07, with `ateam run`:

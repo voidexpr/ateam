@@ -321,6 +321,9 @@ type ProfileConfig struct {
 	// Sysctls lists the macOS system values the command may read besides
 	// those a backend gives on its own: a name, or a prefix ending in "*".
 	Sysctls []string
+	// SystemInfo lists the kinds of macOS system information the command
+	// may ask the kernel for ("vfs.disk-space"), or "*".
+	SystemInfo []string
 	// Sockets lists the Unix sockets the command may connect to, by path
 	// ("~/.colima/default/docker.sock"). A read rule shows a socket; only
 	// an entry here lets the command connect to it.
@@ -361,7 +364,7 @@ type ProfileConfig struct {
 // HasPolicy reports whether the profile restricts or grants file or
 // network access, which only a sandbox backend can enforce.
 func (p *ProfileConfig) HasPolicy() bool {
-	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sysctls)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != "" || len(p.VMs) > 0
+	return p.hasFilters || len(p.Extra)+len(p.Domains)+len(p.DenyDomains)+len(p.Listen)+len(p.Services)+len(p.Sysctls)+len(p.SystemInfo)+len(p.Sockets)+len(p.Env) > 0 || p.AteamFiles != "" || len(p.VMs) > 0
 }
 
 // FilterRules counts the rule lines of the profile's own filters.
@@ -535,6 +538,7 @@ type hclProfile struct {
 	Listen             []string  `hcl:"listen,optional"`
 	Services           []string  `hcl:"mac_services,optional"`
 	Sysctls            []string  `hcl:"mac_sysctls,optional"`
+	SystemInfo         []string  `hcl:"mac_system_info,optional"`
 	Sockets            []string  `hcl:"sockets,optional"`
 	Env                []string  `hcl:"env,optional"`
 	OutsideCommands    []string  `hcl:"outside_commands,optional"`
@@ -1447,6 +1451,9 @@ func (c *Config) mergeProfile(h hclProfile, label string) {
 		case "mac_sysctls":
 			p.Sysctls = h.Sysctls
 			value = renderList(h.Sysctls)
+		case "mac_system_info":
+			p.SystemInfo = h.SystemInfo
+			value = renderList(h.SystemInfo)
 		case "sockets":
 			p.Sockets = h.Sockets
 			value = renderList(h.Sockets)

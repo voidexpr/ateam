@@ -608,7 +608,7 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: extra,
 		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded, AgentDir: prof.AgentConfigDir,
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
-		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services, Sysctls: prof.Sysctls,
+		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services, Sysctls: prof.Sysctls, SystemInfo: prof.SystemInfo,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: launchProfileFiles(files),
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect, Env: env,
@@ -830,6 +830,9 @@ func (p *launchPlan) describe(w io.Writer) {
 		fmt.Fprintf(w, "mac_services %s\n", services)
 		if len(p.policy.Sysctls) > 0 {
 			fmt.Fprintf(w, "mac_sysctls %s\n", strings.Join(p.policy.Sysctls, ", "))
+		}
+		if len(p.policy.SystemInfo) > 0 {
+			fmt.Fprintf(w, "mac_system_info %s\n", strings.Join(p.policy.SystemInfo, ", "))
 		}
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)

@@ -85,6 +85,60 @@ func TestServicesChrome(t *testing.T) {
 	}
 }
 
+// Sound is a prefix of names (com.apple.audio.*): fence reaches it when
+// the group is open; nono, which reaches every service, denies the prefix
+// when it is not.
+func TestServicesAudio(t *testing.T) {
+	const prefix = "com.apple.audio."
+	deny := `(deny mach-lookup (global-name-prefix "` + prefix + `"))`
+	in := testInput(t)
+	for _, open := range []bool{false, true} {
+		in.Services = []string{"clipboard"}
+		if open {
+			in.Services = append(in.Services, "audio")
+		}
+		p, err := in.build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fence, err := RenderFence(p, "darwin")
+		if err != nil || slices.Contains(fence.MacOS.Mach.Lookup, prefix+"*") != open || slices.Contains(fence.MacOS.Mach.Register, prefix+"*") {
+			t.Errorf("open %v, fence: %+v, %v", open, fence.MacOS, err)
+		}
+		nono, err := RenderNono(p, NonoInfo{}, "darwin")
+		if err != nil || slices.Contains(nono.UnsafeSeatbelt, deny) == open {
+			t.Errorf("open %v, nono: %v, %v", open, nono.UnsafeSeatbelt, err)
+		}
+	}
+}
+
+// speech is closed under both backends when unlisted; extensions, which
+// much of macOS asks for, is opened under fence when listed and never
+// denied under nono.
+func TestServicesSpeechAndExtensions(t *testing.T) {
+	deny := func(name string) string { return `(deny mach-lookup (global-name "` + name + `"))` }
+	const voices, pkd = "com.apple.accessibility.voices", "com.apple.pluginkit.pkd"
+	in := testInput(t)
+	for _, open := range []bool{false, true} {
+		in.Services = []string{"clipboard"}
+		if open {
+			in.Services = append(in.Services, "speech", "extensions", "preferences")
+		}
+		p, err := in.build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fence, err := RenderFence(p, "darwin")
+		if err != nil || slices.Contains(fence.MacOS.Mach.Lookup, voices) != open || slices.Contains(fence.MacOS.Mach.Lookup, pkd) != open {
+			t.Errorf("open %v, fence: %+v, %v", open, fence.MacOS, err)
+		}
+		nono, err := RenderNono(p, NonoInfo{}, "darwin")
+		if err != nil || slices.Contains(nono.UnsafeSeatbelt, deny(voices)) == open || slices.Contains(nono.UnsafeSeatbelt, deny(pkd)) || slices.Contains(nono.UnsafeSeatbelt, deny("com.apple.cfprefsd.daemon")) {
+			t.Errorf("open %v, nono: %v, %v", open, nono.UnsafeSeatbelt, err)
+		}
+	}
+}
+
 // The system values a policy lists are given to fence, which reads its own
 // list only; nono reads them all and gets no rule.
 func TestSysctls(t *testing.T) {
