@@ -711,6 +711,27 @@ Follow-ups from it:
 4. The start check that fails now and then was not seen (one stop and
    start, 4 s apart).
 
+Follow-up 1 is done (2026-12-22): `ateam vm up` prints the Docker
+variables only when the VM's Docker socket is there on this machine.
+
+From the review of the two days' commits (2026-12-22; fixed then: ports
+compared as sets, an unusable profile gives a VM no hosts). Left, each a
+decision or a larger change:
+
+- A launch through a link is refused while a launch from the real path
+  uses the VM: the two ask for different mounts (`withTypedPaths`,
+  `syncMounts`). To decide: keep the VM's mounts and warn, or the refusal.
+- `localhost:PORT` of a VM's port stays open to the launch while the VM
+  is stopped: another local process that takes the port is reached. The
+  design as decided; the warning could say it.
+- `remountScript` and a mount path with a space: fstab writes `\040`, the
+  script does not decode it, and the folder would stay read-only with no
+  error. Not checked in a real VM.
+- `ports = ["61078"]`, the relay's port, passes the configuration's check
+  and fails every start.
+- The ports check adds a flat 6 s to each confined start of a VM with
+  ports.
+
 Put off until planify has verified the above:
 
 - **The start check that fails now and then** ("names resolve to ''",

@@ -350,6 +350,10 @@ func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, ex
 	if !export {
 		return nil
 	}
+	// A VM with no Docker has no socket on this machine: nothing to tell.
+	if _, err := os.Stat(strings.TrimPrefix(run.DockerHost, "unix://")); err != nil {
+		return nil
+	}
 	fmt.Printf("export DOCKER_HOST=%s\n", run.DockerHost)
 	if run.DockerConfig != "" {
 		// The docker command hands the proxy named in this config to the
