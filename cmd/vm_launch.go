@@ -576,9 +576,11 @@ func (v *launchVM) up(ctx context.Context) error {
 	if !inst.Running() {
 		fmt.Fprintf(os.Stderr, "ateam: VM %s: starting it (a few seconds)\n", v.name)
 	}
-	if _, err := v.machines.Up(ctx, vm.RunSpec{UpSpec: vm.UpSpec{Name: v.name}, Allow: v.allow, Deny: v.deny, SetHosts: true, Ports: v.ports, SetPorts: true}); err != nil {
+	run, err := v.machines.Up(ctx, vm.RunSpec{UpSpec: vm.UpSpec{Name: v.name}, Allow: v.allow, Deny: v.deny, SetHosts: true, Ports: v.ports, SetPorts: true})
+	if err != nil {
 		return err
 	}
+	sayNoRelay(run)
 	if inst.Running() {
 		// Its keeper runs already, and sees the lease.
 		return nil

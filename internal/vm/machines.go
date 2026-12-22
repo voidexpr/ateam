@@ -74,6 +74,10 @@ type Running struct {
 	Instance
 	Created  bool
 	Confined bool
+	// NoRelay: this call started the VM, and it has no relay (its image
+	// lacks the programs of transparent mode): its tools are told the
+	// proxy with its password, which a browser drops.
+	NoRelay bool
 	// DockerHost reaches the VM's Docker daemon from this machine.
 	DockerHost string
 	// DockerConfig is a Docker client config folder that gives the
@@ -172,9 +176,11 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 	if inst.Running() {
 		return run, m.reuse(inst, spec)
 	}
-	if err := m.startConfined(ctx, inst, spec); err != nil {
+	relay, err := m.startConfined(ctx, inst, spec)
+	if err != nil {
 		return Running{}, err
 	}
+	run.NoRelay = !relay
 	run.Instance, err = m.found(ctx, inst.Name)
 	return run, err
 }
@@ -241,45 +247,49 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 // startConfined starts a stopped VM with its network held to a proxy
 // started for it: the proxy first, then the driver's start, which lets
 // the VM reach that proxy alone and tells it where its proxy is, then the
-// setup in the guest, then the check that it holds.
-func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) error {
+// setup in the guest, then the check that it holds. It reports whether
+// the VM has a relay (setupRelay).
+func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpec) (relay bool, err error) {
 	name, dir := inst.Name, m.Dir(inst.Name)
 	ports := spec.Ports
 	if !spec.SetPorts {
 		ports = m.Ports(name)
 	}
 	// Before anything is started: a VM is not left half started.
+	if slices.ContainsFunc(ports, func(p Port) bool { return p.Guest == RelayPort }) {
+		return false, fmt.Errorf("the port %d of the VM %s is its relay, a proxy that asks no password: it is not published on this machine, where anything could then use the VM's hosts", RelayPort, name)
+	}
 	if err := portsFree(name, ports); err != nil {
-		return err
+		return false, err
 	}
 	listen, err := FreeLoopbackPort()
 	if err != nil {
-		return err
+		return false, err
 	}
 	files, err := WriteProxy(ProxySpec{
 		Name: name, Dir: dir, Listen: listen, Allow: spec.Allow, Deny: spec.Deny, KeepPolicy: !spec.SetHosts,
 		Lifeline: m.Driver.PIDFile(name),
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	_ = os.Remove(m.startedFile(name))
 	if err := m.writePorts(name, ports); err != nil {
-		return err
+		return false, err
 	}
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := WritePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
-		return err
+		return false, err
 	}
-	fail := func(err error) error {
+	fail := func(err error) (bool, error) {
 		// Whatever went wrong, no VM is left running half confined.
 		_ = m.Driver.Stop(context.WithoutCancel(ctx), name)
 		_ = daemon.Signal(proxyPID, 15)
-		return err
+		return false, err
 	}
 	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir, Build: spec.Build, Ports: ports}
 	facts, err := m.Driver.Start(ctx, inst, &hold)
@@ -298,6 +308,11 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	transparent, err := m.setupTransparent(ctx, name, guestURL)
 	if err != nil {
 		return fail(err)
+	}
+	if transparent {
+		if err := m.setupRelay(ctx, name); err != nil {
+			return fail(err)
+		}
 	}
 	if !spec.Build {
 		if err := m.remountWritable(ctx, name); err != nil {
@@ -319,7 +334,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err := m.keepAgain(name); err != nil {
 		return fail(err)
 	}
-	return nil
+	return transparent, nil
 }
 
 // StartProxy starts a proxy whose files were written (WriteProxy),
@@ -435,19 +450,69 @@ const transparentScript = "/usr/local/lib/ateam/transparent.sh"
 //
 // False without an error: an image that lacks its programs (dnsmasq,
 // socat, nft), made before ateam installed them. Tools in it must be told
-// the proxy.
+// the proxy, password included: it has no relay either (setupRelay).
 func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) (bool, error) {
 	if _, err := m.Driver.Exec(ctx, name, bytes.NewReader(guest.Transparent), "sudo", "sh", "-c",
 		"mkdir -p "+filepath.Dir(transparentScript)+" && cat > "+transparentScript); err != nil {
 		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
 	}
 	out, err := m.Driver.Exec(ctx, name, strings.NewReader(guestURL+"\n"), "sudo", "sh", "-c",
-		"bash "+transparentScript+" setup "+proxy.SentinelAddr+" "+proxy.TransparentHost+
+		"bash "+transparentScript+" setup "+proxy.SentinelAddr+" "+proxy.TransparentHost+" "+proxy.RelayHost+
 			`; rc=$?; if [ "$rc" = 3 ]; then echo no-programs; exit 0; fi; exit "$rc"`)
 	if err != nil {
 		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
 	}
 	return !strings.Contains(string(out), "no-programs"), nil
+}
+
+// RelayPort is the port of a VM's relay, on the VM's own 127.0.0.1: a
+// proxy that asks no password, which the VM's proxy variables name. The
+// guest's side of transparent mode runs it (guest.Transparent, "relay"):
+// each of its connections is handed to the VM's proxy with the VM's
+// password (proxy.RelayHost).
+const RelayPort = 61078
+
+// relayURL and relaySOCKS are the relay as the VM's tools are told it.
+var (
+	relayURL   = "http://127.0.0.1:" + strconv.Itoa(RelayPort)
+	relaySOCKS = "socks5h://127.0.0.1:" + strconv.Itoa(RelayPort)
+)
+
+// relayUp is the file, in a VM, that says its relay runs with the proxy
+// of this start. /run is emptied at boot: until ateam has set the relay
+// up again, nothing is told a relay that names the last start's proxy.
+const relayUp = "/run/ateam/relay"
+
+// relayProfile gives a login shell in a VM the relay as its proxy.
+// Lima's shell runs each command in a login shell, over one ssh session
+// opened before /etc/environment was changed.
+var relayProfile = `# ateam: the proxy of this VM, as a tool is told it. A relay on the VM's
+# own loopback, which asks no password: it hands each connection to the
+# VM's proxy and adds the password itself.
+if [ -e ` + relayUp + ` ]; then
+  export HTTP_PROXY=` + relayURL + ` HTTPS_PROXY=` + relayURL + ` http_proxy=` + relayURL + ` https_proxy=` + relayURL + `
+  export ALL_PROXY=` + relaySOCKS + ` all_proxy=` + relaySOCKS + `
+fi
+`
+
+// relayScript puts the relay where the driver wrote the VM's proxy
+// (/etc/environment, which PAM reads for sudo, cron and a new session),
+// and writes relayProfile, its input.
+var relayScript = `sed -i -E -e 's#^(HTTPS?_PROXY|https?_proxy)=.*#\1=` + relayURL + `#' -e 's#^(ALL_PROXY|all_proxy)=.*#\1=` + relaySOCKS + `#' /etc/environment
+cat > /etc/profile.d/ateam-proxy.sh
+mkdir -p ` + filepath.Dir(relayUp) + ` && : > ` + relayUp
+
+// setupRelay tells the tools of a VM the relay as their proxy, in place
+// of the URL with the password its driver wrote: a tool that takes a
+// proxy's host and port and drops the rest (a browser) then works with
+// the variables as they are. The driver's own config keeps the password:
+// the relay is not there at an image's first boot, and the image's build
+// needs the proxy.
+func (m *Machines) setupRelay(ctx context.Context, name string) error {
+	if _, err := m.Driver.Exec(ctx, name, strings.NewReader(relayProfile), "sudo", "sh", "-c", relayScript); err != nil {
+		return fmt.Errorf("the proxy variables of the VM %s: %w", name, err)
+	}
+	return nil
 }
 
 // remountScript mounts writable the shared folders the VM's fstab says
@@ -572,8 +637,8 @@ func (m *Machines) writeDockerConfig(name, guestURL string, transparent bool) er
 }
 
 // guestProxyEnv starts a shell command run in a VM: it gives the command
-// the proxy variables the VM was told (its driver writes them to
-// /etc/environment), when the session did not have them already.
+// the proxy variables the VM was told (the relay, or what its driver
+// wrote to /etc/environment), when the session did not have them already.
 const guestProxyEnv = `[ -n "${HTTP_PROXY:-}" ] || { set -a; . /etc/environment; set +a; }; `
 
 // SelfCheckHost is a name no allow list holds: the proxy must refuse it.
@@ -598,8 +663,8 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 	if !strings.Contains(string(direct), "held") {
 		return fmt.Errorf("the VM %s is NOT confined: it reached the internet without its proxy. It was stopped", name)
 	}
-	// The proxy as the VM itself was told it: its URL is not written on
-	// a command line of this machine.
+	// The proxy as the VM itself was told it, which is its relay when it
+	// has one: its URL is not written on a command line of this machine.
 	code, err := m.Driver.Exec(ctx, name, nil, "sh", "-c", guestProxyEnv+
 		`curl -s -m 8 -o /dev/null -w '%{http_code}' -x "$HTTP_PROXY" http://`+SelfCheckHost+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
@@ -619,6 +684,12 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))
+	}
+	// The relay, by its address and with no password, as a browser asks.
+	code, err = m.Driver.Exec(ctx, name, nil, "sh", "-c",
+		`curl -s -m 8 --noproxy '' -o /dev/null -w '%{http_code}' -x `+relayURL+` http://`+SelfCheckHost+`/`)
+	if err != nil || strings.TrimSpace(string(code)) != "403" {
+		return fmt.Errorf("in the VM %s the relay (%s, the proxy its tools are told, which asks no password) does not reach the proxy (got %q, want 403 for a host on no list): %w. It was stopped", name, relayURL, strings.TrimSpace(string(code)), errors.Join(err))
 	}
 	return nil
 }

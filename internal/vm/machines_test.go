@@ -298,7 +298,7 @@ func TestUpConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(m.State, "build")
-	if !run.Confined || !run.Running() || run.DockerConfig != filepath.Join(dir, "docker") || run.DockerHost != "unix://"+d.DockerSocket("build") {
+	if !run.Confined || run.NoRelay || !run.Running() || run.DockerConfig != filepath.Join(dir, "docker") || run.DockerHost != "unix://"+d.DockerSocket("build") {
 		t.Errorf("%+v", run)
 	}
 	if len(*configs) != 1 || (*configs)[0] != filepath.Join(dir, "proxy.json") {
@@ -320,16 +320,16 @@ func TestUpConfined(t *testing.T) {
 	guest := "http://ateam:" + cfg.Password.Reveal() + "@" + fakeProxyInVM
 
 	// The order: the clone, the start, then in the guest transparent mode
-	// (its script, its setup), the writable mounts, Docker's proxy, and
-	// the three checks.
+	// (its script, its setup), the relay as the tools' proxy, the
+	// writable mounts, Docker's proxy, and the four checks.
 	var order []string
 	for _, c := range d.calls {
 		order = append(order, strings.Fields(c)[0])
 	}
-	if got := strings.Join(order, " "); got != "clone start exec exec exec exec exec exec exec" {
+	if got := strings.Join(order, " "); got != "clone start exec exec exec exec exec exec exec exec exec" {
 		t.Errorf("order of the driver's calls: %s\n%s", got, strings.Join(d.calls, "\n"))
 	}
-	if got := d.called("exec"); len(got) < 3 || !strings.Contains(got[2], "remount,rw") {
+	if got := d.called("exec"); len(got) < 4 || !strings.Contains(got[3], "remount,rw") {
 		t.Errorf("the writable mounts are not seen to after transparent mode:\n%s", strings.Join(got, "\n"))
 	}
 	// The proxy's password is on no command line: other processes read
@@ -341,12 +341,31 @@ func TestUpConfined(t *testing.T) {
 	}
 	// Transparent mode: DevVM's script put in the VM, then set up with
 	// the proxy's URL on its input.
-	if len(d.stdins) < 3 || !strings.Contains(d.stdins[0], "devvm-transparent") || d.stdins[1] != guest+"\n" ||
-		!strings.Contains(d.stdins[2], "Environment=HTTP_PROXY="+guest+" ") {
+	if len(d.stdins) < 4 || !strings.Contains(d.stdins[0], "devvm-transparent") || d.stdins[1] != guest+"\n" ||
+		!strings.Contains(d.stdins[3], "Environment=HTTP_PROXY="+guest+" ") {
 		t.Errorf("what the guest was given: %d inputs", len(d.stdins))
 	}
-	if setup := d.called("exec")[1]; !strings.Contains(setup, "transparent.sh setup 198.18.0.1 transparent.devvm.proxy") {
+	if setup := d.called("exec")[1]; !strings.Contains(setup, "transparent.sh setup 198.18.0.1 transparent.devvm.proxy relay.devvm.proxy") {
 		t.Errorf("transparent mode's setup: %s", setup)
+	}
+	// The relay: the tools' variables name it, in a login shell and in
+	// /etc/environment, with no user and no password, for HTTP and SOCKS.
+	relay := d.called("exec")[2]
+	for _, want := range []string{"=http://127.0.0.1:61078#", "=socks5h://127.0.0.1:61078#", "/etc/environment", "/etc/profile.d/ateam-proxy.sh", "/run/ateam/relay"} {
+		if !strings.Contains(relay, want) {
+			t.Errorf("the relay's setup lacks %q: %s", want, relay)
+		}
+	}
+	for _, want := range []string{"HTTPS_PROXY=http://127.0.0.1:61078 ", "https_proxy=http://127.0.0.1:61078\n", "ALL_PROXY=socks5h://127.0.0.1:61078 ", "[ -e /run/ateam/relay ]"} {
+		if !strings.Contains(d.stdins[2], want) {
+			t.Errorf("the profile of a login shell lacks %q:\n%s", want, d.stdins[2])
+		}
+	}
+	if strings.Contains(d.stdins[2], "@") {
+		t.Errorf("the profile of a login shell names a user:\n%s", d.stdins[2])
+	}
+	if checks := d.called("exec"); !strings.Contains(checks[len(checks)-1], "-x http://127.0.0.1:61078 http://"+SelfCheckHost) {
+		t.Errorf("the relay is not checked last: %s", checks[len(checks)-1])
 	}
 	// With it, the Docker client's config holds no proxy and no password.
 	docker, err := os.ReadFile(filepath.Join(dir, "docker", "config.json"))
@@ -494,8 +513,12 @@ func TestUpWithoutTransparentMode(t *testing.T) {
 		return goodGuest(args)
 	}
 	m, configs := confined(t, d)
-	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}}); err != nil {
+	run, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !run.NoRelay {
+		t.Error("the VM is not said to have no relay")
 	}
 	cfg, err := proxy.ReadConfig((*configs)[0])
 	if err != nil {
@@ -505,13 +528,31 @@ func TestUpWithoutTransparentMode(t *testing.T) {
 	if !strings.Contains(string(docker), `"httpsProxy": "http://ateam:`+cfg.Password.Reveal()+`@`+fakeProxyInVM) {
 		t.Errorf("the Docker client config: %s", docker)
 	}
-	// The check for a tool that is told no proxy is not made.
+	// No relay: the tools keep the proxy with its password. The checks for
+	// a tool that is told no proxy and for the relay are not made.
+	if strings.Contains(strings.Join(d.calls, "\n"), "ateam-proxy.sh") {
+		t.Errorf("a VM without socat was told a relay:\n%s", strings.Join(d.calls, "\n"))
+	}
 	if n := len(d.called("exec")); n != 6 {
 		t.Errorf("%d commands in the guest:\n%s", n, strings.Join(d.called("exec"), "\n"))
 	}
 }
 
-// A VM's ports: given to the driver with the hold, kept for the next
+// The relay asks no password: its port is never published on this
+// machine, where anything could then use the VM's hosts.
+func TestUpRefusesToPublishTheRelay(t *testing.T) {
+	d := newFakeDriver(t, map[string]string{"ref": "Stopped"})
+	d.guest = goodGuest
+	m, configs := confined(t, d)
+	_, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build", From: "ref"}, Ports: []Port{{Host: 39000, Guest: RelayPort}}, SetPorts: true})
+	if err == nil || !strings.Contains(err.Error(), "its relay") {
+		t.Errorf("the relay's port, published: %v", err)
+	}
+	if len(d.called("start")) != 0 || len(*configs) != 0 {
+		t.Errorf("something was started:\n%s", strings.Join(d.calls, "\n"))
+	}
+}
+
 // start, checked from this machine, and refused when a port is taken or
 // when they change under a VM that runs.
 func TestUpWithPorts(t *testing.T) {

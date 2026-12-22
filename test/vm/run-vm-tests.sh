@@ -14,6 +14,10 @@
 # built-in profile capability/docker-project:
 #   1. the launch reaches the Docker of a VM of its own
 #   2. the VM reaches nothing without its proxy
+#  2c. a tool's proxy variables name the relay, with no password: curl
+#      with them as they are, and a client that sends no credentials (as
+#      a browser), reach a listed host and get the proxy's 403 for
+#      another, never a 407; the proxy's own port still asks the password
 #   3. a container, told no proxy, reaches a host of the VM's domains,
 #      and no other (transparent mode)
 #      (and `docker build` pulls its base image: the token of the pull is
@@ -115,12 +119,39 @@ else
   pass "no answer without the proxy"
 fi
 
-echo "===== 2b. SOCKS, through the same proxy (ALL_PROXY, as the VM was told it)"
+echo "===== 2b. SOCKS, through the same proxy (ALL_PROXY, as /etc/environment has it)"
 out=$(limactl shell --start=false "$VM" -- sh -c 'set -a; . /etc/environment; set +a
   curl -s -m 15 -o /dev/null -w "listed %{http_code}\n" --noproxy "" -x "$ALL_PROXY" https://registry-1.docker.io/v2/
   curl -s -m 15 -o /dev/null -w "other %{http_code}\n" --noproxy "" -x "$ALL_PROXY" https://example.com/ || echo "other refused"' 2>&1)
 case "$out" in *"listed 401"*) pass "a listed host answers by SOCKS (401 from the registry)" ;; *) fail "a listed host by SOCKS" "$out" ;; esac
 case "$out" in *"other 200"*) fail "a host on no list was reached by SOCKS" "$out" ;; *) pass "a host on no list is refused by SOCKS" ;; esac
+
+echo "===== 2c. the proxy a tool is told: the relay, with no user and no password"
+out=$(limactl shell --start=false "$VM" -- sh -c 'echo "shell $HTTP_PROXY $HTTPS_PROXY $http_proxy $https_proxy $ALL_PROXY $all_proxy"
+  echo "file $(grep -ci "_proxy=.*@" /etc/environment)"
+  echo "sudo $(sudo env | grep -ci "_proxy=.*@")"
+  curl -s -m 15 -o /dev/null -w "vars-listed %{http_code}\n" https://registry-1.docker.io/v2/
+  curl -s -m 15 -o /dev/null -w "vars-other %{http_code} %{http_connect}\n" https://example.com/
+  # As a browser reads the variable: the host and the port, nothing else.
+  P=$(printf %s "$HTTPS_PROXY" | sed -E "s#^([a-z0-9]+://)[^@/]*@#\1#")
+  curl -s -m 15 -o /dev/null -w "bare-https-listed %{http_code}\n" --noproxy "" --proxy "$P" https://registry-1.docker.io/v2/
+  curl -s -m 15 -o /dev/null -w "bare-https-other %{http_code} %{http_connect}\n" --noproxy "" --proxy "$P" https://example.com/
+  curl -s -m 15 -o /dev/null -w "bare-http-listed %{http_code}\n" --noproxy "" --proxy "$P" http://deb.debian.org/
+  curl -s -m 15 -o /dev/null -w "bare-http-other %{http_code}\n" --noproxy "" --proxy "$P" http://example.com/' 2>&1)
+R=http://127.0.0.1:61078 S=socks5h://127.0.0.1:61078
+case "$out" in *"shell $R $R $R $R $S $S"*) pass "a command's proxy variables name the relay" ;; *) fail "a command's proxy variables" "$out" ;; esac
+case "$out" in *"file 0"*) pass "/etc/environment holds no password" ;; *) fail "/etc/environment still holds a proxy with a password" "$out" ;; esac
+case "$out" in *"sudo 0"*) pass "sudo is told no password" ;; *) fail "sudo is told a proxy with a password" "$out" ;; esac
+case "$out" in *"vars-listed 401"*) pass "curl, with the variables as they are, reaches a listed host" ;; *) fail "curl with the variables: a listed host" "$out" ;; esac
+case "$out" in *"vars-other 000 403"*) pass "curl, with the variables as they are, is refused another host (403)" ;; *) fail "curl with the variables: a host on no list" "$out" ;; esac
+case "$out" in *"bare-https-listed 401"*) pass "no credentials, https: a listed host answers" ;; *) fail "no credentials, https: a listed host" "$out" ;; esac
+case "$out" in *"bare-https-other 000 403"*) pass "no credentials, https: the proxy's 403 for another host, not a 407" ;; *) fail "no credentials, https: a host on no list" "$out" ;; esac
+case "$out" in *"bare-http-listed 2"*|*"bare-http-listed 3"*) pass "no credentials, http: a listed host answers" ;; *) fail "no credentials, http: a listed host" "$out" ;; esac
+case "$out" in *"bare-http-other 403"*) pass "no credentials, http: the proxy's 403 for another host, not a 407" ;; *) fail "no credentials, http: a host on no list" "$out" ;; esac
+# The password stays on the proxy's own port: the same request there, with none, is a 407.
+out=$(limactl shell --start=false "$VM" -- sudo sh -c '. /etc/devvm/transparent/env
+  curl -s -m 15 -o /dev/null -w "direct %{http_code}\n" --noproxy "" --proxy "http://$proxy_host:$proxy_port" http://deb.debian.org/' 2>&1)
+case "$out" in *"direct 407"*) pass "the proxy's own port still asks the password (407)" ;; *) fail "the proxy's own port, with no password" "$out" ;; esac
 
 echo "===== 3. a container: a host of the VM's domains, then another"
 # shellcheck disable=SC2086
@@ -181,6 +212,10 @@ case "$out" in *"
 0
 "*) pass "sudo is root in the VM" ;; *) fail "ateam-vm-exec sudo" "$out" ;; esac
 case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
+# After the restarts above: the boot wrote the proxy with its password again, and the start the relay.
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'ateam-vm-exec sh -c "echo proxy \$HTTPS_PROXY; curl -s -m 15 -o /dev/null -w \"relay %{http_code}\\n\" --noproxy \"\" --proxy \$HTTPS_PROXY https://registry-1.docker.io/v2/"' 2>&1)
+case "$out" in *"proxy http://127.0.0.1:61078"*"relay 401"*) pass "after a restart, a command is told the relay, and it carries" ;; *) fail "the relay after a restart, by ateam-vm-exec" "$out" ;; esac
 if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
 
 echo "===== 8b. ateam-vm-ls and ateam-vm-stop, from inside a session: its VM's state, a restart"

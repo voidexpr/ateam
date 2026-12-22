@@ -342,6 +342,7 @@ func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, ex
 	if byHand && !run.Created {
 		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --image, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
 	}
+	sayNoRelay(run)
 	if run.Confined {
 		fmt.Fprintf(os.Stderr, "ateam: the network of the VM %s is held to its proxy (ateam vm log %s --blocked)\n", run.Name, run.Name)
 	} else {
@@ -619,6 +620,14 @@ VM as ` + "`ateam-vm-ls`" + `, an outside command ateam adds to it.`,
 		printVM(os.Stdout, list, prefix, string(mounts), machines.Ports(names[0]))
 		return nil
 	},
+}
+
+// sayNoRelay warns of a VM just started whose tools are told the proxy
+// with its password.
+func sayNoRelay(run vm.Running) {
+	if run.NoRelay {
+		fmt.Fprintf(os.Stderr, "ateam: WARNING the VM %s has no dnsmasq, socat and nft: no transparent mode, and its proxy variables hold a password, which a browser drops (it then gets a 407). Install them in its image\n", run.Name)
+	}
 }
 
 // printVM prints one VM, the only one of list: its line of the list,
