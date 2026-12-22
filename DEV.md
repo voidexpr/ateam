@@ -411,7 +411,7 @@ On disk:
 
 - `~/.ateam/lima/NAME/`: Lima's own folder of a VM (`LIMA_HOME=~/.ateam/lima`). `img-BLOCK-KEY` is an image, anything else a VM.
 - `~/.ateam/state/vm/NAME/`: ateam's files for it.
-  - `proxy.json` (with the proxy's password), `policy`, `proxy.pid`, `proxy.confined`: the proxy.
+  - `proxy.json` (with the proxy's password and, while it runs, the URL of the proxy ateam is behind, which may hold one), `policy`, `proxy.pid`, `proxy.confined`: the proxy.
   - `logs/`: `network.jsonl` (the decisions), `proxy.log`, `keeper.log`. The one folder the proxy's child reads and writes: the config must stay out of it, the proxy checks.
   - `sandbox.sb` (macOS) or `qemu` (Linux): what holds the network.
   - `started`: the pid of Lima's host process as ateam started it. A VM whose `ha.pid` differs was started another way and is refused.

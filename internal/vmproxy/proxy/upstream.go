@@ -399,8 +399,8 @@ var errUnresolved = errors.New("this machine can't resolve it, and only ** allow
 
 // floorUpstream is the floor for a host sent upstream, which resolves it: an address is judged as
 // ever; a name by what the host's resolver answers, if it answers, refusing it when any answer is
-// internal or denied (the upstream may connect to any of them). A name the host can't resolve
-// (common behind a company proxy) goes upstream unjudged only when the policy names it, as itself
+// internal, listed or not (resolve), or denied (the upstream may connect to any of them). A name
+// the host can't resolve (common behind a company proxy) goes upstream unjudged only when the policy names it, as itself
 // or under *.domain: one that only ** allows is refused (errUnresolved), so ** alone never sends
 // the company proxy a name it may resolve to its own network's hosts. With Config.UpstreamUnresolved
 // (a build whose VM reaches internal addresses anyway), any such name goes upstream.
@@ -428,7 +428,7 @@ func (e *egress) floorUpstream(ctx context.Context, host string, port int) error
 	}
 	for _, a := range ips {
 		a = a.Unmap()
-		if !e.addrOK(a, port) {
+		if !e.addrOK(a, port) || e.nameToInternal(a) {
 			return errFloor
 		}
 	}

@@ -236,6 +236,22 @@ func TestUpClonesAndStarts(t *testing.T) {
 	}
 }
 
+// Whether a VM has a Docker is asked of the VM: the socket on this machine
+// is there without one too.
+func TestHasDocker(t *testing.T) {
+	d := newFakeDriver(t, map[string]string{"build": "Running"})
+	for answer, want := range map[string]bool{"has-docker\n": true, "": false} {
+		d.guest = func([]string) ([]byte, error) { return []byte(answer), nil }
+		if has, err := open(t, d).HasDocker(t.Context(), "build"); err != nil || has != want {
+			t.Errorf("the VM answers %q: %v, %v", answer, has, err)
+		}
+	}
+	d.guest = func([]string) ([]byte, error) { return nil, errors.New("no shell") }
+	if _, err := open(t, d).HasDocker(t.Context(), "build"); err == nil {
+		t.Error("a VM that does not answer is said to have no Docker")
+	}
+}
+
 func TestUpRefuses(t *testing.T) {
 	d := newFakeDriver(t, map[string]string{"ref": "Running"})
 	for _, c := range []struct {
@@ -388,6 +404,16 @@ func TestUpConfined(t *testing.T) {
 	if policy, _ := os.ReadFile(filepath.Join(dir, "policy")); !strings.Contains(string(policy), "example.org\n") || strings.Contains(string(policy), "example.com\n") {
 		t.Errorf("policy after new hosts: %s", policy)
 	}
+	// This machine is behind a proxy since: the VM's proxy, which reads its
+	// upstream at its start, keeps none, and the call says so.
+	m.Upstream = &proxy.Upstream{HTTPS: "http://127.0.0.1:8080"}
+	if again, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}, Allow: []string{"example.org"}, SetHosts: true}); err != nil || !again.OtherUpstream {
+		t.Errorf("another upstream than the running proxy's: %+v, %v", again, err)
+	}
+	if cfg, err := proxy.ReadConfig((*configs)[0]); err != nil || cfg.Upstream != nil {
+		t.Errorf("the running proxy's config was given an upstream it does not use: %+v, %v", cfg.Upstream, err)
+	}
+	m.Upstream = nil
 	// With no hosts given, the list stays.
 	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err != nil {
 		t.Fatal(err)
@@ -404,11 +430,23 @@ func TestUpConfined(t *testing.T) {
 	if err := m.Stop(t.Context(), "build"); err != nil {
 		t.Fatal(err)
 	}
+	m.Upstream = &proxy.Upstream{HTTPS: "http://user:s3cret@proxy.corp:3128"}
 	if _, err := m.Up(t.Context(), RunSpec{UpSpec: UpSpec{Name: "build"}}); err != nil {
 		t.Fatal(err)
 	}
+	if cfg, err := proxy.ReadConfig((*configs)[0]); err != nil || cfg.Upstream == nil || *cfg.Upstream != *m.Upstream {
+		t.Errorf("the upstream of a start: %+v, %v", cfg.Upstream, err)
+	}
 	if policy, _ := os.ReadFile(filepath.Join(dir, "policy")); !strings.Contains(string(policy), "example.org\n") {
 		t.Errorf("the list was lost over a stop: %s", policy)
+	}
+	// The upstream's URL, password included, goes with the proxy; the
+	// proxy's own password stays.
+	if err := m.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := proxy.ReadConfig((*configs)[0]); err != nil || after.Upstream != nil || after.Password.Reveal() != cfg.Password.Reveal() {
+		t.Errorf("the config of a stopped VM's proxy: %+v, %v", after.Upstream, err)
 	}
 	if err := m.Remove(t.Context(), "build"); err != nil {
 		t.Fatal(err)

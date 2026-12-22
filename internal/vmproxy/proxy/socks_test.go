@@ -224,6 +224,12 @@ func TestNameToInternalAddress(t *testing.T) {
 	if got, err := s.egress.resolve(t.Context(), "mixed.test", 5432); err != nil || len(got) != 1 || got[0].String() != "93.184.216.34" {
 		t.Errorf("a name with an internal and a public address: %v, %v", got, err)
 	}
+	// Sent through a company proxy, which may connect to any of them, such a name is refused too.
+	for _, name := range []string{"db.test", "local.test", "mixed.test"} {
+		if err := s.egress.floorUpstream(t.Context(), name, 5432); !errors.Is(err, errFloor) {
+			t.Errorf("%s, through an upstream: %v", name, err)
+		}
+	}
 	// The addresses themselves, listed, are reached.
 	for _, addr := range []string{"10.0.0.5", "127.0.0.1"} {
 		if got, err := s.egress.resolve(t.Context(), addr, 5432); err != nil || len(got) != 1 {

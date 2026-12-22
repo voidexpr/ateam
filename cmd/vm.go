@@ -356,7 +356,7 @@ func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, ex
 	if byHand && !run.Created {
 		fmt.Fprintf(os.Stderr, "ateam: the VM %s exists: it keeps what it was made with, --image, --from and --mount are not applied (ateam vm rm %s to make it again)\n", run.Name, run.Name)
 	}
-	sayNoRelay(run)
+	sayNetwork(run)
 	if run.Confined {
 		fmt.Fprintf(os.Stderr, "ateam: the network of the VM %s is held to its proxy (ateam vm log %s --blocked)\n", run.Name, run.Name)
 	} else {
@@ -365,8 +365,10 @@ func upVM(cmd *cobra.Command, machines *vm.Machines, spec vm.RunSpec, byHand, ex
 	if !export {
 		return nil
 	}
-	// A VM with no Docker has no socket on this machine: nothing to tell.
-	if _, err := os.Stat(strings.TrimPrefix(run.DockerHost, "unix://")); err != nil {
+	if has, err := machines.HasDocker(cmd.Context(), run.Name); err != nil {
+		return err
+	} else if !has {
+		fmt.Fprintf(os.Stderr, "ateam: the VM %s has no Docker: DOCKER_HOST is not printed\n", run.Name)
 		return nil
 	}
 	fmt.Printf("export DOCKER_HOST=%s\n", run.DockerHost)
@@ -640,11 +642,15 @@ VM as ` + "`ateam-vm-ls`" + `, an outside command ateam adds to it.`,
 	},
 }
 
-// sayNoRelay warns of a VM just started whose tools are told the proxy
-// with its password.
-func sayNoRelay(run vm.Running) {
+// sayNetwork warns of a VM just started whose tools are told the proxy
+// with its password, and of one that ran already whose proxy goes through
+// another proxy than the one this process is behind.
+func sayNetwork(run vm.Running) {
 	if run.NoRelay {
 		fmt.Fprintf(os.Stderr, "ateam: WARNING the VM %s has no dnsmasq, socat and nft: no transparent mode, and its proxy variables hold a password, which a browser drops (it then gets a 407). Install them in its image\n", run.Name)
+	}
+	if run.OtherUpstream {
+		fmt.Fprintf(os.Stderr, "ateam: WARNING the VM %s was started with other proxy variables (HTTPS_PROXY, HTTP_PROXY, NO_PROXY) than those set now, and keeps them. If it has no network: ateam vm stop %s, then start it again\n", run.Name, run.Name)
 	}
 }
 

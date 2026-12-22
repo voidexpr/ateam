@@ -112,6 +112,10 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, reach []string, w
 		return nil, err
 	}
 	pid, err := machines.StartProxy(ctx, files, listen)
+	// The proxy read its config at its start and does not read it again: the
+	// passwords in it (its own, a company proxy's) are not left on the disk
+	// for as long as the command runs, or for good when it is killed.
+	_ = os.Remove(files.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -122,8 +126,7 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, reach []string, w
 		// What it refused the command, said once the command has ended.
 		sayRefused(os.Stderr, "this command", refusedHosts(files.Log, 0), workDir)
 		vm.StopProxy(pid)
-		// Its logs stay; what holds its password does not.
-		_ = os.Remove(files.Config)
+		// Its logs stay.
 		_ = os.Remove(lifeline)
 		for _, left := range []string{"proxy.pid", "proxy-child.pid", "proxy.confined"} {
 			_ = os.Remove(filepath.Join(dir, left))

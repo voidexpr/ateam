@@ -559,5 +559,12 @@ sandbox's proxy connected directly, and reached nothing.
   resolve (`floorUpstream`).
 - Only an `http://` proxy can be an upstream. Another kind is named in a
   warning and not used.
+- A proxy reads its upstream at its start alone. A VM that runs keeps the
+  one it was started with; a launch or `ateam vm up` that finds other
+  variables says so, and a stop then a start takes them.
+- The upstream's URL may hold a company's password. It is in `proxy.json`
+  (mode 600): for a VM until it is stopped, for a sandboxed command only
+  while its proxy starts. The proxy's logs name the upstream by host and
+  port.
 - Run for real: `make test-sandbox-ateam-fence` in the Linux VM of ateam's
   own development, where every check now passes as a plain user.
