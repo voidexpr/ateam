@@ -104,7 +104,7 @@ $ sandbox-refusals
 21:50:31 say(44511) mach-lookup com.apple.speech.speechsynthesisd.arm64
 ```
 
-- **One line per refusal**: the time, the process and its pid, the operation, what it was refused. `ateam _sandbox-refusals` (a hidden command) runs `log show --last 5m --style compact` and shortens each line; it drops the second line of a refusal under ateam-fence (the tag: the launch's command in base64). A line of another form is printed as it is.
+- **One line per refusal**: the time, the process and its pid, the operation, what it was refused. `ateam _sandbox-refusals` (a hidden command) runs `log show --last 5m --style compact` and shortens each line. It leaves out the lines that follow a refusal without a time of their own: the message of the rule, which under ateam-fence is the tag (the launch's command in base64). `(3 more)` ends a line where the log folded three repeats of it. A line of another form is printed as it is.
 - **Under ateam-fence**: the refusals of this launch alone. Every profile ateam-fence writes ends each refusal's message with a tag, `{{SANDBOX_REFUSAL_TAG}}`, and the predicate is `sender == "Sandbox" AND eventMessage ENDSWITH "<tag>"`.
 - **Under nono**: the refusals of every sandbox of the machine (`sender == "Sandbox"`), thousands of lines on a busy machine. nono's refusals carry no tag of ateam's, and the tag given is empty.
 - **One tag per ateam process.** The ateam that starts the launch makes it, resolves the entry and runs the broker; each sandbox is held by an `ateam fence-exec` it starts, which is given the tag. So the launch's command and the outside commands that have a sandbox of their own (`@ PROFILE`, `@ current`, under ateam-fence) show together, and all the runs of one unattended runner too.

@@ -89,30 +89,35 @@ func sandboxRefusalsLog(tag, last string) ([]string, error) {
 }
 
 var (
+	logLineStart = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)
 	// 2026-12-21 21:50:30.407 E  kernel[0:1c99418] (Sandbox) Sandbox: cat(44507) deny(1) file-read-metadata /Users/x/.ssh
-	refusalLine = regexp.MustCompile(`^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\s+\S+\s+kernel\[[^\]]*\] \(Sandbox\) Sandbox: (.*)$`)
+	// 2026-12-22 14:22:24.460 E  kernel[0:2806] (Sandbox) 1 duplicate report for Sandbox: pbpaste(24053) deny(1) system-info vfs.disk-space
+	refusalLine = regexp.MustCompile(`^\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\.\d+\s+\S+\s+kernel\[[^\]]*\] \(Sandbox\) (?:(\d+) duplicate reports? for )?Sandbox: (.*)$`)
 	// cat(44507) deny(1) file-read-metadata /Users/x/.ssh
 	refusalVerdict = regexp.MustCompile(`^(.+?\(\d+\)) deny\(\d+\) (.*)$`)
-	// The second line of a refusal under ateam-fence: the launch's command
-	// in base64, then the tag.
-	refusalTagLine = regexp.MustCompile(`^CMD64_[A-Za-z0-9+/=]*_END\w*$`)
 )
 
 // trimRefusal is one line of `log show --style compact` as an agent reads
-// it: "TIME PROCESS(PID) OPERATION TARGET" for a refusal, nothing for the
-// tag line that follows it and for the heading, and any other line as it
-// is, so that a form this does not know is still shown.
-func trimRefusal(line string) (string, bool) {
-	if refusalTagLine.MatchString(line) || strings.HasPrefix(line, "Timestamp ") {
-		return "", false
-	}
+// it: "TIME PROCESS(PID) OPERATION TARGET" for a refusal, with "(N more)"
+// where the log folded N repeats of it; "" for a line to leave out. A line
+// of another form is given as it is, so that a form this does not know is
+// still shown. known says the line is a refusal: the lines that follow it
+// without a time of their own are the message of its rule (under
+// ateam-fence the tag: the launch's command in base64), left out.
+func trimRefusal(line string) (short string, known bool) {
 	m := refusalLine.FindStringSubmatch(line)
 	if m == nil {
-		return line, line != ""
+		if strings.HasPrefix(line, "Timestamp ") {
+			return "", false
+		}
+		return line, false
 	}
-	message := m[2]
+	message := m[3]
 	if v := refusalVerdict.FindStringSubmatch(message); v != nil {
 		message = v[1] + " " + v[2]
+	}
+	if m[2] != "" {
+		message += " (" + m[2] + " more)"
 	}
 	return m[1] + " " + message, true
 }
@@ -121,14 +126,19 @@ func trimRefusal(line string) (string, bool) {
 // many it wrote.
 func trimRefusals(log io.Reader, out io.Writer) (int, error) {
 	n := 0
+	inRefusal := false
 	r := bufio.NewReader(log)
 	for {
 		line, err := r.ReadString('\n')
-		if short, ok := trimRefusal(strings.TrimRight(line, "\r\n")); ok {
-			if _, werr := fmt.Fprintln(out, short); werr != nil {
-				return n, werr
+		line = strings.TrimRight(line, "\r\n")
+		if !inRefusal || logLineStart.MatchString(line) {
+			var short string
+			if short, inRefusal = trimRefusal(line); short != "" {
+				if _, werr := fmt.Fprintln(out, short); werr != nil {
+					return n, werr
+				}
+				n++
 			}
-			n++
 		}
 		if err == io.EOF {
 			return n, nil

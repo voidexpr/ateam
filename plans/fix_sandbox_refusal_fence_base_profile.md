@@ -54,21 +54,12 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   a scratch copy of the tree with the replace in its `go.mod`). `ateam
   fence-exec --refusal-tag 'bad tag'` is refused; with a good tag it
   reaches `sandbox-exec` (which cannot nest in the session's sandbox).
-- **Not verified, for the owner after the push** (`log show` does not run
-  in an agent's sandbox, and `make test-sandbox` uses the committed
-  `go.mod`):
-  - `make test-sandbox`, `make test-sandbox-live`.
-  - The tag ends a real refusal's line, and the filter holds:
-    `ateam run --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'cat ~/.ssh/config; ls ~/Documents; sandbox-refusals'`
-    prints the refusals of `cat` and `ls` and none of another program.
-    `ateam run --dry-run --profile sandbox/ateam-fence/project,capability/dev-logs -- true`
-    shows the tag (`--refusal-tag _xxxxxxxxx_SBX`) and the entry's
-    predicate.
-  - Every kind of operation: the same with a refused Mach lookup and a
-    refused sysctl in the command, then
-    `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "_SBX"'`
-    in a plain terminal: each line must end with the tag.
-  - Under nono the entry prints every sandbox's refusals, as before.
+- **Verified since** (2026-12-22, the suite `refusals` of
+  `make test-sandbox`, see "Short output"): the tag ends a real refusal's
+  line for `file-read-data`, `sysctl-read`, `system-info` and
+  `mach-lookup`, and the filter keeps the launch's own refusals alone.
+  Under nono the entry prints every sandbox's.
+- **Not run**: `make test-sandbox-live`.
 
 ### Short output (2026-12-22): built
 
@@ -86,10 +77,14 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
     number then `s`, `m`, `h` or `d`. So an entry, even a wrong one of a
     user, cannot make it read anything but sandbox refusals. Stricter than
     before, where the safety was the exact entry alone.
-  - Output: `21:50:30 cat(44507) file-read-metadata /Users/x/.ssh`. The
-    tag line and the heading are dropped, `deny(1)` too; a line of a form
-    it does not know is printed whole (nothing is hidden by a change of
-    the log's format). No refusal: one line on stderr saying so.
+  - Output: `21:50:30 cat(44507) file-read-metadata /Users/x/.ssh`.
+    `deny(1)` and the heading are dropped. So are the lines that follow
+    a refusal with no time of their own: the message of its rule (fence's
+    tag; `syscall-unix-denied` of another sandbox under nono). The log
+    folds repeats into "N duplicate reports for Sandbox: ...": printed as
+    the refusal with `(N more)`. A line of a form it does not know is
+    printed whole (nothing is hidden by a change of the log's format). No
+    refusal: one line on stderr saying so.
   - `log`'s exit code is passed on.
 - **New rule of outside commands**: `ateam` as the program of an
   `@ unsandboxed` entry is the ateam that started the launch
@@ -107,19 +102,28 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
     entry does not have.
   - Identical refusals folded into one line with a count: not asked for;
     easy to add in `trimRefusals`.
-- **Tested**: the trimming on recorded lines (`file-read-metadata`,
-  `mach-lookup`, `sysctl-read`, a process name with spaces and
-  parentheses, an `allow` line, an unknown form), the `log` command line
-  and what it refuses, the entry under ateam-fence and nono, the `ateam`
-  rule. The recorded lines but the first are written in the shape of the
-  first: a real `mach-lookup` and `sysctl-read` line is still to be seen.
-- **Not verified, for the owner** (`log` does not run in an agent's
-  sandbox: `ateam _sandbox-refusals` reaches `log`, which says "Cannot run
-  while sandboxed"):
-  - `ateam run --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'cat ~/.ssh/config; ls ~/Documents; sandbox-refusals'`
-    prints one short line per refusal and no `CMD64_` line.
-  - `ateam run --profile sandbox/nono/project,capability/dev-logs -- sandbox-refusals`
-    prints short lines of every sandbox.
+- **Tested**: the trimming on recorded lines (the owner's
+  `file-read-metadata`; real `sysctl-read`, `system-info`, `mach-lookup`,
+  a folded repeat, another sandbox's message line and an `allow` line,
+  read in the run below), the `log` command line and what it refuses, the
+  entry under ateam-fence and nono, the `ateam` rule.
+- **Verified in a real run** (2026-12-22): a suite `refusals` added to
+  `make test-sandbox` (macOS, both backends; `test/sandbox/`). A launch
+  with `capability/dev-logs` is refused a read, runs `sandbox-refusals`
+  and must find that read in one short line, with no `CMD64_` line.
+  - ateam-fence: 8 lines, all of the launch's own three commands (`cat`,
+    `sysctl -n kern.bootsessionuuid`, `pbpaste`): `file-read-data`,
+    `sysctl-read sysctl.name.1.173`, `system-info vfs.disk-space`,
+    `mach-lookup com.apple.pasteboard.1`. So **the tag ends a refusal of
+    each of these kinds of operation, and the filter holds** (the two
+    points "not verified" of steps 1 to 3). The machine had 47,339 lines
+    of every sandbox in the same five minutes (the nono run).
+  - nono: every sandbox's, short, as decided.
+  - That run found the two forms the first version let through: the
+    folded repeats, and other sandboxes' message lines (12,042 lines
+    `syscall-unix-denied`). Both handled since; the suite passed before
+    and after.
+- **Left**: identical refusals are not folded beyond what the log folds.
 
 ### Found (2026-12-21)
 
