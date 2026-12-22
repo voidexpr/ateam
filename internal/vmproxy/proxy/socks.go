@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/ateam/internal/vmproxy/redact"
 )
 
 // ViaSOCKS is Event.Via for a connection asked for by SOCKS.
@@ -81,6 +83,8 @@ type socksConn struct {
 	net.Conn
 	r *bufio.Reader
 	s *server
+	// checked: the proxy's password was given already (a relay's connection), so SOCKS5 asks none.
+	checked bool
 
 	// Of the reading side: whether the first byte was looked at, and the CONNECT request still to
 	// hand to the HTTP server.
@@ -131,6 +135,9 @@ func (c *socksConn) CloseWrite() error {
 // request for the HTTP server. An error is a client that was answered no, or that isn't SOCKS5.
 func (c *socksConn) greet() error {
 	password := c.s.password
+	if c.checked {
+		password = redact.Secret{}
+	}
 	var head [2]byte
 	if _, err := io.ReadFull(c.r, head[:]); err != nil {
 		return err

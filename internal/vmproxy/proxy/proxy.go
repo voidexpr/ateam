@@ -1215,6 +1215,17 @@ func (s *server) handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ateam proxy: "+strconv.Itoa(s.conns.max)+" connections open already; try again", http.StatusServiceUnavailable)
 		return
 	}
+	// A VM's relay, for tools that send no password (relay.go): what follows is served by serve.
+	if relayed(r) {
+		s.relay(w)
+		return
+	}
+	s.serve(w, r)
+}
+
+// serve serves a request whose password was checked: the request's own, or that of the CONNECT a
+// relay opened its connection with.
+func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		s.handleConnect(w, r)
 		return
