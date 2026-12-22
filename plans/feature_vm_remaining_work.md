@@ -748,6 +748,30 @@ Put off until planify has verified the above:
 - **The relay on the address containers reach**, for a container that is
   handed the VM's proxy variables by hand: when a project needs it.
 
+#### 1.7 A Linux VM for ateam's own development (2026-12-22)
+
+So that Linux is tested from the Mac, by the agent that works on ateam,
+and not by the owner on another machine.
+
+- `vm "ateam-dev-linux"` and the profile `ateam-dev-macos`, in the
+  owner's `~/.ateam/profiles/ateam-dev.hcl`: Ubuntu, Go, gcc, bubblewrap,
+  tmux; the repository mounted read-only; Ubuntu's restriction of user
+  namespaces turned off in it, for bubblewrap as a plain user.
+- `scripts/in-linux-vm.sh` copies the repository to the VM's own disk and
+  runs a command there:
+  `ateam vm exec ateam-dev-linux -- sh scripts/in-linux-vm.sh make test`.
+  A Linux build never replaces the Mac's `./ateam`.
+- Run there, on Linux 7.0, arm64: `make test` and `make run-ci` pass;
+  `make test-sandbox-ateam-fence` as a plain user: every suite passes but
+  three checks of `base` that reach `example.com` and `github.com:22`,
+  which the VM's hosts did not list (to add to the block's `domains`).
+- Found by the first run, fixed: five proxy tests counted on `.test`
+  names not resolving (in a VM of ateam's every name resolves), and a
+  launch test needed a real `claude` on the PATH.
+- Not there yet: Docker in the VM (`make test-docker`), and Lima in the VM
+  for `make test-vm` on Linux (the Mac's chip has nested virtualization;
+  not tried).
+
 ### Phase 2: day-to-day use
 
 #### 2.1 This folder's VM made from another VM

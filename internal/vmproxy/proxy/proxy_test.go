@@ -71,7 +71,22 @@ func testServer(t *testing.T, c Config, rules string) *server {
 	}
 	s, err := newServer(c, IO{}, quiet(), io.Discard)
 	must(t, err)
+	if s.egress != nil {
+		s.egress.lookup = noTestNames(s.egress.lookup)
+	}
 	return s
+}
+
+// noTestNames is lookup with the names of the tests (the reserved ".test") never found, whatever
+// this machine's resolver says of them: in a VM of ateam's every name resolves, to the address of
+// transparent mode.
+func noTestNames(lookup func(context.Context, string, string) ([]netip.Addr, error)) func(context.Context, string, string) ([]netip.Addr, error) {
+	return func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if name := strings.TrimSuffix(host, "."); strings.HasSuffix(name, ".test") {
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		return lookup(ctx, network, host)
+	}
 }
 
 // listen serves s for the test, on a port of its own, and returns its address. Once the test ends,
