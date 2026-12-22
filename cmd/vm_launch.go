@@ -156,12 +156,8 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		v.mounts = append(v.mounts, mount)
 	}
 	v.mounts = withTypedPaths(v.mounts, workDir, typedDir(workDir))
-	for _, entry := range def.Ports {
-		host, guest, err := runtime.ParseVMPort(entry)
-		if err != nil {
-			return fail(err)
-		}
-		v.ports = append(v.ports, vm.Port{Host: host, Guest: guest})
+	if v.ports, err = vmPorts(def.Ports); err != nil {
+		return fail(err)
 	}
 	v.ports = vm.AutoPorts(v.name, v.ports)
 	// The VM reaches the hosts written for it, in its definition and in
@@ -172,6 +168,19 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		return fail(err)
 	}
 	return v, nil
+}
+
+// vmPorts reads the ports of a configuration or of --port.
+func vmPorts(entries []string) ([]vm.Port, error) {
+	var ports []vm.Port
+	for _, entry := range entries {
+		host, guest, err := runtime.ParseVMPort(entry)
+		if err != nil {
+			return nil, err
+		}
+		ports = append(ports, vm.Port{Host: host, Guest: guest})
+	}
+	return ports, nil
 }
 
 // typedDir is dir, a resolved folder that is the current one or above
@@ -207,10 +216,10 @@ func withTypedPaths(mounts []vm.Mount, workDir, typed string) []vm.Mount {
 		return mounts
 	}
 	for _, m := range slices.Clone(mounts) {
-		rel, err := filepath.Rel(workDir, m.Path)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		if !pathInside(m.Path, workDir) {
 			continue
 		}
+		rel, _ := filepath.Rel(workDir, m.Path)
 		also := vm.Mount{Path: filepath.Join(typed, rel), Writable: m.Writable}
 		if !slices.Contains(mounts, also) {
 			mounts = append(mounts, also)
@@ -222,10 +231,7 @@ func withTypedPaths(mounts []vm.Mount, workDir, typed string) []vm.Mount {
 // seesWorkDir reports whether the VM mounts the folder the launch works
 // in, by itself or by a folder above it.
 func (v *launchVM) seesWorkDir() bool {
-	return slices.ContainsFunc(v.mounts, func(m vm.Mount) bool {
-		rel, err := filepath.Rel(m.Path, v.workDir)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
-	})
+	return slices.ContainsFunc(v.mounts, func(m vm.Mount) bool { return pathInside(v.workDir, m.Path) })
 }
 
 // sayUnseen says, once, that the launch has the Docker of a VM that does
@@ -377,7 +383,7 @@ func (v *launchVM) logSize() int64 {
 
 // mountsFile records what a VM was made to see of this machine.
 func (v *launchVM) mountsFile() string {
-	return filepath.Join(v.dir(), "mounts")
+	return v.machines.MountsFile(v.name)
 }
 
 func (v *launchVM) mountsText() string {
@@ -513,7 +519,7 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 	if others := v.machines.OtherUsers(v.name, os.Getpid()); others > 0 {
 		return false, fmt.Errorf("the VM %s was made with other mounts than the profile's now, and %d other launch(es) use it: it is not restarted under them. Its mounts:\n%sEnd them, or use the same mounts", v.name, others, had)
 	}
-	fmt.Fprintf(os.Stderr, "ateam: VM %s: its mounts change (now: %s): it is stopped and started again\n", v.name, strings.ReplaceAll(strings.TrimSpace(v.mountsText()), "\n", ", "))
+	fmt.Fprintf(os.Stderr, "ateam: VM %s: its mounts change (now: %s): it is stopped and started again\n", v.name, mountsLine(v.mountsText()))
 	if err := v.machines.SetMounts(ctx, v.name, v.mounts); err != nil {
 		return false, err
 	}
@@ -525,7 +531,7 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 // ports are set at a start. Not under another launch that uses it.
 func (v *launchVM) syncPorts(ctx context.Context) (stopped bool, err error) {
 	had := v.machines.Ports(v.name)
-	if slices.Equal(had, v.ports) {
+	if vm.SamePorts(had, v.ports) {
 		return false, nil
 	}
 	if others := v.machines.OtherUsers(v.name, os.Getpid()); others > 0 {
@@ -646,10 +652,16 @@ func (v *launchVM) describe() string {
 // describeMounts says what a VM sees of this machine, from the text of
 // its mounts file.
 func describeMounts(text string) string {
-	if strings.TrimSpace(text) == "" {
+	line := mountsLine(text)
+	if line == "" {
 		return "nothing of this machine mounted"
 	}
-	return "mounted: " + strings.ReplaceAll(strings.TrimSpace(text), "\n", ", ")
+	return "mounted: " + line
+}
+
+// mountsLine is the text of a mounts file on one line.
+func mountsLine(text string) string {
+	return strings.ReplaceAll(strings.TrimSpace(text), "\n", ", ")
 }
 
 // withVMCommands adds to the outside commands of a launch those that are

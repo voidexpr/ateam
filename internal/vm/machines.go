@@ -234,7 +234,7 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	if pid, _ := ReadPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
 		return fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
 	}
-	if had := m.Ports(inst.Name); spec.SetPorts && !slices.Equal(had, spec.Ports) {
+	if had := m.Ports(inst.Name); spec.SetPorts && !SamePorts(had, spec.Ports) {
 		return fmt.Errorf("the VM %s runs, and publishes other ports on this machine (%s) than asked (%s): ports are set at a start. ateam vm stop %s, then start it again", inst.Name, PortsText(had), PortsText(spec.Ports), inst.Name)
 	}
 	if !spec.SetHosts {

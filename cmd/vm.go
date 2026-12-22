@@ -226,9 +226,8 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 		if err := runtime.CheckVMPorts(vmUpPorts); err != nil {
 			return err
 		}
-		for _, entry := range vmUpPorts {
-			host, guest, _ := runtime.ParseVMPort(entry)
-			spec.Ports = append(spec.Ports, vm.Port{Host: host, Guest: guest})
+		if spec.Ports, err = vmPorts(vmUpPorts); err != nil {
+			return err
 		}
 	}
 	if vmUpFrom != "" && len(args) == 1 && !vmAll {
@@ -616,7 +615,7 @@ VM as ` + "`ateam-vm-ls`" + `, an outside command ateam adds to it.`,
 			return err
 		}
 		list = slices.DeleteFunc(list, func(i vm.Instance) bool { return i.Name != names[0] })
-		mounts, _ := os.ReadFile(filepath.Join(machines.Dir(names[0]), "mounts"))
+		mounts, _ := os.ReadFile(machines.MountsFile(names[0]))
 		printVM(os.Stdout, list, prefix, string(mounts), machines.Ports(names[0]))
 		return nil
 	},

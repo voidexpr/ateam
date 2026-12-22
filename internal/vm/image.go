@@ -126,6 +126,9 @@ func (m *Machines) build(ctx context.Context, name string, i Image, say func(str
 // ImageFile records, for a VM, the image it was cloned from.
 func (m *Machines) ImageFile(name string) string { return filepath.Join(m.Dir(name), "image") }
 
+// MountsFile records what a VM was made to see of this machine.
+func (m *Machines) MountsFile(name string) string { return filepath.Join(m.Dir(name), "mounts") }
+
 // UnusedImages returns the images nothing uses: not in current (the
 // images of the vm blocks as the caller reads them), not the image a VM
 // that is there was cloned from, and neither running nor being built.

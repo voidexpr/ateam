@@ -229,3 +229,16 @@ func TestAutoPorts(t *testing.T) {
 		t.Errorf("a number the list holds: %v, the port alone gets %d", clash, got[0].Host)
 	}
 }
+
+func TestSamePorts(t *testing.T) {
+	a := []Port{{Host: 3000, Guest: 3000}, {Host: 8080, Guest: 80}}
+	if !SamePorts(a, []Port{{Host: 8080, Guest: 80}, {Host: 3000, Guest: 3000}}) {
+		t.Error("the same ports in another order are other ports")
+	}
+	if SamePorts(a, []Port{{Host: 3000, Guest: 3000}, {Host: 8081, Guest: 80}}) || SamePorts(a, a[:1]) {
+		t.Error("other ports are the same ports")
+	}
+	if !SamePorts(nil, []Port{}) {
+		t.Error("no port and an empty list differ")
+	}
+}
