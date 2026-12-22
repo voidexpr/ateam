@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -218,6 +219,17 @@ func (p Port) String() string {
 		return strconv.Itoa(p.Host)
 	}
 	return strconv.Itoa(p.Host) + ":" + strconv.Itoa(p.Guest)
+}
+
+// SamePorts reports whether a and b publish the same ports, in whatever
+// order each lists them: two profiles that add the same ports to a vm
+// block compose them in their own order.
+func SamePorts(a, b []Port) bool {
+	byHost := func(x, y Port) int { return cmp.Or(cmp.Compare(x.Host, y.Host), cmp.Compare(x.Guest, y.Guest)) }
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.SortFunc(a, byHost)
+	slices.SortFunc(b, byHost)
+	return slices.Equal(a, b)
 }
 
 // PortsText is ports as one line, "-" for none.

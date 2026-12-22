@@ -525,7 +525,7 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 // ports are set at a start. Not under another launch that uses it.
 func (v *launchVM) syncPorts(ctx context.Context) (stopped bool, err error) {
 	had := v.machines.Ports(v.name)
-	if slices.Equal(had, v.ports) {
+	if vm.SamePorts(had, v.ports) {
 		return false, nil
 	}
 	if others := v.machines.OtherUsers(v.name, os.Getpid()); others > 0 {
