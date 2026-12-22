@@ -2,7 +2,10 @@
 
 Written 2026-12-21. Two items, both across fence (the owner's fork,
 `~/SyncDatabox/projects/fence`, branch `fork`) and ateam. Item 1, steps 1
-to 3: built, not shipped (see "State" below). The rest: not started.
+to 3: built and merged (fence `1b8753d` pushed, in `go.mod`). The short
+output of `sandbox-refusals`: built 2026-12-22 (below). Step 4, the report
+mode: built 2026-12-22, waiting for the fence push ("Report mode" below).
+Item 2: not started.
 They come from the `say` work recorded in
 `plans/fix_ateam_chat_for_ateam_tests.md` ("State on 2026-12-21").
 
@@ -33,20 +36,19 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   (`internal/sandbox/monitor.go`).
 - The suffix is not public: `pkg/fence` does not give it.
 
-### State (2026-12-21): steps 1 to 3 built, waiting for the fence push
+### State (2026-12-21): steps 1 to 3 built; merged since
 
-- **fence**, branch `fork`, commit `1b8753d`, not pushed:
+- **fence**, branch `fork`, commit `1b8753d`, pushed:
   `fence.SessionSuffix()` and `fence.SetSessionSuffix(suffix)`, tests,
   `docs/library.md`.
-- **ateam**, on the work branch, not merged. It calls the two functions, so
-  it does not build with the committed `go.mod`: finish with "Shipping a
-  fence change" below.
+- **ateam**: merged into main, `go.mod` on `1b8753d`.
 - Step 1 grew a setter. The profile is not written by the ateam that
   resolves the entry: see "Found" below.
 - Step 2: `{{SANDBOX_REFUSAL_TAG}}`, and `{{SANDBOX_REFUSALS_PREDICATE}}`
   for step 3.
 - Step 3: the entry is `log show --last 5m --style compact --predicate
-  '{{SANDBOX_REFUSALS_PREDICATE}}'`.
+  '{{SANDBOX_REFUSALS_PREDICATE}}'`. Replaced on 2026-12-22: see "Short
+  output".
 - Ran, with a scratch modfile on the fork's folder: `make test-race` (all
   pass but `TestNativeStamps`, which compares the fence version of the
   build with `go.mod` and fails on any local replace), `fmt-check`,
@@ -54,21 +56,175 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   a scratch copy of the tree with the replace in its `go.mod`). `ateam
   fence-exec --refusal-tag 'bad tag'` is refused; with a good tag it
   reaches `sandbox-exec` (which cannot nest in the session's sandbox).
-- **Not verified, for the owner after the push** (`log show` does not run
-  in an agent's sandbox, and `make test-sandbox` uses the committed
-  `go.mod`):
-  - `make test-sandbox`, `make test-sandbox-live`.
-  - The tag ends a real refusal's line, and the filter holds:
-    `ateam run --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'cat ~/.ssh/config; ls ~/Documents; sandbox-refusals'`
-    prints the refusals of `cat` and `ls` and none of another program.
-    `ateam run --dry-run --profile sandbox/ateam-fence/project,capability/dev-logs -- true`
-    shows the tag (`--refusal-tag _xxxxxxxxx_SBX`) and the entry's
-    predicate.
-  - Every kind of operation: the same with a refused Mach lookup and a
-    refused sysctl in the command, then
-    `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "_SBX"'`
-    in a plain terminal: each line must end with the tag.
-  - Under nono the entry prints every sandbox's refusals, as before.
+- **Verified since** (2026-12-22, the suite `refusals` of
+  `make test-sandbox`, see "Short output"): the tag ends a real refusal's
+  line for `file-read-data`, `sysctl-read`, `system-info` and
+  `mach-lookup`, and the filter keeps the launch's own refusals alone.
+  Under nono the entry prints every sandbox's.
+- **Not run**: `make test-sandbox-live`.
+
+### Short output (2026-12-22): built
+
+- **Problem.** A refusal under ateam-fence is two lines in `log show`: the
+  kernel's line, then the tag (`CMD64_<base64 of the command>_END<suffix>`).
+  The entry ran `log show` itself, with no place to shorten anything.
+- **Taken.** The entry runs ateam, which runs `log`:
+  `sandbox-refusals => ateam _sandbox-refusals --tag '{{SANDBOX_REFUSAL_TAG}}' @ unsandboxed`.
+  - `ateam _sandbox-refusals [--tag TAG] [--last 5m]`, hidden
+    (`cmd/sandbox_refusals.go`). It builds the predicate itself
+    (`TemplateVars.SandboxRefusalsPredicate`, as before: no tag, every
+    sandbox, never `ENDSWITH ""`) and runs `/usr/bin/log show --last ...
+    --style compact --predicate ...`.
+  - It takes no predicate. `--tag` is letters, digits and `_`; `--last` a
+    number then `s`, `m`, `h` or `d`. So an entry, even a wrong one of a
+    user, cannot make it read anything but sandbox refusals. Stricter than
+    before, where the safety was the exact entry alone.
+  - Output: `21:50:30 cat(44507) file-read-metadata /Users/x/.ssh`.
+    `deny(1)` and the heading are dropped. So are the lines that follow
+    a refusal with no time of their own: the message of its rule (fence's
+    tag; `syscall-unix-denied` of another sandbox under nono). The log
+    folds repeats into "N duplicate reports for Sandbox: ...": printed as
+    the refusal with `(N more)`. A line of a form it does not know is
+    printed whole (nothing is hidden by a change of the log's format). No
+    refusal: one line on stderr saying so.
+  - `log`'s exit code is passed on.
+- **New rule of outside commands**: `ateam` as the program of an
+  `@ unsandboxed` entry is the ateam that started the launch
+  (`outsideCommands`), not one found in `PATH`. Needed for a profile's
+  entry to name ateam; `ateam-vm-up` did it in code. In a place of its own
+  (`@ PROFILE`) `ateam` is still the place's program.
+- **Variables.** Nothing removed. `{{SANDBOX_REFUSALS_PREDICATE}}` is no
+  longer used by a built-in profile; it stays for a user's entry that runs
+  `log` itself (documented with the raw form). To decide: keep it or
+  retire it.
+- **Not taken**:
+  - A filter inside the broker for one entry (as `ps` is guarded): the
+    broker would know of `log`'s format.
+  - `sed` or `grep` behind the entry: needs a shell and a pipe, which an
+    entry does not have.
+  - Identical refusals folded into one line with a count: not asked for;
+    easy to add in `trimRefusals`.
+- **Tested**: the trimming on recorded lines (the owner's
+  `file-read-metadata`; real `sysctl-read`, `system-info`, `mach-lookup`,
+  a folded repeat, another sandbox's message line and an `allow` line,
+  read in the run below), the `log` command line and what it refuses, the
+  entry under ateam-fence and nono, the `ateam` rule.
+- **Verified in a real run** (2026-12-22): a suite `refusals` added to
+  `make test-sandbox` (macOS, both backends; `test/sandbox/`). A launch
+  with `capability/dev-logs` is refused a read, runs `sandbox-refusals`
+  and must find that read in one short line, with no `CMD64_` line.
+  - ateam-fence: 8 lines, all of the launch's own three commands (`cat`,
+    `sysctl -n kern.bootsessionuuid`, `pbpaste`): `file-read-data`,
+    `sysctl-read sysctl.name.1.173`, `system-info vfs.disk-space`,
+    `mach-lookup com.apple.pasteboard.1`. So **the tag ends a refusal of
+    each of these kinds of operation, and the filter holds** (the two
+    points "not verified" of steps 1 to 3). The machine had 47,339 lines
+    of every sandbox in the same five minutes (the nono run).
+  - nono: every sandbox's, short, as decided.
+  - That run found the two forms the first version let through: the
+    folded repeats, and other sandboxes' message lines (12,042 lines
+    `syscall-unix-denied`). Both handled since; the suite passed before
+    and after.
+- **Left**: identical refusals are not folded beyond what the log folds.
+
+### Report mode (step 4, 2026-12-22): built, waiting for the fence push
+
+- **fence**, branch `fork`, commit `c162059`, not pushed:
+  `macos.reportAllowed` (default off). Each rule written for a wildcard
+  entry of `mach.lookup`, `mach.register`, `sysctl.read` or `systemInfo`
+  (`*`, or a prefix) ends with `(with report) (with message TAG)`. Config,
+  merge, schema (`make schema`), `docs/configuration.md`, tests on the
+  generated text.
+- **ateam**: `--report-allowed`, a flag of `run`, `shell` and `chat`
+  (`launchFlags.reportAllowed`, `Policy.ReportAllowed`, `FenceConfig`).
+  - It opens and reports: fence gets `mach.lookup`, `sysctl.read` and
+    `systemInfo` `["*"]` with `reportAllowed`, whatever the profile
+    lists. Reporting alone would list what the profile already opens;
+    the refusals that are never logged are found only with everything
+    open (the method that found the needs of `say`). `mac_services` has
+    groups and no `*`, so a profile could not open everything itself.
+  - A flag only: no profile attribute, so it cannot be left on. An error
+    under nono, on Linux and without a sandbox. `--dry-run` shows a
+    `report allowed` line; the launch prints a warning (it is wider than
+    its profile).
+  - Files and the network are as the profile says. The outside commands'
+    own places (`@ PROFILE`, `@ current`) are not changed.
+  - It needs the fence commit: with the committed `go.mod` ateam builds
+    (it writes fence's JSON itself), its test does not (it reads the
+    config back with fence), and the fence of `go.mod` does not know the
+    setting.
+- **Which rules report, and why not more.**
+  - Reported: the wildcard rules of the four `macos` settings. Those are
+    the kinds whose refusals are not logged, or far from their cause.
+  - Not reported: fence's built-in block (process, IPC, the fixed Mach
+    and sysctl lists), the file rules, the network rules, the PTY rules.
+    A file read is refused with a log line already, and `(allow
+    file-read*)` reported would be a line per file opened.
+  - With `*` on a kind, the built-in names of that kind are expected to
+    be logged too (the later rule wins in Seatbelt): not checked.
+- **Checked: what the profile compiler accepts.** `sandbox-exec -f FILE`
+  compiles a profile before it applies it, and only the second step fails
+  in an agent's sandbox ("sandbox_apply: Operation not permitted"; a
+  wrong profile says "unbound variable ..." instead). On macOS 27.2:
+  - `(with report)` after the filters, alone or followed by `(with
+    message "...")`: accepted for `mach-lookup` (no filter,
+    `global-name`, `global-name-regex`, `xpc-service-name-prefix`),
+    `sysctl-read`, `system-info`, `file-read*`, `file-write*`,
+    `network*`, `process-exec`, `iokit-get-properties`, `ipc-posix-shm`,
+    `file-ioctl`, `user-preference-read`, `pseudo-tty`.
+  - `(deny ... (with report))` is refused: "report modifier does not
+    apply to deny action".
+  - The two whole profiles fence writes with the option (all `*`, and
+    prefixes) compile; so does the profile of a real
+    `ateam run --report-allowed` (it stops at `sandbox_apply`).
+  - Apple's own profiles on this machine use the same forms:
+    `(allow mach-lookup (with report))`, `(allow mach-lookup
+    (xpc-service-name-prefix "") (with report) (with telemetry))`,
+    `(allow syscall-mig (with report) (with message "..."))`.
+- **Seen in a real log** (the nono run of the suite `refusals`, other
+  programs' sandboxes): an allowed operation reads
+  `ContextStoreAgent(702) allow file-read-data /path`, sender Sandbox.
+  `ateam _sandbox-refusals` prints it as `TIME PROCESS(PID) allow
+  OPERATION TARGET`.
+- **Not verified** (needs a real sandbox with the new fence):
+  - Whether the log line of an allowed operation carries the rule's
+    message, the tag. If it does, `sandbox-refusals` shows the allowed
+    operations of the launch; if not, they are missing there and are
+    read with a plain `log show` (ISOLATION.md says how).
+  - Whether XPC lookups, `cfprefsd` and `runningboard` show as allowed.
+  - How noisy a real launch is.
+  - Commands, after "Shipping a fence change":
+    - `make test-sandbox-ateam-fence`: the suite `report` runs `pbpaste`
+      and `sysctl -n kern.bootsessionuuid` under `--report-allowed`,
+      then `sandbox-refusals`, and prints what it got (INFO lines: "of
+      allowed operations: N", and the lines). N > 0 with `pbpaste(...)
+      allow mach-lookup com.apple.pasteboard.1` among them: the tag is
+      carried. Then make that line a check of the suite.
+    - N = 0: in a plain terminal,
+      `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "pbpaste("'`.
+      Lines with `allow` and no second line: the report works and the
+      message is not logged for an allow. No line: `(with report)` with
+      a message is not reported; drop `(with message ...)` from
+      `reportModifier` in fence (`internal/sandbox/macos.go`) and try
+      again.
+    - `ateam run --report-allowed --profile sandbox/ateam-fence/project,capability/speech,capability/dev-logs -- sh -c 'say -o out.aiff hello; sleep 2; sandbox-refusals'`:
+      the services `say` uses, the XPC ones among them.
+- **Ran**, with a scratch modfile on the fork's folder: `make test-race`
+  (all pass but `TestNativeStamps`, expected with a local replace),
+  `fmt-check`, `check-docs`; `lint`, `deadcode`, `vuln` in a scratch copy
+  of the tree with the replace in its `go.mod` (`check-tidy` there
+  differs by the two `go.sum` lines of the replaced fence only). fence:
+  its unit tests pass; the 29 tests that start a real sandbox fail in an
+  agent's sandbox as before, and `make lint` has the 4 findings it had.
+  The suite `report` in a dry run.
+- **To finish after the push of fence** (`c162059`):
+  `go mod edit -replace github.com/fencesandbox/fence=github.com/voidexpr/fence@c162059 && go mod tidy`,
+  then the fence version in `defaults/ateam.hcl` (`backend_defaults` of
+  `sandbox/ateam-fence/native/darwin` and `/linux`) and in
+  SANDBOX_DIFFERENCES.md, then `make run-ci`, `make test-sandbox`.
+- **To decide**: the flag's name; whether `sandbox-refusals` should keep
+  the allowed lines apart from the refusals (today one list, told apart
+  by the word `allow`).
 
 ### Found (2026-12-21)
 
@@ -118,10 +274,10 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
 - `ateam profile export` prints its `ateam fence-exec` command with the
   tag of the exporting process, and `--dry-run` with its own: harmless (a
   tag only marks log lines), not removed.
-- **Not checked**: the tag at the end of a real refusal for each kind of
-  operation (fence's monitor relies on it; commands above); whether
-  `(with report)` lines can carry the tag (step 4); nono's refusals (nono
-  writes its own Seatbelt profile, ateam gives it no message: left
+- **Checked since** (2026-12-22): the tag at the end of a real refusal,
+  for four kinds of operation ("Short output"). **Not checked**: what the
+  log holds for a `(with report)` rule ("Report mode"); nono's refusals
+  (nono writes its own Seatbelt profile, ateam gives it no message: left
   unfiltered, as decided).
 
 ### Steps
@@ -132,7 +288,7 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
    `{{VAR}}` (they are resolved at the launch). Done.
 3. **ateam**: the entry of `capability/dev-logs/macos` filters on it. Done.
 4. **Report mode** (after 1 to 3): a way to log what was allowed, to find
-   the refusals that are never logged.
+   the refusals that are never logged. Built, see "Report mode".
    - fence: an option that adds `(with report)` to its allow rules with a
      wildcard, and to a run with everything open.
    - ateam: how it is asked for (a flag of `ateam run`, or a profile).
@@ -143,11 +299,14 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
 
 - A refusal of the default deny ends with the tag in `log show` for every
   kind of operation (`mach-lookup`, `sysctl-read`, `file-read*`), in a real
-  run. fence's monitor relies on it; ateam has not seen it.
+  run. Seen 2026-12-22 for `file-read-data`, `sysctl-read`, `system-info`
+  and `mach-lookup` ("Short output").
 - Which process makes the profile for each kind of launch: `chat`, `run`,
   `shell`, an outside command's own place, an unattended runner. One suffix
   per ateam process means an unattended runner's runs share one.
-- Whether `(with report)` lines can carry the tag too.
+- Whether `(with report)` lines can carry the tag too. The profile takes
+  both modifiers on one rule; what the log holds is not verified ("Report
+  mode").
 - nono: whether its refusals can be told apart from other sandboxes'.
 
 ### To decide
@@ -160,14 +319,14 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   `{{SANDBOX_REFUSALS_PREDICATE}}`, chosen at the build, for the owner to
   confirm.
 - **A longer window** than five minutes, as an argument or a second entry.
-  An exact entry takes no argument today on purpose: a second `--predicate`
-  would open the whole log. Not built; a user's own entry with
-  `{{SANDBOX_REFUSALS_PREDICATE}}` does it (OUTSIDE_COMMANDS.md, "Sandbox
-  refusals").
+  Not built as an argument of the entry; a user's own entry with
+  `ateam _sandbox-refusals --last 1h` does it (OUTSIDE_COMMANDS.md,
+  "Sandbox refusals").
 
 ### Limits
 
-- The refusals that are never logged stay invisible without step 4.
+- The refusals that are never logged stay invisible without
+  `--report-allowed` (step 4).
 - The filter is by ateam process, not by process tree: two commands of one
   launch are not told apart.
 

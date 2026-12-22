@@ -497,6 +497,22 @@ for backend in "$@"; do
         --outside-command "current-opened => cat $ROOT/secret/token @ current --read $ROOT/secret/token"
     judge $? outside
 
+    # macOS's log of refusals, read from inside through `sandbox-refusals`.
+    if [ "$(uname -s)" = Darwin ]; then
+        cat >"$ROOT/refusals.hcl" <<EOF
+profile "probe/refusals" {
+  use = ["sandbox/$backend/open", "capability/dev-logs"]
+}
+EOF
+        PROBE_PROFILE="$ROOT/refusals.hcl" launch "$backend" refusals --exclude "$ROOT/secret"
+        judge $? refusals
+        # The same log, of a launch that reports what it allows.
+        if [ "$backend" = ateam-fence ]; then
+            PROBE_PROFILE="$ROOT/refusals.hcl" launch "$backend" report --report-allowed
+            judge $? report
+        fi
+    fi
+
     # Terminal multiplexers named by the launch's environment: closed, their
     # variables removed. Rex is reopened by the profile.
     (

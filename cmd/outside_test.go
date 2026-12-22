@@ -12,6 +12,7 @@ import (
 	"github.com/ateam/internal/broker"
 	"github.com/ateam/internal/config"
 	"github.com/ateam/internal/root"
+	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/sandboxpolicy"
 	"github.com/ateam/internal/testenv"
@@ -493,9 +494,9 @@ func TestOutsideCommandWithTheCurrentProfile(t *testing.T) {
 }
 
 // sandbox-refusals (capability/dev-logs) shows the refusals of its own
-// launch under ateam-fence: the entry filters on the tag of this process,
-// which the ateam that holds the sandbox is given. Under nono, which does
-// not tag its refusals, it shows every sandbox's.
+// launch under ateam-fence: the entry runs this ateam with the tag of this
+// process, which the ateam that holds the sandbox is given too. Under
+// nono, which does not tag its refusals, it shows every sandbox's.
 func TestSandboxRefusalsOfOneLaunch(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
 		t.Skip("capability/dev-logs is macOS's")
@@ -504,15 +505,19 @@ func TestSandboxRefusalsOfOneLaunch(t *testing.T) {
 	launchFixture(t)
 	shortHome(t)
 	runtime.HostOS = "macos"
+	self, err := ownExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	asked := []string{"sandbox-refusals"}
-	predicate := func(backend string) string {
+	tag := func(backend string) string {
 		t.Helper()
 		plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/" + backend + "/open", "capability/dev-logs"}}, modeRun, asked)
 		if err != nil {
 			t.Fatal(err)
 		}
 		entry, ok := plan.outside.Match(asked)
-		if !ok || len(entry.Run) < 2 || entry.Run[len(entry.Run)-2] != "--predicate" {
+		if !ok || entry.Open || len(entry.Run) != 4 || !slices.Equal(entry.Run[:3], []string{self, sandboxRefusalsCommand, "--tag"}) {
 			t.Fatalf("%s: sandbox-refusals runs %q", backend, entry.Run)
 		}
 		if backend == runtime.ContainerTypeFence {
@@ -521,12 +526,32 @@ func TestSandboxRefusalsOfOneLaunch(t *testing.T) {
 				t.Errorf("the sandbox is not given this process's tag: %q, %v", argv, err)
 			}
 		}
-		return entry.Run[len(entry.Run)-1]
+		return entry.Run[3]
 	}
-	if got, want := predicate(runtime.ContainerTypeFence), `sender == "Sandbox" AND eventMessage ENDSWITH "`+fence.SessionSuffix()+`"`; got != want || fence.SessionSuffix() == "" {
-		t.Errorf("ateam-fence: predicate %s, want %s", got, want)
+	if got := tag(runtime.ContainerTypeFence); got != fence.SessionSuffix() || got == "" {
+		t.Errorf("ateam-fence: tag %q, want %q", got, fence.SessionSuffix())
 	}
-	if got := predicate(runtime.ContainerTypeNono); got != `sender == "Sandbox"` {
-		t.Errorf("nono: predicate %s", got)
+	if got := tag(runtime.ContainerTypeNono); got != "" {
+		t.Errorf("nono: tag %q", got)
+	}
+}
+
+// `ateam` as the program of an unsandboxed entry is the ateam of the
+// launch, whatever PATH holds; in a place of its own it is the place's.
+func TestOutsideCommandAteamIsThisAteam(t *testing.T) {
+	self, err := ownExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	list, err := outsideCommands(&runtime.ProfileConfig{OutsideCommands: []string{"refusals => ateam _sandbox-refusals --tag '' @ unsandboxed"}}, runner.TemplateVars{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{self, "_sandbox-refusals", "--tag", ""}; !slices.Equal(list[0].Run, want) {
+		t.Errorf("runs %q, want %q", list[0].Run, want)
+	}
+	if _, err := outsideCommands(&runtime.ProfileConfig{OutsideCommands: []string{"ateam version @ tools/gh"}}, runner.TemplateVars{}); err == nil {
+		t.Error("ateam in a place of its own was not looked up in PATH")
 	}
 }

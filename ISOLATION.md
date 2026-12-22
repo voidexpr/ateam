@@ -363,6 +363,22 @@ profile "mine" {
   - nono allows every service but the keychain's. ateam appends a deny for each service of the groups not listed. **A service ateam has no group for stays open under nono**: the two backends are the same for these groups only.
 - The names were read in the system's log of refusals under ateam-fence (2026-12-07). A tool may ask for more services once these answer: the log shows them, `log show --last 3m --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "mach-lookup"'`. `log` refuses to run inside a sandbox: a launch with the built-in `capability/dev-logs` gives its command `sandbox-refusals`, the refusals of the last five minutes, run outside it: those of the launch's own sandboxes under ateam-fence, those of every sandbox of the machine under nono ([OUTSIDE_COMMANDS.md → Sandbox refusals](OUTSIDE_COMMANDS.md#sandbox-refusals)).
 
+### Finding what a tool asks for: `--report-allowed`
+
+macOS does not log every refusal. A refused lookup of an XPC service, of `com.apple.cfprefsd.daemon` or of `com.apple.runningboard` often leaves no line: the tool fails, or does nothing (`say` exits 0 and writes an empty file), and `sandbox-refusals` shows nothing to open.
+
+```bash
+ateam run --report-allowed --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'say -o out.aiff hello; sleep 2; sandbox-refusals'
+```
+
+- **A debugging launch**, for `run`, `shell` and `chat`, under ateam-fence on macOS. Under nono, on Linux or without a sandbox the flag is an error.
+- **Wider than its profile**: every system service (Mach lookup), every system value and every kind of system information is open for this launch, whatever `mac_services`, `mac_sysctls` and `mac_system_info` list. Files and the network are as the profile says.
+- **macOS logs each one used**: `say(123) allow mach-lookup com.apple.audio.AudioComponentRegistrar`, where a refusal reads the same without `allow`. Compare the names with what the profile opens, add the missing ones (`mac_services` groups, `mac_sysctls`, `mac_system_info`), and run again without the flag.
+- **A flag only.** No profile attribute sets it, so no saved profile leaves a launch wide open. `--dry-run` shows a `report allowed` line, and the launch prints a warning.
+- **The system log gets a line per operation**, for as long as the launch runs: not for everyday use.
+- Reading the log: the lines carry the launch's tag like its refusals, so `sandbox-refusals` is meant to show them. This was not checked on a real run when it was written; if they are missing there, read them in a plain terminal: `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS " allow "'` (every sandbox's; find the tool by its name).
+- How: fence's `macos.reportAllowed`, which ends its wildcard rules with Seatbelt's `(with report)`.
+
 ### Chrome in the sandbox (macOS)
 
 A test that starts a headless Chrome of its own can run under ateam-fence:

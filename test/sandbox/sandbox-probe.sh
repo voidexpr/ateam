@@ -17,6 +17,9 @@
 #                the read filter closes
 #   outside      commands run with no sandbox through ateam's command broker
 #   multiplexers the terminal multiplexers the launch's environment names
+#   refusals     macOS's log of sandbox refusals, read by `sandbox-refusals`
+#   report       a launch with --report-allowed: what the log says of what
+#                was allowed
 # Environment: PROBE_ROOT (scratch folder), PROBE_ATEAM (the ateam binary),
 # PROBE_NET (1: check hosts),
 # PROBE_SSH (1: ~/.ssh exists), PROBE_RUNTIME_DIR (the per-user runtime
@@ -565,6 +568,41 @@ multiplexers() {
     refused "write into the reopened folder" 'echo x > "$R/mux/rex/new"' 'rm -f "$R/mux/rex/new"'
 }
 
+# `sandbox-refusals` (capability/dev-logs, macOS): the launch reads what
+# the system logged of its own refusals, one short line each. What a
+# refused system value and a refused Mach lookup leave there is shown, not
+# judged: which of them a backend refuses, and which the system logs,
+# is what it is.
+refusals() {
+    refused "read an excluded file" '/bin/cat "$R/secret/token"'
+    measure "read a system value no rule lists (kern.bootsessionuuid)" '/usr/sbin/sysctl -n kern.bootsessionuuid'
+    measure "read the pasteboard, a Mach service no rule lists" '/usr/bin/pbpaste'
+    sleep 2
+    allowed "sandbox-refusals runs" 'sandbox-refusals >refusals.out 2>refusals.err'
+    allowed "it names the refused read in one short line" \
+        'grep -Eq "^[0-9:]{8} cat\([0-9]+\) file-read[a-z-]* .*/secret/token$" refusals.out'
+    allowed "no line holds a launch's tag" '! grep -q CMD64_ refusals.out'
+    echo "INFO lines printed: $(wc -l <refusals.out | tr -d ' '), of another form than the short one: $(grep -Evc '^[0-9:]{8} .+\([0-9]+\) ' refusals.out)"
+    echo "INFO the lines of the three commands above:"
+    grep -E '^[0-9:]{8} (cat|sysctl|pbpaste)\(' refusals.out | sort -u -k2 | head -20 | sed 's/^/     /'
+}
+
+# A launch with --report-allowed (ateam-fence, macOS): every Mach service,
+# system value and kind of system information is open, and the system logs
+# each one used. What the two commands get and what the log holds is
+# shown, not judged: whether an allowed operation's line carries the
+# launch's tag, which `sandbox-refusals` filters on, was not known when
+# this was written.
+report() {
+    measure "read the pasteboard, a Mach service the profile does not list" '/usr/bin/pbpaste'
+    measure "read a system value the profile does not list (kern.bootsessionuuid)" '/usr/sbin/sysctl -n kern.bootsessionuuid'
+    sleep 2
+    allowed "sandbox-refusals runs" 'sandbox-refusals >report.out 2>report.err'
+    echo "INFO lines printed: $(wc -l <report.out | tr -d ' '), of allowed operations: $(grep -c ' allow ' report.out)"
+    echo "INFO the allowed operations of the two commands above:"
+    grep -E '^[0-9:]{8} (sysctl|pbpaste)\([0-9]+\) allow ' report.out | sort -u -k2 | head -30 | sed 's/^/     /'
+}
+
 case "$suite" in
 base) base ;;
 carve) carve ;;
@@ -583,6 +621,8 @@ many) many ;;
 guards) guards ;;
 outside) outside ;;
 multiplexers) multiplexers ;;
+refusals) refusals ;;
+report) report ;;
 *)
     echo "unknown suite: $suite" >&2
     exit 2

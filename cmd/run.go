@@ -94,6 +94,7 @@ func init() {
 		addLaunchFlags(cmd, flags)
 		cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what the launch gets and its command line, run nothing")
 		addFullFlag(cmd, flags, "with --dry-run, ")
+		cmd.Flags().BoolVar(&flags.reportAllowed, "report-allowed", false, "debugging, macOS under ateam-fence: open every system service (Mach), system value and kind of system information for this launch, and have macOS log each one used; to find what a tool asks for when its refusal is not logged")
 		// Everything after the first argument belongs to the command.
 		cmd.Flags().SetInterspersed(false)
 		rootCmd.AddCommand(cmd)

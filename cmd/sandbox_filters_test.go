@@ -999,3 +999,73 @@ profile "infobad" {
 		t.Errorf("a kind with a wildcard: %v", err)
 	}
 }
+
+// --report-allowed is a debugging launch under ateam-fence on macOS: fence
+// is told to open every Mach service, system value and kind of system
+// information and to have the system log each one used, whatever the
+// profile lists; the launch says so. No profile can ask for it, and
+// another backend refuses the flag.
+func TestReportAllowed(t *testing.T) {
+	launchFixture(t)
+	file := writeProfileFile(t, `
+profile "narrow" {
+  use          = ["sandbox/ateam-fence/open"]
+  mac_services = ["clipboard"]
+  mac_sysctls  = ["kern.hostid"]
+}
+`)
+	plan, err := planLaunch(&launchFlags{profiles: []string{file}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.policy.ReportAllowed || slices.Contains(plan.policy.Warnings, reportAllowedWarning) {
+		t.Fatal("a launch without the flag reports what it allows")
+	}
+	plan, err = planLaunch(&launchFlags{profiles: []string{file}, reportAllowed: true}, modeRun, []string{"true"})
+	if goruntime.GOOS != "darwin" {
+		if err == nil || !strings.Contains(err.Error(), "--report-allowed") {
+			t.Errorf("the flag off macOS: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.policy.ReportAllowed || !slices.Contains(plan.policy.Warnings, reportAllowedWarning) {
+		t.Errorf("the launch does not say that it is wider than its profile: %v", plan.policy.Warnings)
+	}
+	var out bytes.Buffer
+	plan.describe(&out)
+	if !strings.Contains(out.String(), "report_allowed ") {
+		t.Errorf("the summary does not name the flag:\n%s", out.String())
+	}
+	rendered, err := sandboxpolicy.RenderFence(plan.policy, goruntime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(t.TempDir(), "fence.json")
+	if err := sandboxpolicy.WriteFenceConfig(rendered, configFile, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadFenceConfig(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"*"}
+	if m := cfg.MacOS; !m.ReportAllowed || !slices.Equal(m.Mach.Lookup, all) || !slices.Equal(m.Sysctl.Read, all) || !slices.Equal(m.SystemInfo, all) {
+		t.Errorf("fence reads %+v", m)
+	}
+
+	if _, err := planLaunch(&launchFlags{profiles: []string{"sandbox/nono/open"}, reportAllowed: true}, modeRun, []string{"true"}); err == nil || !strings.Contains(err.Error(), "--report-allowed") {
+		t.Errorf("the flag under nono: %v", err)
+	}
+	asked := writeProfileFile(t, `
+profile "asked" {
+  use            = ["sandbox/ateam-fence/open"]
+  report_allowed = true
+}
+`)
+	if _, err := planLaunch(&launchFlags{profiles: []string{asked}}, modeRun, []string{"true"}); err == nil {
+		t.Error("a profile asks for the report")
+	}
+}
