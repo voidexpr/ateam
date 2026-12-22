@@ -2,7 +2,8 @@
 
 Written 2026-12-21. Two items, both across fence (the owner's fork,
 `~/SyncDatabox/projects/fence`, branch `fork`) and ateam. Item 1, steps 1
-to 3: built, not shipped (see "State" below). The rest: not started.
+to 3: built and merged (fence `1b8753d` pushed, in `go.mod`). The short
+output of `sandbox-refusals`: built 2026-12-22 (below). Item 2: not started.
 They come from the `say` work recorded in
 `plans/fix_ateam_chat_for_ateam_tests.md` ("State on 2026-12-21").
 
@@ -33,20 +34,19 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   (`internal/sandbox/monitor.go`).
 - The suffix is not public: `pkg/fence` does not give it.
 
-### State (2026-12-21): steps 1 to 3 built, waiting for the fence push
+### State (2026-12-21): steps 1 to 3 built; merged since
 
-- **fence**, branch `fork`, commit `1b8753d`, not pushed:
+- **fence**, branch `fork`, commit `1b8753d`, pushed:
   `fence.SessionSuffix()` and `fence.SetSessionSuffix(suffix)`, tests,
   `docs/library.md`.
-- **ateam**, on the work branch, not merged. It calls the two functions, so
-  it does not build with the committed `go.mod`: finish with "Shipping a
-  fence change" below.
+- **ateam**: merged into main, `go.mod` on `1b8753d`.
 - Step 1 grew a setter. The profile is not written by the ateam that
   resolves the entry: see "Found" below.
 - Step 2: `{{SANDBOX_REFUSAL_TAG}}`, and `{{SANDBOX_REFUSALS_PREDICATE}}`
   for step 3.
 - Step 3: the entry is `log show --last 5m --style compact --predicate
-  '{{SANDBOX_REFUSALS_PREDICATE}}'`.
+  '{{SANDBOX_REFUSALS_PREDICATE}}'`. Replaced on 2026-12-22: see "Short
+  output".
 - Ran, with a scratch modfile on the fork's folder: `make test-race` (all
   pass but `TestNativeStamps`, which compares the fence version of the
   build with `go.mod` and fails on any local replace), `fmt-check`,
@@ -69,6 +69,57 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
     `log show --last 5m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "_SBX"'`
     in a plain terminal: each line must end with the tag.
   - Under nono the entry prints every sandbox's refusals, as before.
+
+### Short output (2026-12-22): built
+
+- **Problem.** A refusal under ateam-fence is two lines in `log show`: the
+  kernel's line, then the tag (`CMD64_<base64 of the command>_END<suffix>`).
+  The entry ran `log show` itself, with no place to shorten anything.
+- **Taken.** The entry runs ateam, which runs `log`:
+  `sandbox-refusals => ateam _sandbox-refusals --tag '{{SANDBOX_REFUSAL_TAG}}' @ unsandboxed`.
+  - `ateam _sandbox-refusals [--tag TAG] [--last 5m]`, hidden
+    (`cmd/sandbox_refusals.go`). It builds the predicate itself
+    (`TemplateVars.SandboxRefusalsPredicate`, as before: no tag, every
+    sandbox, never `ENDSWITH ""`) and runs `/usr/bin/log show --last ...
+    --style compact --predicate ...`.
+  - It takes no predicate. `--tag` is letters, digits and `_`; `--last` a
+    number then `s`, `m`, `h` or `d`. So an entry, even a wrong one of a
+    user, cannot make it read anything but sandbox refusals. Stricter than
+    before, where the safety was the exact entry alone.
+  - Output: `21:50:30 cat(44507) file-read-metadata /Users/x/.ssh`. The
+    tag line and the heading are dropped, `deny(1)` too; a line of a form
+    it does not know is printed whole (nothing is hidden by a change of
+    the log's format). No refusal: one line on stderr saying so.
+  - `log`'s exit code is passed on.
+- **New rule of outside commands**: `ateam` as the program of an
+  `@ unsandboxed` entry is the ateam that started the launch
+  (`outsideCommands`), not one found in `PATH`. Needed for a profile's
+  entry to name ateam; `ateam-vm-up` did it in code. In a place of its own
+  (`@ PROFILE`) `ateam` is still the place's program.
+- **Variables.** Nothing removed. `{{SANDBOX_REFUSALS_PREDICATE}}` is no
+  longer used by a built-in profile; it stays for a user's entry that runs
+  `log` itself (documented with the raw form). To decide: keep it or
+  retire it.
+- **Not taken**:
+  - A filter inside the broker for one entry (as `ps` is guarded): the
+    broker would know of `log`'s format.
+  - `sed` or `grep` behind the entry: needs a shell and a pipe, which an
+    entry does not have.
+  - Identical refusals folded into one line with a count: not asked for;
+    easy to add in `trimRefusals`.
+- **Tested**: the trimming on recorded lines (`file-read-metadata`,
+  `mach-lookup`, `sysctl-read`, a process name with spaces and
+  parentheses, an `allow` line, an unknown form), the `log` command line
+  and what it refuses, the entry under ateam-fence and nono, the `ateam`
+  rule. The recorded lines but the first are written in the shape of the
+  first: a real `mach-lookup` and `sysctl-read` line is still to be seen.
+- **Not verified, for the owner** (`log` does not run in an agent's
+  sandbox: `ateam _sandbox-refusals` reaches `log`, which says "Cannot run
+  while sandboxed"):
+  - `ateam run --profile sandbox/ateam-fence/project,capability/dev-logs -- sh -c 'cat ~/.ssh/config; ls ~/Documents; sandbox-refusals'`
+    prints one short line per refusal and no `CMD64_` line.
+  - `ateam run --profile sandbox/nono/project,capability/dev-logs -- sandbox-refusals`
+    prints short lines of every sandbox.
 
 ### Found (2026-12-21)
 
@@ -160,10 +211,9 @@ Order: item 1 first. Its report mode is the tool that checks item 2.
   `{{SANDBOX_REFUSALS_PREDICATE}}`, chosen at the build, for the owner to
   confirm.
 - **A longer window** than five minutes, as an argument or a second entry.
-  An exact entry takes no argument today on purpose: a second `--predicate`
-  would open the whole log. Not built; a user's own entry with
-  `{{SANDBOX_REFUSALS_PREDICATE}}` does it (OUTSIDE_COMMANDS.md, "Sandbox
-  refusals").
+  Not built as an argument of the entry; a user's own entry with
+  `ateam _sandbox-refusals --last 1h` does it (OUTSIDE_COMMANDS.md,
+  "Sandbox refusals").
 
 ### Limits
 

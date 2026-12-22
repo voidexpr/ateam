@@ -545,7 +545,8 @@ Unknown variables are left as-is (e.g. `{{UNKNOWN}}` passes through unchanged). 
 The two `SANDBOX_REFUSAL` variables are for an outside command that reads the log (`log` refuses to run inside a sandbox), as the built-in `capability/dev-logs` does:
 
 - The tag is made once per ateam process: the launch's own sandbox and the sandboxes of its outside commands share it, and so do all the runs of one unattended runner. Two commands of one launch are not told apart.
-- Use `{{SANDBOX_REFUSALS_PREDICATE}}` for a whole predicate. With `{{SANDBOX_REFUSAL_TAG}}` in a predicate of your own, the entry is wrong wherever the tag is empty (`ENDSWITH ""`): keep such an entry to a profile used under ateam-fence on macOS.
+- `capability/dev-logs` gives the tag to `ateam _sandbox-refusals --tag`, which builds the predicate itself and prints one short line per refusal (OUTSIDE_COMMANDS.md, "Sandbox refusals").
+- For an entry of your own that runs `log`, use `{{SANDBOX_REFUSALS_PREDICATE}}` for a whole predicate. With `{{SANDBOX_REFUSAL_TAG}}` in a predicate of your own, the entry is wrong wherever the tag is empty (`ENDSWITH ""`): keep such an entry to a profile used under ateam-fence on macOS.
 - A refusal the system does not log (several XPC lookups, `cfprefsd`) is not found this way.
 
 `ateam chat`, `run` and `shell` resolve the same variables in what they take from a profile: `{{ACTION}}` is `chat`, `run` or `shell`, and `{{ROLE}}`, `{{BATCH}}`, `{{EXEC_ID}}`, `{{CONTAINER_NAME}}`, `{{OUTPUT_DIR}}` and `{{OUTPUT_FILE}}`, which only an unattended run has, are empty. The arguments typed after `--` are used as they are.

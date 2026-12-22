@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -22,7 +23,8 @@ const psProfile = "tools/ps"
 // outsideCommands reads the outside_commands of a composed profile: the
 // command lines its sandboxed command may have run with no sandbox, with
 // their {{VAR}} resolved. An entry that cannot be read, or whose program
-// is not found, is an error that names it.
+// is not found, is an error that names it. `ateam` as the program of an
+// unsandboxed entry is this ateam.
 func outsideCommands(prof *runtime.ProfileConfig, vars runner.TemplateVars) (broker.List, error) {
 	written := make(map[string]string, len(prof.OutsideCommands))
 	texts := make([]string, len(prof.OutsideCommands))
@@ -36,7 +38,16 @@ func outsideCommands(prof *runtime.ProfileConfig, vars runner.TemplateVars) (bro
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range list {
+	for i, entry := range list {
+		// The ateam of the launch, not another one of PATH.
+		if entry.Run[0] == "ateam" && entry.Where == broker.Unsandboxed {
+			self, err := ownExecutable()
+			if err != nil {
+				return nil, fmt.Errorf("outside command %q (%s): %w", entry.Text, entry.Source, err)
+			}
+			list[i].Run = slices.Concat([]string{self}, entry.Run[1:])
+			continue
+		}
 		if _, err := exec.LookPath(entry.Run[0]); err != nil && !strings.ContainsRune(entry.Run[0], filepath.Separator) {
 			return nil, fmt.Errorf("outside command %q (%s): %s is not a program in PATH", entry.Text, entry.Source, entry.Run[0])
 		}
