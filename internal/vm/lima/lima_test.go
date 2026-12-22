@@ -291,7 +291,7 @@ func TestStartHeld(t *testing.T) {
 	if len(edit) != 1 || fake.calls[len(fake.calls)-2] != edit[0] {
 		t.Fatalf("the config is edited once, before the start: %v", fake.calls)
 	}
-	for _, want := range []string{".propagateProxyEnv = false", ".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`, `"ignore":true`, "select(.guestSocket != null)"} {
+	for _, want := range []string{".propagateProxyEnv = false", ".hostResolver.enabled = false", ".ssh.overVsock = false", `.dns = ["127.0.0.1"]`, `"ignore":true`, "select(.guestSocket != null)"} {
 		if !strings.Contains(edit[0], want) {
 			t.Errorf("the edit lacks %s: %s", want, edit[0])
 		}

@@ -298,6 +298,11 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	if err != nil {
 		return fail(err)
 	}
+	if !spec.Build {
+		if err := m.remountWritable(ctx, name); err != nil {
+			return fail(err)
+		}
+	}
 	if err := m.setupGuest(ctx, name, guestURL, !spec.Build); err != nil {
 		return fail(err)
 	}
@@ -442,6 +447,25 @@ func (m *Machines) setupTransparent(ctx context.Context, name, guestURL string) 
 		return false, fmt.Errorf("transparent mode in the VM %s: %w", name, err)
 	}
 	return !strings.Contains(string(out), "no-programs"), nil
+}
+
+// remountScript mounts writable the shared folders the VM's fstab says
+// writable and that are read-only now.
+const remountScript = `awk '$3=="virtiofs"||$3=="9p"{print $2" "$4}' /etc/fstab | while read -r mp opts; do
+  case ",$opts," in *,ro,*) continue ;; esac
+  case ",$(findmnt -no OPTIONS "$mp" 2>/dev/null)," in *,ro,*) mount -o remount,rw "$mp" || exit 1 ;; esac
+done`
+
+// remountWritable gives a VM's writable mounts their write access at its
+// first start as a clone of a VM that had the same folder read-only: the
+// guest mounts by the fstab its disk was cloned with, before the driver
+// writes the new one, and what is mounted is not mounted again. What
+// this machine shares read-only stays so, whatever the guest asks.
+func (m *Machines) remountWritable(ctx context.Context, name string) error {
+	if _, err := m.Driver.Exec(ctx, name, nil, "sudo", "sh", "-c", remountScript); err != nil {
+		return fmt.Errorf("the writable mounts of the VM %s: %w", name, err)
+	}
+	return nil
 }
 
 // setupGuest tells Docker's daemon in the VM its proxy: it reads no

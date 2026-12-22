@@ -120,6 +120,11 @@ func (l *Driver) Start(ctx context.Context, inst vm.Instance, hold *vm.Hold) (vm
 		// the macOS sandbox refuses both, and Lima does not start without
 		// them.
 		".hostResolver.enabled = false", `.dns = ["127.0.0.1"]`,
+		// ssh by the port ateam fixed, not by the VM's vsock: Lima 2.2.1's
+		// forwarder for it can fail every accept and log each try with no
+		// wait (a log of 600 GB in a night, 2026-12-22), and ssh then never
+		// answers.
+		".ssh.overVsock = false",
 		// No port of the VM is published on this machine but those of the
 		// hold: Lima forwards the ports a guest listens on by itself
 		// otherwise. Its socket forwards (Docker's) stay. Lima takes the

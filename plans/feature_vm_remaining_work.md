@@ -411,6 +411,49 @@ Mac. Lima has `mountInotify: true` for it, written in `create_template`.
 - COMMANDS.md and the skill: what to expect of the VM's clock after a
   sleep of the machine, until 2.3 is done.
 
+#### 1.4 Found on 2026-12-22
+
+**A log of 637 GB in a night.** A fresh image build (`make test-vm`, its
+own ateam home) never finished, and Lima's host process wrote
+`ha.stderr.log` for nine hours.
+
+- Lima 2.2.1 carries ssh over the VM's vsock when it can
+  (`pkg/driver/vz/vsock_forwarder.go`). In that start every `Accept` of its
+  listener failed ("bad file descriptor"); Lima logs each failure and tries
+  again with no wait. ssh then never answers, so the build cannot end.
+- Why that start: not found. The owner's seven VMs use the same forwarder
+  with no such error. The VM track's fresh build of the day before failed
+  the same way in the same home, and was put down to IPv6 then: that
+  diagnosis is in doubt.
+- Done: ateam sets `.ssh.overVsock = false` at each confined start, so the
+  forwarder is not used; ssh goes by the port ateam fixed, which the
+  sandbox profile already opens. With it a fresh image build passes
+  (`make test-vm`, 2026-12-22).
+- Done: a stop that fails is tried again with `--force`
+  (`lima.Driver.Stop`), so a VM whose start failed is not left running.
+- Kept: the proxy tries a host's addresses side by side (0bc41b2). Not
+  shown to have been the cause of anything.
+- Not done: a look at the log's size when a start fails.
+
+**A clone's folder read-only though its profile says `:w`** (planify's
+request 7). Seen in `planify-998869-planify`: Lima's config says writable,
+the guest's fstab says `rw`, the mount is `ro`.
+
+- Cause: at a clone's first boot the guest mounts by the fstab of the disk
+  it was cloned from, where the base had the same folder read-only. Lima
+  writes the new fstab after and runs `mount -a`, which leaves what is
+  mounted as it is.
+- Done: after each start that is not an image's build, ateam mounts
+  writable again the shared folders whose fstab line is writable and whose
+  mount is not (`Machines.remountWritable`). Unit test only; not run for
+  real. By hand, in a VM that has it:
+  `ateam-vm-exec sudo mount -o remount,rw PATH`, or a restart of the VM.
+
+**Dependencies.** `scripts/install-deps.sh`: the `usage` list (Lima, the
+`docker` command, its buildx plugin and the link in
+`~/.docker/cli-plugins`), and with `dev` the `dev` list (nono). macOS with
+Homebrew; on Linux it prints the list.
+
 ### Phase 2: day-to-day use
 
 #### 2.1 This folder's VM made from another VM

@@ -320,13 +320,17 @@ func TestUpConfined(t *testing.T) {
 	guest := "http://ateam:" + cfg.Password.Reveal() + "@" + fakeProxyInVM
 
 	// The order: the clone, the start, then in the guest transparent mode
-	// (its script, its setup), Docker's proxy, and the three checks.
+	// (its script, its setup), the writable mounts, Docker's proxy, and
+	// the three checks.
 	var order []string
 	for _, c := range d.calls {
 		order = append(order, strings.Fields(c)[0])
 	}
-	if got := strings.Join(order, " "); got != "clone start exec exec exec exec exec exec" {
+	if got := strings.Join(order, " "); got != "clone start exec exec exec exec exec exec exec" {
 		t.Errorf("order of the driver's calls: %s\n%s", got, strings.Join(d.calls, "\n"))
+	}
+	if got := d.called("exec"); len(got) < 3 || !strings.Contains(got[2], "remount,rw") {
+		t.Errorf("the writable mounts are not seen to after transparent mode:\n%s", strings.Join(got, "\n"))
 	}
 	// The proxy's password is on no command line: other processes read
 	// those.
@@ -502,7 +506,7 @@ func TestUpWithoutTransparentMode(t *testing.T) {
 		t.Errorf("the Docker client config: %s", docker)
 	}
 	// The check for a tool that is told no proxy is not made.
-	if n := len(d.called("exec")); n != 5 {
+	if n := len(d.called("exec")); n != 6 {
 		t.Errorf("%d commands in the guest:\n%s", n, strings.Join(d.called("exec"), "\n"))
 	}
 }

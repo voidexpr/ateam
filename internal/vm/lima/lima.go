@@ -384,7 +384,16 @@ func (l *Driver) LookCommand(name string) string {
 // Stop stops a running VM.
 func (l *Driver) Stop(ctx context.Context, name string) error {
 	_, err := l.exec(ctx, l.Out, "stop", name)
-	return err
+	if err == nil {
+		return nil
+	}
+	// A VM whose start failed may not take an orderly stop, and its host
+	// process then stays, whatever it is doing (a log of 600 GB in a
+	// night, 2026-12-22): it is ended.
+	if _, forced := l.exec(ctx, l.Out, "stop", "--force", name); forced != nil {
+		return err
+	}
+	return nil
 }
 
 // Delete removes a VM and its disk, running or not.
