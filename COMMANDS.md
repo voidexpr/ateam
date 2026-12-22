@@ -705,19 +705,21 @@ ateam run --profile sandbox/ateam-fence/project,capability/docker-project -- doc
 - **A VM that gives Docker and does not see the working folder**: the launch says so in one line. `docker run -v "$PWD":...` gets an empty folder there, which Docker makes on the VM's own disk, with no error.
 - **A working folder reached through a link** (`~/projects` to `~/SyncDatabox/projects`) is mounted under both paths, the one typed and the one it resolves to.
 - **A folder of the VM's own disk under a path that is now mounted** (left by such an empty `-v`, or copied there by hand) is hidden by the mount. A launch that starts the VM says so and names the path; nothing is removed.
-- **Ports**: no port of the VM is reachable from this machine but those of `ports` in the `vm` block or the profile's block (`ports = ["8080:3000"]`: `localhost:8080` here is port 3000 of the VM), on `127.0.0.1` alone. See [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm). A VM that runs with other ports than the profile's now is stopped and started again, as for mounts. `ateam shell --dry-run ...` and `ateam vm ls` show them.
+- **Ports**: no port of the VM is reachable from this machine but those of `ports` in the `vm` block or the profile's block (`ports = ["8080:3000"]`: `localhost:8080` here is port 3000 of the VM), on `127.0.0.1` alone. `"0:3000"` leaves this machine's number to ateam: one that follows the VM's name, so each checkout of a project has its own. The launch gets each published port in a variable (`ATEAM_VM_PORT_3000`). See [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm). A VM that runs with other ports than the profile's now is stopped and started again, as for mounts. `ateam shell --dry-run ...` and `ateam vm ls` show them.
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
-- A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image.
+- A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image. Not said of a VM made from another VM on purpose (`ateam vm up BLOCK --from VM`, below).
 - After its command, a launch says in one line what its own proxy and its VM's refused, by host.
 - **Idle stop**: none by default (`idle_stop`, default `"never"`). With `idle_stop = "30m"` in the `vm` block, the VM is stopped once no launch that uses it still runs and its proxy let nothing through for that long. Nothing on disk is lost.
 - **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm` block.
-- **A command in the VM, from the session**: `ateam-vm-exec CMD ARGS...`, the other outside command ateam adds to such a launch. It runs `ateam vm exec` for the launch's VM: as the VM's user, `sudo` for root, in the launch's folder when the VM mounts it.
+- **Its state, and a restart, from the session**: `ateam-vm-ls` says whether the launch's VM runs, what it mounts and its ports (`ateam vm ls NAME`); `ateam-vm-stop` stops it (`ateam vm stop NAME`), and with `ateam-vm-up` after it that is a restart. Outside commands ateam adds to such a launch too. They take no argument and name the launch's VM: a session lists, stops, clones and removes no other VM, and clones or removes none at all.
+- **A command in the VM, from the session**: `ateam-vm-exec CMD ARGS...`, the fourth outside command ateam adds to such a launch. It runs `ateam vm exec` for the launch's VM: as the VM's user, `sudo` for root, in the launch's folder when the VM mounts it.
 - **A process that keeps running in the VM** (a database, a dev server): a systemd unit (`ateam-vm-exec sudo systemd-run --unit NAME CMD`, or a unit file and `systemctl enable --now` for one that comes back at a restart), which has a status, logs and a stop. A process put in the background with its output redirected also outlives `ateam-vm-exec`. A VM that was started again has lost both, except the enabled units.
-- **The agent is told by a skill file**: at each such launch ateam writes `.claude/skills/ateam-vm/SKILL.md` (Claude Code) and `.agents/skills/ateam-vm/SKILL.md` (Codex) in the launch's folder, the same file. It says what the VM is, the two commands, how to keep a process running, and what the VM sees and reaches. The file is ateam's: it is written again at each launch, its folder ignores itself for git, and it stays after the launch (its text tells the agent to check that `ateam-vm-exec` exists). Whether Codex reads `.agents/skills` in the version you run was not checked with a real Codex session: its docs name that folder.
+- **The agent is told by a skill file**: at each such launch ateam writes `.claude/skills/ateam-vm/SKILL.md` (Claude Code) and `.agents/skills/ateam-vm/SKILL.md` (Codex) in the launch's folder, the same file. It says what the VM is, the four commands, how to keep a process running, and what the VM sees and reaches. The file is ateam's: it is written again at each launch, its folder ignores itself for git, and it stays after the launch (its text tells the agent to check that `ateam-vm-exec` exists). Whether Codex reads `.agents/skills` in the version you run was not checked with a real Codex session: its docs name that folder.
 
 ```bash
 ateam vm ls                                    # the VMs and the images, this folder's first
+ateam vm ls docker                             # this folder's VM of the block docker: its state, its mounts, its ports
 ateam vm up                                    # start this folder's VMs that are stopped
 eval "$(ateam vm up docker)" && docker ps      # this folder's VM of the block docker, and its Docker
 ateam vm log --blocked                         # what this folder's VM asked for and was refused
@@ -729,6 +731,8 @@ ateam vm prune --dry-run                       # the images nothing uses
 # a VM by hand, outside any profile:
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
 ateam vm up build --port 8080:3000             # localhost:8080 here is port 3000 of the VM (set at a start)
+# this folder's VM of the block planify, made from the VM of another checkout (stopped):
+ateam vm up planify --from planify-998869-planify --profile planify
 ```
 
 **Which VMs a command means.** `up`, `stop`, `rm`, `log` and `rebuild` take the same argument. The folder is the current one (the project's root inside a project).
@@ -753,13 +757,28 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 | Flag | Description |
 |---|---|
 | `--image BLOCK` | The `vm` block (`ateam.hcl`; `docker` is built in) whose image is cloned when `NAME` does not exist. The image is built first when it is missing. |
-| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. |
+| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. With a `vm` block's name as `NAME`: this folder's VM of that block, made from `VM` (below). |
+| `--profile NAME` | Only with a `vm` block's name and `--from`: the profile a launch here uses, for what it adds to the block. Repeatable. |
 | `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
 | `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
-| `--port PORT[:GUEST_PORT]` | A port of the VM reachable from this machine's `127.0.0.1`: `PORT` here leads to `GUEST_PORT` there, the same number when one is given. Repeatable. The ports given replace the VM's list and are kept with it: a later `up` with no `--port` publishes the same. They are set at a start: a VM that runs with other ports is refused, `ateam vm stop` it first. For one VM. Not with `--open`. |
+| `--port PORT[:GUEST_PORT]` | A port of the VM reachable from this machine's `127.0.0.1`: `PORT` here leads to `GUEST_PORT` there, the same number when one is given. `0:GUEST_PORT` leaves this machine's number to ateam. Repeatable. The ports given replace the VM's list and are kept with it: a later `up` with no `--port` publishes the same. They are set at a start: a VM that runs with other ports is refused, `ateam vm stop` it first. For one VM. Not with `--open`. |
 | `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
 | `--all` | Every folder's VMs, not this folder's. |
+
+**This folder's VM made from another VM**: `ateam vm up BLOCK --from VM`, where `BLOCK` is a `vm` block of this folder's configuration. It makes the VM a launch here uses for that block (`FOLDER-HASH-BLOCK`) as a clone of `VM`, and starts it. For a second checkout of a project: its VM starts from the first one's, with the dependencies installed and the database. Typed once per checkout; on macOS the clone shares its disk's blocks with its source until one writes them.
+
+```bash
+ateam vm stop planify-998869-planify           # the first checkout's VM: a VM is cloned while stopped
+cd ~/projects/planify-2 && ateam vm up planify --from planify-998869-planify --profile planify
+```
+
+- `VM` must be stopped: when it runs, the command is refused and says to stop it. It is not stopped for you.
+- The new VM's mounts, hosts and ports are those the configuration writes for the block, never those of `VM`. With `--profile` (the profiles of a launch here, repeatable): what a launch with them gives the VM. Without: the block's own lists, and the first launch adds what its profile adds, with a restart of the VM when the mounts or the ports differ.
+- `--image`, `--mount`, `--domain`, `--deny-domain`, `--port` and `--open` are refused with it.
+- Only when this folder has no VM of the block: one that exists is not changed, and the command is refused (`ateam vm rm BLOCK` first).
+- ateam records that the VM was made from `VM` on purpose (`~/.ateam/state/vm/NAME/made-from`): a launch does not say it is from another image than its block's.
+- A name that is no `vm` block of the configuration keeps the other meaning: a VM named so, by hand.
 
 - **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.
@@ -789,7 +808,7 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 
 **`ateam vm rebuild [BLOCK]`** builds the image of a `vm` block again and prints its name: for a newer system or newer packages, the template being the same. It takes minutes. The VMs made from the image of before stay as they are: `ateam vm rm NAME` to have one made again from the new image. A block with `clone_image` is refused: ateam does not build that image.
 
-**`ateam vm ls`** lists the VMs and the images (`KIND`): status, CPUs, memory, what each really takes on disk, and the ceiling of its disk. This folder's VMs come first, marked `this one` in the last column, `FOLDER`. On macOS a clone shares blocks with the VM it was cloned from, counted in both.
+**`ateam vm ls [NAME]`** lists the VMs and the images (`KIND`): status, CPUs, memory, what each really takes on disk, the ceiling of its disk, and its ports. This folder's VMs come first, marked `this one` in the last column, `FOLDER`. On macOS a clone shares blocks with the VM it was cloned from, counted in both. With a name (a `vm` block's or a VM's own): that VM alone, then what it mounts of this machine (as its last launch gave it; nothing for a VM made by hand) and a line for each port (`localhost:27412 on this machine reaches port 3000 of the VM`).
 
 **`ateam vm stop [NAME] [--all]`** stops VMs. Their disks are kept.
 

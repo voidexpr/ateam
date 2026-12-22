@@ -94,6 +94,26 @@ func TestPrintVMList(t *testing.T) {
 	}
 }
 
+// One VM: its line, what it sees of this machine, and its ports as a
+// person types them.
+func TestPrintVM(t *testing.T) {
+	list := []vm.Instance{{Name: "proj-0a1b2c-docker", Status: "Running", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30, Dir: t.TempDir()}}
+	var out bytes.Buffer
+	printVM(&out, list, "proj-0a1b2c-", "/src/proj:w\n/data\n", []vm.Port{{Host: 27412, Guest: 3000}})
+	want := "NAME                KIND  STATUS   CPUS  MEMORY   ON DISK  DISK MAX  PORTS       FOLDER\n" +
+		"proj-0a1b2c-docker  vm    Running  2     4.0 GiB  0.0 GiB  20.0 GiB  27412:3000  this one\n" +
+		"mounted: /src/proj:w, /data\n" +
+		"localhost:27412 on this machine reaches port 3000 of the VM\n"
+	if out.String() != want {
+		t.Errorf("got:\n%swant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	printVM(&out, list, "other-", "\n", nil)
+	if !strings.HasSuffix(out.String(), "nothing of this machine mounted\nno port of the VM is reachable from this machine\n") {
+		t.Errorf("a VM with no mount and no port:\n%s", out.String())
+	}
+}
+
 // What a vm command means: this folder's VMs with no name, a VM by its
 // own name or by its vm block, every folder's with --all; never an image
 // unless named.

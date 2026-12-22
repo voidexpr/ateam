@@ -2,10 +2,13 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -168,6 +171,44 @@ func (i Instance) Running() bool { return i.Status == "Running" }
 // 127.0.0.1 or on every address there.
 type Port struct {
 	Host, Guest int
+}
+
+// Auto ports: a port of this machine left to ateam ("0:GUEST_PORT") is
+// taken from this range, outside the ports a system gives out by itself
+// (from 32768 on Linux, 49152 on macOS).
+const (
+	autoPortFirst = 20000
+	autoPortCount = 12768
+)
+
+// AutoPorts gives each port of ports whose Host is 0 a port of this
+// machine: a number that follows the VM's name and the port of the VM,
+// so that it is the same at every start, known before the VM is, and
+// another for the VM of another folder. A number the list already holds
+// is passed over. Nothing says it is free: a start refuses a port that
+// is taken, and names it.
+func AutoPorts(name string, ports []Port) []Port {
+	if !slices.ContainsFunc(ports, func(p Port) bool { return p.Host == 0 }) {
+		return ports
+	}
+	taken := map[int]bool{}
+	for _, p := range ports {
+		taken[p.Host] = true
+	}
+	out := slices.Clone(ports)
+	for i, p := range out {
+		if p.Host != 0 {
+			continue
+		}
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s:%d", name, p.Guest))
+		n := int(binary.BigEndian.Uint32(sum[:4]) % autoPortCount)
+		for taken[autoPortFirst+n] {
+			n = (n + 1) % autoPortCount
+		}
+		out[i].Host = autoPortFirst + n
+		taken[out[i].Host] = true
+	}
+	return out
 }
 
 // String is the port as a configuration writes it: "PORT", or

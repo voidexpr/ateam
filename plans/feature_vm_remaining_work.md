@@ -3,9 +3,11 @@
 Written 2026-12-21, at e0f9102. One file for the state of the VM work and
 what is left of it. Nothing below is built unless section 1 says so.
 
-- **State on 2026-12-21**: 1.0 and 1.1 are built and run on macOS, on
-  the branch `worktree-agent-a1bda3ec8678e14c6`, not merged. Each says
-  what was found and what is left, under its section.
+- **State on 2026-12-22**: 1.0, 1.1 and 1.4 are built, run on macOS and
+  merged. 2.1, the port of a second checkout (1.1, "Open") and the first
+  part of 2.2 are built on the branch `worktree-agent-a8f2ece563504cee3`,
+  not merged. Each says what was found and what is left, under its
+  section.
 - **It replaces** five plans, removed from the tree on 2026-12-21:
   `feature_vm_followups.md`, `feature_vm_impl_plan.md`,
   `feature_vm_critic.md`, `feature_vm_lima_build_spec.md`,
@@ -37,8 +39,9 @@ Built, and run for real on macOS and on Linux:
 - A VM's network held to its proxy by a rule on this machine, checked at
   each start. Transparent mode in the VM.
 - One proxy for a sandbox and a VM, HTTP and SOCKS5 on one port.
-- `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up` and
-  `ateam-vm-exec` from a session; the skill file that tells the agent.
+- `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up`,
+  `ateam-vm-stop`, `ateam-vm-ls` and `ateam-vm-exec` from a session; the
+  skill file that tells the agent.
 - `make test-vm`.
 - On macOS only so far: Docker and the working folder (1.0), port
   mapping (1.1).
@@ -368,7 +371,6 @@ Decisions taken, to look at:
 Left of 1.1:
 
 - The run on Linux.
-- Two checkouts and one port (the "Open" point below): not touched.
 
 Accepted by the owner (2026-12-21), for a VM that publishes ports:
 
@@ -385,14 +387,59 @@ Accepted by the owner (2026-12-21), for a VM that publishes ports:
 Not in the first version: UDP, ranges, another bind address, the other
 direction (the VM reaching this machine's localhost).
 
-Open:
+Two checkouts of one project need two ports, and a number written in
+the project's profile is the same for both (planify keeps its port in
+the checkout's `.env`). The options were: a profile file per checkout; a
+port read from a file of the working folder; an entry whose port of this
+machine is left to ateam.
 
-- **Two checkouts of one project need two ports**, and a number written in
-  the project's profile is the same for both. planify keeps its port in
-  the checkout's `.env`. Options: a profile file per checkout; a port read
-  from a file of the working folder; an entry that takes any free port and
-  tells the launch which. To settle with 2.1, which makes the second
-  checkout real.
+**Done (2026-12-22, branch `worktree-agent-a8f2ece563504cee3`): the
+third, `"0:GUEST_PORT"`.**
+
+- `ports = ["0:3000"]`, and `--port 0:3000`: the port of this machine is
+  ateam's to give (`vm.AutoPorts`).
+- **The number follows the VM's name and the VM's port** (a hash, into
+  20000 to 32767, below the ports a system gives out by itself). It is
+  not a free port found at the start and written down. Why:
+  - A launch is planned with no side effect, and the plan holds the
+    launch's environment, the `vm` line of `--dry-run` and the skill's
+    text. A port found at the start is known too late for the three, or
+    the plan writes a record, which `--dry-run` must not.
+  - Nothing to keep: the same number at every start, and after
+    `ateam vm rm`. A bookmark of the owner's browser holds.
+  - The VM of another folder has another name, so another number.
+- What it costs:
+  - The number is not known to be free. When something listens on it the
+    start is refused and names it, as for a written number; the way out
+    is to write one. Two VMs of the owner get the same number with a
+    chance of 1 in 12768 a pair.
+  - A number the same list already holds is passed over (the next one).
+- A launch gets every published port, left to ateam or not, in a variable:
+  `ATEAM_VM_PORT_3000=27412` (`launchVM.grant`). A place with a VM gets
+  its VM's the same way.
+- Shown where the ports were: `ateam vm ls`, the `vm` line of a launch
+  and of `--dry-run`, the launch summary, the skill file (with the
+  variable's name). `ateam profile show` prints the entry as written
+  (`0:3000`): a profile has no VM yet.
+- For planify: the app listens on one fixed port in every VM (each VM is
+  a machine of its own), `ports = ["0:PORT"]` in the one profile, and the
+  owner's browser uses the number `ateam vm ls` shows for the checkout.
+- `make test-vm`, step 12: the VM made from another has `"0:8000"`.
+
+Open, for the owner:
+
+- **A sandboxed session does not reach a port left to ateam.** Under
+  ateam-fence a session reaches a published port only with
+  `localhost:NUMBER` in its `domains` (1.1, "no new rule"), and a profile
+  shared by two checkouts cannot write a number that differs between
+  them. Today: `ateam-vm-exec curl http://localhost:3000/`, from inside
+  the VM. To decide: whether a launch gets `localhost:NUMBER` for the
+  published ports of its own VM by itself. It is a new rule, small, and
+  it opens only what the profile's `ports` already name.
+- If a free port found at the start is wanted after all: the record goes
+  in `~/.ateam/state/vm/NAME/`, a launch reads it at plan time and shows
+  "a free port" until the first start, and the variable is then missing
+  from the first launch.
 
 #### 1.2 File watchers through a mount
 
@@ -482,14 +529,53 @@ Proposed:
   launch does not say at each start that it is from another image than its
   block's.
 
-To decide:
+Decided (owner, 2026-12-22):
 
-- This changes what `up docker --from X` means today (a VM named
-  `docker`). A block's name already means "this folder's VM of that block"
-  in every other `ateam vm` command, so the change is the consistent one.
-  The other way is a flag of its own.
-- `--from` wants a stopped VM. The first checkout's VM runs: refuse and
-  say to stop it, or stop it and start it again.
+- `up BLOCK --from VM` takes the new meaning: a block's name already
+  means "this folder's VM of that block" in every other `ateam vm`
+  command. A name that is no block keeps the meaning of before.
+- A source that runs is refused, with a line that says to stop it. It is
+  not stopped by ateam.
+
+**Done (2026-12-22, branch `worktree-agent-a8f2ece563504cee3`).**
+
+- `ateam vm up BLOCK --from VM [--profile NAME]...` (`cmd/vm.go`,
+  `folderVMOfBlock`; `launchVM.upFrom` in `cmd/vm_launch.go`). The VM is
+  planned by the code a launch plans its VM with, cloned from `VM`,
+  started, leased and kept (`idle_stop`) like a launch's.
+- The record: `~/.ateam/state/vm/NAME/made-from` holds the source's name.
+  `sayStale` says nothing of a VM that has it.
+- `make test-vm`, step 12.
+
+Choices taken, to look at:
+
+- **Which mounts, hosts and ports.** A block's use depends on the profile
+  (a profile's `vm "NAME" {}` block adds to the definition's lists, and
+  `domain_profiles = ["current"]` takes the launch's hosts), and
+  `ateam vm up` knows no profile. So:
+  - `--profile NAME`, repeatable, as for a launch: the VM gets what a
+    launch with those profiles gives it. A profile with no block of that
+    name is refused.
+  - Without it: the block's own lists. The first launch then adds what
+    its profile adds, as it does for any VM that exists: the hosts with
+    no restart, the mounts and the ports with one.
+  - Not done: finding the profile by itself. A folder has no profile of
+    its own that `ateam vm up` could read.
+- **A block's name wins over a VM named so.** `up docker --from X` no
+  longer makes a VM named `docker`, in a folder whose configuration has
+  the block (every folder, for the built-in `docker`).
+- **The folder has a VM of the block already: refused**, with the
+  `ateam vm rm` to type. Not started with a warning, as a VM by hand is:
+  the user asked for the content of `VM`, and would not have it.
+- **Refused with it**: `--image`, `--mount`, `--domain`, `--deny-domain`,
+  `--port`, `--open`.
+- `VM` is a VM's own name, as `ateam vm ls` shows it. Not a block's name
+  with another folder: there is no way to name the other folder.
+
+Left of 2.1:
+
+- The run on Linux (a clone is a full copy there).
+- A VM made that way is not marked in `ateam vm ls`.
 
 #### 2.2 VM management from a session
 
@@ -525,6 +611,28 @@ with a VM, for that launch's VM alone.
 
 - `ateam-vm-stop`: with `ateam-vm-up`, a restart.
 - `ateam-vm-ls`: the launch's VM, its state, its ports.
+
+**Done (2026-12-22, branch `worktree-agent-a8f2ece563504cee3`).**
+
+- The two are added with `ateam-vm-up` and `ateam-vm-exec`
+  (`withVMCommands`): `ateam vm stop NAME` and `ateam vm ls NAME`, with
+  the launch's VM as `NAME`, no sandbox, no argument taken. A place's VM
+  gets none of the four, as before.
+- `ateam vm ls [NAME]` is new for it: one VM's line of the list, then
+  what it mounts (ateam's record, `state/vm/NAME/mounts`) and a line a
+  port, with the port of this machine first.
+- The skill names the two, says a stop ends what other sessions of the
+  folder run in the VM, and that cloning and removing are the user's.
+- `make test-vm`, step 8b.
+
+Choices taken, to look at:
+
+- `ateam-vm-stop` stops the VM whatever uses it, like `ateam vm stop` by
+  hand. A VM is shared by the launches of a folder: another session's
+  containers end with it. Not refused under another launch, as a change
+  of mounts is: a restart is what the command is for.
+- `ateam-vm-ls` shows the mounts as the last launch gave them. A VM made
+  by hand has no such record, and gets no mounts line.
 
 Answered (owner, 2026-12-22): what a clone is for.
 
@@ -583,6 +691,25 @@ Options:
 Recommended: the attribute. `ateam profile show --full` then has to print
 the scripts, since the definition is no longer in one file. Last of this
 phase: the workaround holds.
+
+#### Run for real: 2.1, the port left to ateam, 2.2 (2026-12-22)
+
+`make test-vm` on macOS, at a2efc30, in its own ateam home with the image
+kept from before: 63 checks pass, none fails (steps 1 to 12, 3b and 3c
+included).
+
+- Step 8b: `ateam-vm-ls` and `ateam-vm-stop` from a session under
+  ateam-fence; the restart with `ateam-vm-up`; a name given to
+  `ateam-vm-ls` is refused.
+- Step 12: a source that runs is refused and left running; the second
+  folder's VM is made from the first one's, with its disk, this folder
+  mounted and not the source's; its port `"0:8000"` was 22686 and
+  answered; the launch after it got `ATEAM_VM_PORT_8000`, restarted
+  nothing and said nothing of another image.
+- The logs of Lima's host processes, looked at 45 seconds in and at the
+  end: 45 KB at most.
+
+Not run: Linux.
 
 ### Phase 3: prove what is built
 
@@ -663,7 +790,7 @@ accident.
 | 5 | 2.3 The clock | After finding out what happened |
 | 6 | Phase 3 | Before calling the VM work finished |
 | 7 | 2.4 Script files | The workaround holds |
-| 8 | 2.2 clone and removal from a session | Needs the owner's answer first |
+| 8 | 2.2 clone and removal from a session | Not wanted (owner, 2026-12-22): 2.1 is typed in a terminal |
 
 Beside the fence work (`plans/fix_sandbox_refusal_fence_base_profile.md`):
 the two do not share code. They share `defaults/ateam.hcl`, CONFIG.md and

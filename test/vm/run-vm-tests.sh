@@ -25,6 +25,8 @@
 #   7. ateam-vm-up starts it again from inside a session
 #   8. ateam-vm-exec runs a command in it from inside a session, and the
 #      skill that tells an agent of its VM is installed
+#  8b. ateam-vm-ls says the session's VM, its mounts and its ports;
+#      ateam-vm-stop then ateam-vm-up is a restart; neither takes a name
 #   9. a working folder reached through a link, first with
 #      capability/docker-no-mounts (the launch says the folder is not
 #      seen), then with capability/docker-project: the mounts of a VM that
@@ -37,6 +39,13 @@
 #      reaches one only with localhost:PORT in its domains; a changed
 #      list is applied; a port of this machine that is taken stops the
 #      start; a clone publishes none; `ateam vm up --port`
+#  11. a clone of a VM that had a folder read-only writes in it when its
+#      own mount is writable
+#  12. `ateam vm up BLOCK --from VM`: a second folder's VM of a block is
+#      made from the first folder's VM, with the mounts and the ports of
+#      its own configuration; refused while the source runs. Its port
+#      is one left to ateam ("0:8000"): it answers, and the launch is
+#      told its number
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -174,6 +183,19 @@ case "$out" in *"
 case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
 if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
 
+echo "===== 8b. ateam-vm-ls and ateam-vm-stop, from inside a session: its VM's state, a restart"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'echo "--- before"; ateam-vm-ls; ateam-vm-stop; echo "stop: exit $?"; echo "--- stopped"; ateam-vm-ls; ateam-vm-ls another-vm; echo "with a name: exit $?"; ateam-vm-up >/dev/null 2>&1; echo "--- up again"; ateam-vm-ls; docker info --format "{{.Name}}"' 2>&1)
+before=${out%%--- stopped*}
+stopped=${out#*--- stopped}; stopped=${stopped%%--- up again*}
+again=${out#*--- up again}
+case "$before" in *"$VM "*Running*"mounted: "*"$WORK:w"*"no port of the VM"*) pass "ateam-vm-ls: the session's VM, running, with its mounts and its ports" ;; *) fail "ateam-vm-ls" "$out" ;; esac
+case "$before" in *"stop: exit 0"*) pass "ateam-vm-stop ends with 0" ;; *) fail "ateam-vm-stop" "$out" ;; esac
+case "$stopped" in *"$VM "*Stopped*) pass "the VM is stopped, as ateam-vm-ls says" ;; *) fail "the VM after ateam-vm-stop" "$out" ;; esac
+case "$stopped" in *"with a name: exit 0"*) fail "ateam-vm-ls took the name of another VM" "$out" ;; *) pass "ateam-vm-ls takes no name: the session's VM alone" ;; esac
+case "$again" in *"$VM "*Running*lima-vmtest-*) pass "ateam-vm-up after it: a restart, and docker answers" ;; *) fail "the restart" "$out" ;; esac
+case "$out" in *img-docker-*) fail "ateam-vm-ls listed another VM (the image)" "$out" ;; *) pass "no other VM is listed" ;; esac
+
 echo "===== 9. a folder reached through a link: no mount, then the folder mounted on the VM that exists"
 BASE=$(dirname "$WORK")
 mkdir -p "$BASE/real/linked" && ln -sfn "$BASE/real" "$BASE/link" && cd "$BASE/link/linked" || exit 2
@@ -283,6 +305,46 @@ $wrote
 $("$ATEAM" vm exec "$RW" -- sh -c "findmnt -no OPTIONS '$HERE'" 2>&1)"; fi
 "$ATEAM" vm rm "$RW" >/dev/null 2>&1
 "$ATEAM" vm rm "$RO" >/dev/null 2>&1
+
+echo "===== 12. this folder's VM made from the VM of another folder (ateam vm up BLOCK --from VM)"
+SECOND="$BASE/second"
+mkdir -p "$SECOND" && cd "$SECOND" || exit 2
+echo "seen in the second folder" > marker.txt
+printf 'profile "vmtest-second" {\n  vm "docker" { ports = ["0:8000"] }\n}\n' > second.hcl
+FROM_ARGS="--profile capability/docker-project --profile ./second.hcl"
+"$ATEAM" vm up "$VM" >/dev/null 2>&1
+limactl shell --start=false "$VM" -- sh -c 'echo "made in the first" > "$HOME/from-first.txt"' 2>/dev/null
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+case "$out" in *"is Running"*"ateam vm stop $VM"*) pass "a source that runs is refused, with the command that stops it" ;; *) fail "a running source" "$out" ;; esac
+if [ "$(vm_status "$VM")" = Running ] && [ -z "$(vm_name second)" ]; then pass "and it is left running, with no VM made"; else fail "the source is $(vm_status "$VM"), the folder's VM '$(vm_name second)'"; fi
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+out=$("$ATEAM" vm up docker --from "$VM" --mount "$SECOND" 2>&1)
+case "$out" in *"do not apply"*) pass "--mount is refused with a vm block and --from" ;; *) fail "--mount with a vm block and --from" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+VM3=$(vm_name second)
+if [ -n "$VM3" ] && [ "$(vm_status "$VM3")" = Running ]; then pass "the folder's VM of the block is made and runs ($VM3)"; else fail "the folder's VM from $VM" "$out"; fi
+case "$out" in *"DOCKER_HOST="*"$VM3"*) pass "what reaches its Docker is printed" ;; *) fail "no DOCKER_HOST of $VM3" "$out" ;; esac
+AUTO=$(vm_ports "$VM3")
+AUTO=${AUTO%:8000}
+if [ "${AUTO:-0}" -ge 20000 ] 2>/dev/null && [ "$AUTO" -lt 32768 ]; then pass "its ports are the configuration's, not its source's: a port left to ateam (0:8000) is $AUTO here"; else fail "its ports: '$(vm_ports "$VM3")', want one from 20000 to 32767 to 8000" "$out"; fi
+vm_serve "$VM3" 127.0.0.1 8000
+if wait_port "$AUTO" "guest port 8000"; then pass "and it answers on this machine"; else fail "$AUTO to 8000" "$(tail -5 "$LIMA_HOME/$VM3/ha.stderr.log")"; fi
+out=$("$ATEAM" vm exec docker -- sh -c 'cat "$HOME/from-first.txt"; cat marker.txt; [ -e "$1" ] && echo source-folder-seen' sh "$WORK/marker.txt" 2>&1)
+case "$out" in *"made in the first"*) pass "it has the disk of its source" ;; *) fail "the disk of the source" "$out" ;; esac
+case "$out" in *"seen in the second folder"*) pass "it mounts this folder" ;; *) fail "this folder in the VM" "$out" ;; esac
+case "$out" in *source-folder-seen*) fail "it sees the folder of its source" "$out" ;; *) pass "and not the folder of its source" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run --profile sandbox/ateam-fence/project $FROM_ARGS -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl cat /w/marker.txt; echo "port of 8000: $ATEAM_VM_PORT_8000"' 2>&1)
+case "$out" in *"seen in the second folder"*) pass "a launch here uses it" ;; *) fail "a launch with the VM made from another" "$out" ;; esac
+case "$out" in *"port of 8000: $AUTO"*) pass "the launch is told the port in ATEAM_VM_PORT_8000" ;; *) fail "ATEAM_VM_PORT_8000 in the launch, want $AUTO" "$out" ;; esac
+case "$out" in *"was made from the image"*|*"its mounts change"*|*"its ports change"*) fail "the launch changed it, or said it is from another image" "$out" ;; *) pass "the launch does not say it is from another image, and restarts nothing" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+case "$out" in *"already"*) pass "a second --from is refused: the VM exists" ;; *) fail "--from on a VM that exists" "$out" ;; esac
+"$ATEAM" vm rm "$VM3" >/dev/null 2>&1
+cd "$WORK" || exit 2
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'

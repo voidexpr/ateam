@@ -19,6 +19,14 @@ session has no VM, and nothing below holds.
 - A shell line needs a shell: `ateam-vm-exec sh -c 'cd /tmp && ls | wc -l'`.
 - `ateam-vm-up` starts the VM again when a command says it is stopped or
   cannot be reached.
+- `ateam-vm-ls` says whether the VM runs, which folders of this machine
+  it mounts, and which of its ports are reachable from this machine.
+- `ateam-vm-stop` stops the VM. With `ateam-vm-up` after it, that is a
+  restart: for a VM that no longer answers, or a clean start of its
+  services. Its disk is kept. Other sessions of this folder share the VM:
+  a stop ends their commands and containers too.
+- These commands take no argument and reach this session's VM alone.
+  Cloning or removing a VM is the user's to do, in their own terminal.
 - If the `docker` command works in this session, it already talks to the
   Docker daemon of this VM.
 
@@ -42,8 +50,9 @@ that starts it.
   (`ateam-vm-exec sh -c 'nohup CMD > /tmp/CMD.log 2>&1 &'`) also outlives
   the command, with no status and no stop but `kill`.
 - **A VM that was started again has lost its background processes**, and
-  the units that are not enabled. After `ateam-vm-up`, or when a service
-  no longer answers, check what runs before going on, and start it again.
+  the units that are not enabled. After `ateam-vm-up` (`ateam-vm-ls`
+  says whether the VM runs), or when a service no longer answers, check
+  what runs before going on, and start it again.
 
 ## What the VM sees and reaches
 
@@ -68,7 +77,9 @@ that starts it.
 - **Ports:** nothing that listens in the VM is reachable from this
   machine, unless a section "Ports of the VM reachable from this machine"
   ends this file. Without it, reach a server in the VM from inside the VM:
-  `ateam-vm-exec curl -s http://localhost:PORT/`.
+  `ateam-vm-exec curl -s http://localhost:PORT/`. For a published port,
+  the variable `ATEAM_VM_PORT_<port of the VM>` holds the port of this
+  machine: give the user that number, not the VM's.
 
 ## What it is not
 

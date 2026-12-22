@@ -33,6 +33,9 @@ type launchVM struct {
 	// instead a VM of the user's to clone, which ateam does not build.
 	image      vm.Image
 	cloneImage string
+	// madeFrom names the VM this one is to be made from, in place of its
+	// block's image: `ateam vm up BLOCK --from VM`.
+	madeFrom string
 	// docker says the launch gets the VM's Docker daemon.
 	docker bool
 	// workDir is the folder the launch works in, resolved.
@@ -64,6 +67,15 @@ const vmUpCommand = "ateam-vm-up"
 // VM. What it opens is the VM, which the launch's Docker already was:
 // root in a machine that sees its mounts and reaches its hosts.
 const vmExecCommand = "ateam-vm-exec"
+
+// vmStopCommand and vmLsCommand are the two other outside commands of a
+// launch whose profile has a VM, for that VM alone: one stops it (with
+// vmUpCommand, a restart), the other says its state, its mounts and its
+// ports.
+const (
+	vmStopCommand = "ateam-vm-stop"
+	vmLsCommand   = "ateam-vm-ls"
+)
 
 // launchVMName names the VM of a block for the folder a launch works in:
 // the folder's name, as far as a VM's name takes it, then what tells two
@@ -150,6 +162,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		}
 		v.ports = append(v.ports, vm.Port{Host: host, Guest: guest})
 	}
+	v.ports = vm.AutoPorts(v.name, v.ports)
 	// The VM reaches the hosts written for it, in its definition and in
 	// the profile's block, and those of the profiles they name
 	// (domain_profiles).
@@ -283,12 +296,25 @@ func (v *launchVM) goos() string {
 	return goruntime.GOOS
 }
 
-// grant adds to a launch what reaches its VM's Docker, for a VM whose
-// block exports it: the socket, the two variables the docker command
-// reads, and the Docker client config ateam writes for the VM, which
-// hands its proxy to the containers and builds docker starts.
+// vmPortEnv starts the name of the variable that tells a launch the port
+// of this machine a port of its VM is published on: ATEAM_VM_PORT_3000
+// for the VM's port 3000.
+const vmPortEnv = "ATEAM_VM_PORT_"
+
+// grant adds to a launch what its VM gives it. The port of this machine
+// each published port of the VM is on, in a variable. And for a VM whose
+// block exports its Docker, what reaches it: the socket, the two
+// variables the docker command reads, and the Docker client config ateam
+// writes for the VM, which hands its proxy to the containers and builds
+// docker starts.
 func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolicy.EnvEntry, extra []sandboxpolicy.LaunchRule) ([]sandboxpolicy.SocketEntry, []sandboxpolicy.EnvEntry, []sandboxpolicy.LaunchRule) {
-	if v == nil || !v.docker {
+	if v == nil {
+		return connect, env, extra
+	}
+	for _, p := range v.ports {
+		env = append(env, sandboxpolicy.EnvEntry{Entry: fmt.Sprintf("%s%d=%d", vmPortEnv, p.Guest, p.Host), Source: v.source()})
+	}
+	if !v.docker {
 		return connect, env, extra
 	}
 	extra = slices.Clone(extra)
@@ -367,14 +393,17 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		_, err := v.syncMounts(ctx)
 		return err
 	}
-	image := v.cloneImage
-	if image == "" {
+	image, what := v.cloneImage, "image"
+	switch {
+	case v.madeFrom != "":
+		image, what = v.madeFrom, "VM"
+	case image == "":
 		var err error
 		if image, err = v.machines.BuildImage(ctx, v.image, false, sayAteam); err != nil {
 			return err
 		}
 	}
-	sayAteam(fmt.Sprintf("VM %s: cloning the image %s", v.name, image))
+	sayAteam(fmt.Sprintf("VM %s: cloning the %s %s", v.name, what, image))
 	if _, _, err := v.machines.Create(ctx, vm.UpSpec{Name: v.name, From: image, Mounts: v.mounts}); err != nil {
 		return err
 	}
@@ -384,24 +413,48 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 	if err := os.WriteFile(v.imageFile(), []byte(image+"\n"), 0o600); err != nil {
 		return err
 	}
+	if v.madeFrom != "" {
+		if err := os.WriteFile(v.madeFromFile(), []byte(v.madeFrom+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
 	return os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
 }
 
 // imageFile records the image a VM was cloned from, and staleFile the
-// image the user was last told the VM is not a clone of.
-func (v *launchVM) imageFile() string { return v.machines.ImageFile(v.name) }
-func (v *launchVM) staleFile() string { return filepath.Join(v.dir(), "image-told") }
+// image the user was last told the VM is not a clone of. madeFromFile
+// records the VM it was made from on purpose (`ateam vm up BLOCK --from
+// VM`), in place of its block's image.
+func (v *launchVM) imageFile() string    { return v.machines.ImageFile(v.name) }
+func (v *launchVM) staleFile() string    { return filepath.Join(v.dir(), "image-told") }
+func (v *launchVM) madeFromFile() string { return filepath.Join(v.dir(), "made-from") }
+
+// upFrom makes the VM as a clone of the VM source, with the mounts, the
+// hosts and the ports of its block, and starts it. Only a VM that is not
+// there yet: one that exists is not made again behind the user's back.
+func (v *launchVM) upFrom(ctx context.Context, source string) error {
+	if err := v.machines.Driver.Check(ctx, v.name); err != nil {
+		return err
+	}
+	if _, found, err := v.machines.Find(ctx, v.name); err != nil {
+		return err
+	} else if found {
+		return fmt.Errorf("this folder has a VM of vm %q already (%s): --from makes it, and does not change one that exists. `ateam vm rm %s` first to have it made again from %s", v.block, v.name, v.name, source)
+	}
+	v.madeFrom = source
+	return v.up(ctx)
+}
 
 // sayStale says, once for each new image, that the VM is a clone of
 // another image than its block's now: the VM is kept, with what was
-// installed and built in it.
+// installed and built in it. Not of a VM made from another on purpose.
 func (v *launchVM) sayStale() {
 	now := v.cloneImage
 	if now == "" {
 		now = v.machines.ImageName(v.image)
 	}
 	had, err := os.ReadFile(v.imageFile())
-	if err != nil || strings.TrimSpace(string(had)) == now {
+	if err != nil || strings.TrimSpace(string(had)) == now || fileExists(v.madeFromFile()) {
 		return
 	}
 	if told, _ := os.ReadFile(v.staleFile()); strings.TrimSpace(string(told)) == now {
@@ -530,7 +583,7 @@ func (v *launchVM) tellAgent(workDir string) {
 		return
 	}
 	if err := skills.Install(workDir, skills.VM, v.portsSkill()); err != nil {
-		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s and %s all the same\n", err, vmExecCommand, vmUpCommand)
+		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s, %s, %s and %s all the same\n", err, vmExecCommand, vmUpCommand, vmStopCommand, vmLsCommand)
 	}
 }
 
@@ -542,7 +595,7 @@ func (v *launchVM) portsSkill() string {
 	var b strings.Builder
 	b.WriteString("\n## Ports of the VM reachable from this machine\n\n")
 	for _, p := range v.ports {
-		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM.\n", p.Host, p.Guest)
+		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM (`$%s%d` is %d).\n", p.Host, p.Guest, vmPortEnv, p.Guest, p.Host)
 	}
 	b.WriteString("\nA server in the VM that listens on one of these ports is reachable there\na few seconds after it starts listening. No other port of the VM is.\nFrom this session `localhost:PORT` answers only when the profile's\n`domains` list it: tell the user when it is refused.\n")
 	return b.String()
@@ -579,9 +632,10 @@ func describeMounts(text string) string {
 	return "mounted: " + strings.ReplaceAll(strings.TrimSpace(text), "\n", ", ")
 }
 
-// withVMCommands adds to the outside commands of a launch the two that
-// are its VM's: the one that starts it again, and the one that runs a
-// command in it.
+// withVMCommands adds to the outside commands of a launch those that are
+// its VM's: the ones that start it again, stop it and describe it, and
+// the one that runs a command in it. Each names the launch's VM: none
+// reaches another.
 func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 	if v == nil {
 		return list, nil
@@ -593,6 +647,14 @@ func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 	return append(list, broker.Entry{
 		Text:  vmUpCommand + " => ateam vm up " + v.name + " @ " + broker.Unsandboxed,
 		Asked: []string{vmUpCommand}, Run: []string{self, "vm", "up", v.name},
+		Where: broker.Unsandboxed, Source: v.source(),
+	}, broker.Entry{
+		Text:  vmStopCommand + " => ateam vm stop " + v.name + " @ " + broker.Unsandboxed,
+		Asked: []string{vmStopCommand}, Run: []string{self, "vm", "stop", v.name},
+		Where: broker.Unsandboxed, Source: v.source(),
+	}, broker.Entry{
+		Text:  vmLsCommand + " => ateam vm ls " + v.name + " @ " + broker.Unsandboxed,
+		Asked: []string{vmLsCommand}, Run: []string{self, "vm", "ls", v.name},
 		Where: broker.Unsandboxed, Source: v.source(),
 	}, broker.Entry{
 		Text:  vmExecCommand + " * => ateam vm exec " + v.name + " -- @ " + broker.Unsandboxed,

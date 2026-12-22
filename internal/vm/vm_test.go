@@ -3,6 +3,7 @@ package vm
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -192,5 +193,39 @@ func TestChildProfile(t *testing.T) {
 	}
 	if got := SeatbeltString(`a"b\c`); got != `"a\"b\\c"` {
 		t.Errorf("SeatbeltString = %s", got)
+	}
+}
+
+// A port of this machine left to ateam follows the VM's name and the
+// port of the VM: the same at each call, another for another VM, never
+// one the list already holds.
+func TestAutoPorts(t *testing.T) {
+	fixed := []Port{{Host: 8080, Guest: 80}}
+	if got := AutoPorts("proj-0a1b2c-app", fixed); !slices.Equal(got, fixed) {
+		t.Errorf("a list with no port to give: %v", got)
+	}
+	ports := []Port{{Guest: 3000}, {Host: 8080, Guest: 80}, {Guest: 5173}}
+	got := AutoPorts("proj-0a1b2c-app", ports)
+	if ports[0].Host != 0 {
+		t.Error("the list given was changed")
+	}
+	if !slices.Equal(got, AutoPorts("proj-0a1b2c-app", ports)) {
+		t.Error("two calls give two answers")
+	}
+	if got[1] != ports[1] || got[0].Guest != 3000 || got[2].Guest != 5173 || got[0].Host == got[2].Host {
+		t.Errorf("got %v", got)
+	}
+	for _, p := range []Port{got[0], got[2]} {
+		if p.Host < autoPortFirst || p.Host >= autoPortFirst+autoPortCount {
+			t.Errorf("%v is outside the range", p)
+		}
+	}
+	if other := AutoPorts("proj-ffffff-app", ports); other[0].Host == got[0].Host {
+		t.Errorf("two VMs get the same port: %v", other)
+	}
+	// The number a port would get is in the list already: the next one.
+	clash := AutoPorts("proj-0a1b2c-app", []Port{{Guest: 3000}, {Host: got[0].Host, Guest: 81}})
+	if clash[0].Host != got[0].Host+1 {
+		t.Errorf("a number the list holds: %v, the port alone gets %d", clash, got[0].Host)
 	}
 }

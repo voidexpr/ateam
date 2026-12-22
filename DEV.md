@@ -395,13 +395,15 @@ A profile's `vm "NAME" {}` block gives a launch a Lima VM of its own, and with `
 | The Lima driver, over `limactl` (no Lima library) | `internal/vm/lima/lima.go` |
 | Lima: a held start (the VM's config told its proxy, closed to this machine but for the ports listed) | `internal/vm/lima/start.go` |
 | A VM's ports: the record, the refusal of a taken port, the check from this machine at a start (an unlisted port does not answer; the listed ones are not touched) | `internal/vm/machines.go` (`Ports`, `portsFree`, `checkPorts`) |
+| A port of this machine left to ateam (`"0:GUEST_PORT"`): its number, from the VM's name (`AutoPorts`); the variables `ATEAM_VM_PORT_*` of a launch (`launchVM.grant`) | `internal/vm/driver.go`, `cmd/vm_launch.go` |
 | Lima on macOS: the sandbox of Lima's host process | `internal/vm/lima/confine.go` |
 | Lima on Linux: the QEMU wrapper (`_vm-qemu`) and the pipe to the proxy (`_vm-pipe`) | `internal/vm/lima/qemu.go` |
 | Images: one a block (`img-BLOCK-KEY`), its key (driver, template, build hosts), the build by one confined start, the images nothing uses (`ateam vm prune`) | `internal/vm/image.go` |
 | Leases and the keeper (`_vm-keeper`) | `internal/vm/keeper.go` |
 | The proxy's config and policy; its child's macOS sandbox | `internal/vm/proxy.go`, `policy.go`, `seatbelt.go` |
 | The proxy itself (HTTP and SOCKS5 on one port): ateam's own code, first copied from DevVM | `internal/vmproxy/`, SOCKS in `proxy/socks.go` |
-| The VM of a launch and of a place: plan, grants, create, up; the outside commands `ateam-vm-up` and `ateam-vm-exec` | `cmd/vm_launch.go` |
+| The VM of a launch and of a place: plan, grants, create, up; the outside commands `ateam-vm-up`, `ateam-vm-stop`, `ateam-vm-ls` and `ateam-vm-exec` (`withVMCommands`) | `cmd/vm_launch.go` |
+| A folder's VM made from another VM (`ateam vm up BLOCK --from VM`): planned like a launch's (`folderVMOfBlock`), cloned from the VM (`launchVM.upFrom`), recorded in `made-from` | `cmd/vm.go`, `cmd/vm_launch.go` |
 | Skill files ateam installs for an agent (the VM's is the first): the mechanism, and the texts | `internal/skills/`, `defaults/skills/*.md` |
 | `ateam vm ...` and the hidden commands | `cmd/vm.go` |
 
