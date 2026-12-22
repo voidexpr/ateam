@@ -216,6 +216,18 @@ profile "fine" { use = ["sandbox"] }`)
 	if got := cfg.UnusableProfiles(); len(got) != 2 || got["p"] == "" || got["q"] == "" {
 		t.Errorf("UnusableProfiles = %v", got)
 	}
+	// Nor does a VM take its hosts.
+	cfg, err = loadText(t, `profile "p" { use = ["capability/docker"] }
+profile "hosts-of-p" {
+  vm "docker" { domain_profiles = ["p"] }
+}`)
+	if err != nil {
+		t.Fatalf("a vm block that names it must load: %v", err)
+	}
+	prof := cfg.Profiles["hosts-of-p"]
+	if _, err := cfg.LaunchVMs(&prof); !both(err) {
+		t.Errorf("domain_profiles names it: %v", err)
+	}
 }
 
 // domain_profiles takes the hosts of profiles and nothing else of them.

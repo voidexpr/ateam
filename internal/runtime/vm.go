@@ -442,6 +442,8 @@ func (c *Config) LaunchVMs(p *ProfileConfig) ([]VMConfig, error) {
 			from := c.Profiles[name]
 			if name == CurrentProfile {
 				from = p.withoutAgent()
+			} else if from.Unusable != "" {
+				return nil, fmt.Errorf("profile %q: vm %q: domain_profiles names the profile %q, which cannot be used: %s", p.Name, v.Name, name, from.Unusable)
 			}
 			add(name, inheritable(from.Domains))
 			def.DenyDomains = union(def.DenyDomains, inheritable(from.DenyDomains))
