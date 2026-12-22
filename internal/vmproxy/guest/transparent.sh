@@ -7,8 +7,13 @@
 # VM's proxy with the VM's password, for the reserved target (proxy.TransparentHost) at that port.
 # The proxy reads the host from the connection's first bytes and judges it as any CONNECT. Every
 # other port of the address is refused at once, and DNS to a public server goes to dnsmasq too.
+# The relay, for tools that are told a proxy and send no password (a browser): a socat listener on
+# 127.0.0.1's $relay, which the VM's proxy variables name. It makes each connection a CONNECT to the
+# proxy with the VM's password, for the relay's target (proxy.RelayHost), and passes the tool's
+# bytes: the proxy serves what follows as a proxy connection whose password was checked.
 # None of it is a boundary: the host confines the VM to its proxy, whatever root here changes.
-#   devvm-transparent setup ADDR HOST < PROXY_URL  root, sync.sh: install it all, start the service
+#   devvm-transparent setup ADDR HOST RELAY_HOST < PROXY_URL
+#                                                  root, each start: install it all, start the service
 #   devvm-transparent teardown                     root, sync.sh: stop the service, remove it all
 #   devvm-transparent run                          the service: start and watch what it runs
 #   devvm-transparent down                         the service's stop: the table, the address, the children
@@ -28,12 +33,14 @@ table=devvm_transparent
 # The listeners' ports: 80's, 443's and 32 more, above Linux's ephemeral range (32768-60999), so no
 # connection out or bind(0) is given one; dead has no listener, so what goes there is refused.
 listen80=61080 listen443=61443 first_slot=61100 last_slot=61131 dead=61079
+# The relay's port on 127.0.0.1 (vm.RelayPort).
+relay=61078
 # The VM's own name servers the loaded ruleset sends to dnsmasq (apply).
 resolvers=''
 
-# load_env: addr, host, proxy_host and proxy_port from the env file setup wrote.
+# load_env: addr, host, relay_host, proxy_host and proxy_port from the env file setup wrote.
 load_env() {
-  addr='' host='' proxy_host='' proxy_port=''
+  addr='' host='' relay_host='' proxy_host='' proxy_port=''
   # shellcheck source=/dev/null
   [[ -f $tp/env ]] && . "$tp/env"
   [[ -n $addr && -n $host && -n $proxy_host && -n $proxy_port ]]
@@ -88,7 +95,7 @@ slots() {
 # VM's own name servers ($resolvers, own_resolvers), which Docker gives containers; loopback's other
 # addresses, private, link-local and CGNAT ones are left as they are. 127.0.0.1:53 is where the
 # VM's resolver asks (Lima's DNS setting): it goes to dnsmasq, which listens on the stand-in
-# address alone, so nothing of transparent mode listens on loopback.
+# address alone, so nothing of transparent mode listens on 127.0.0.1 but the relay.
 render() {
   local pl r redirects='' own='' a=${addr:-198.18.0.1}
   for pl in "$@"; do
@@ -240,15 +247,24 @@ start_socat() {
   echo "$!" >"$run_dir/socat-$1.pid"
 }
 
-# listeners: start what isn't running, the listeners of the slots file's ports, and stop those whose
-# port is gone.
+# start_relay: the relay's listener, on 127.0.0.1 alone: no container and nothing outside the VM
+# reaches it.
+start_relay() {
+  socat "TCP4-LISTEN:$relay,bind=127.0.0.1,reuseaddr,fork,max-children=256,backlog=256,su=$user" \
+    "PROXY:$proxy_host:$relay_host:$relay,proxyport=$proxy_port,proxyauthfile=$tp/auth,connect-timeout=10" &
+  echo "$!" >"$run_dir/socat-relay.pid"
+}
+
+# listeners: start what isn't running, the relay and the listeners of the slots file's ports, and
+# stop those whose port is gone.
 listeners() {
   local f p l
   alive "$run_dir/dnsmasq.pid" dnsmasq || start_dnsmasq
+  [[ -z $relay_host ]] || alive "$run_dir/socat-relay.pid" socat || start_relay
   for f in "$run_dir"/socat-*.pid; do
     [[ -e $f ]] || continue
     p=${f##*/socat-} p=${p%.pid}
-    grep -q "^$p " "$tp/slots" || stop "$f" socat
+    [[ $p == relay ]] || grep -q "^$p " "$tp/slots" || stop "$f" socat
   done
   while read -r p l; do
     [[ -z $p ]] || alive "$run_dir/socat-$p.pid" socat || start_socat "$p" "$l"
@@ -394,7 +410,7 @@ EOF
 }
 
 setup() {
-  addr=$1 host=$2
+  addr=$1 host=$2 relay_host=$3
   local url hp auth changed=false svc
   for p in dnsmasq socat nft; do command -v "$p" >/dev/null || exit 3; done
   IFS= read -r url
@@ -407,7 +423,7 @@ setup() {
   grep -q "^$user:" /etc/passwd || useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin -g "$user" "$user" 2>/dev/null ||
     adduser -S -D -H -h /nonexistent -s /sbin/nologin -G "$user" "$user"
   install -d -m 755 "$tp"
-  printf 'addr=%s\nhost=%s\nproxy_host=%s\nproxy_port=%s\n' "$addr" "$host" "$proxy_host" "$proxy_port" | put "$tp/env" 644 root && changed=true
+  printf 'addr=%s\nhost=%s\nrelay_host=%s\nproxy_host=%s\nproxy_port=%s\n' "$addr" "$host" "$relay_host" "$proxy_host" "$proxy_port" | put "$tp/env" 644 root && changed=true
   printf '%s' "$auth" | put "$tp/auth" 640 "$user" && changed=true
   printf 'proxy = "http://%s:%s"\nproxy-user = "%s"\nnoproxy = ""\n' "$proxy_host" "$proxy_port" "$auth" | put "$tp/curlrc" 600 root || true
   dnsmasq_conf | put "$tp/dnsmasq.conf" 644 root && changed=true
@@ -464,6 +480,7 @@ status() {
   if [[ -e $run_dir/ready ]]; then
     ports=$(tr '\n' ' ' <"$tp/ports" 2>/dev/null)
     echo "Transparent mode: on, for ports ${ports% }; other ports are refused."
+    alive "$run_dir/socat-relay.pid" socat && echo "The relay (a proxy that asks no password): 127.0.0.1:$relay."
   else
     echo "Transparent mode: not running."
     return 0

@@ -732,7 +732,8 @@ vm "docker" {
 - **`${VAR}` in `create_template` is read by HCL as its own**, and fails on a name it does not know. A shell script there writes `$${VAR}` for the shell's `${VAR}` (and `%%{` for `%{`); `$VAR` needs nothing.
 - **A `provision:` script must leave at once when its work is done.** Lima runs these scripts at every start of a VM, not only while the image is built, and a project's VM starts with the project's hosts, not the build's. The built-in template writes a marker file at the end and tests it first (`[ -e /var/lib/ateam/built ] && exit 0`).
 - What ateam changes in a Lima template: the folders it mounts are not mounted (a VM sees the `mounts` and no other), and Lima's own containerd is not installed.
-- Transparent mode ([`ateam vm`](COMMANDS.md#ateam-vm)) needs `dnsmasq-base`, `socat` and `nftables` in the image.
+- Transparent mode and the relay ([`ateam vm`](COMMANDS.md#ateam-vm)) need `dnsmasq-base`, `socat` and `nftables` in the image. With them a tool in the VM is told a proxy with no password (`http://127.0.0.1:61078`); without them, the proxy's own address with its password, which a browser drops.
+- While the image is built, and at each boot until ateam has set the VM up, `/etc/environment` holds the proxy's own address with its password: a `provision:` script reads it there, as the built-in one does.
 - A `vm` block of a project's own `.ateam/ateam.hcl` is read like any other: its template's scripts run in a VM, never on this machine, and its `build_domains` open only that VM's network while it is built.
 
 #### A VM in a profile

@@ -30,7 +30,7 @@ import (
 const TransparentHost = "transparent." + ProxyDomain
 
 // ProxyDomain is the proxy's own domain: devvm.proxy itself is its endpoints' (serveReserved), in
-// absolute form; TransparentHost is the reserved target; any other name under it, and devvm.proxy in
+// absolute form; TransparentHost is the reserved target, RelayHost a relay's (relay.go); any other name under it, and devvm.proxy in
 // a CONNECT, which has no endpoint, is refused before the links and the policy (reservedRefusal).
 // .proxy isn't a top-level domain, so it names no host on the internet.
 const ProxyDomain = "devvm.proxy"

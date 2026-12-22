@@ -70,6 +70,16 @@ that starts it.
   failed connection). Do not try to work around a refusal: tell the user
   which host and port were refused. They add it to the `domains` of the
   profile's `vm` block.
+  - A tool needs no proxy setting. The VM's variables (`HTTP_PROXY`,
+    `HTTPS_PROXY`, `ALL_PROXY`) name a proxy on the VM's own loopback,
+    `127.0.0.1:61078`, that asks no user and no password: a browser
+    (Chromium, Playwright) works with them as they are. Do not pass
+    `--no-proxy-server` or proxy credentials. If `echo $HTTPS_PROXY` in
+    the VM shows a user and a password, the VM has no such proxy (its
+    image lacks `socat`): tell the user.
+  - A container needs no proxy variable either, and must not be given
+    the VM's (`-e HTTP_PROXY`, `--build-arg`): `127.0.0.1` in a
+    container is the container itself.
 - **What stays:** the VM's disk is kept between sessions of this folder.
   What you install is there next time. Other sessions of this folder
   share the VM.

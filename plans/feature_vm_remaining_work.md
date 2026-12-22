@@ -4,6 +4,8 @@ Written 2026-12-21, at e0f9102. One file for the state of the VM work and
 what is left of it. Nothing below is built unless section 1 says so.
 
 - **State on 2026-12-22**: 1.0, 1.1 and 1.4 are built, run on macOS and
+  merged. 1.5 (a proxy with no password for the tools of a VM) is built
+  and run on macOS on the branch `worktree-agent-ae6f2fd7812003fee`, not
   merged. 2.1, the port of a second checkout (1.1, "Open") and the first
   part of 2.2 are built on the branch `worktree-agent-a8f2ece563504cee3`,
   not merged. Each says what was found and what is left, under its
@@ -342,6 +344,11 @@ Traced before building (2026-12-21, Lima 2.2.1: its source,
   twice in a row (two launches that disagreed on its mounts) failed the
   start check of transparent mode the second time ("names resolve to
   ''"), and was stopped. The test's profiles no longer disagree.
+  Seen a second time on 2026-12-22, in step 10's `ateam vm up --port`
+  (the VM's fourth stop and start of that step), in one `make test-vm`
+  of two. Still not looked into. A guess: the VM's resolver
+  (systemd-resolved) still holds 127.0.0.1 as failed from the moment
+  transparent mode's service was restarted with the new proxy port.
 
 Decisions taken, to look at:
 
@@ -529,22 +536,139 @@ Answers to its questions:
    SOCKS), a listed address by number, more than 34 ports, a VM whose image
    lacks `dnsmasq`, `socat` and `nft` (a `clone_image`), and the image's
    own build.
-3. Neither A nor B as written. Not decided; proposed: **the variables
-   name a proxy inside the VM, with no password.** A listener on the VM's
-   own loopback that hands each request to the real proxy and adds the
-   password, as transparent mode's `socat` listeners already do for a
-   connection (`internal/vmproxy/guest/transparent.sh`). Only the VM
-   reaches its own loopback, so nothing is weakened; a browser works with
-   the variables as they are; ssh and SOCKS keep an explicit proxy.
-   - To check: that a plain relay is enough for HTTP proxy requests and
-     for SOCKS (the password is in a header for one, in the handshake for
-     the other); what a container sees (its loopback is not the VM's).
-   - Until then, C: a line in the skill (`--no-proxy-server`, or the
-     tool's own proxy option with the credentials).
-4. A browser in a sandbox on the Mac: not designed. A browser takes a
-   proxy by host and port only, and a port of this machine's loopback is
-   open to every sandbox that has localhost. To take up with the
-   Playwright capability.
+3. Neither A nor B as written. The owner's direction (2026-12-22): **the
+   variables name a proxy inside the VM, with no password**, so a tool
+   needs to know nothing. Designed and built: "The relay" below.
+4. A browser in a sandbox on the Mac: not designed, see "Later" below.
+
+**The relay: design** (2026-12-22)
+
+What a tool in the VM sees: `HTTP_PROXY=http://127.0.0.1:61078` (and
+`HTTPS_PROXY`, the lower-case copies), `ALL_PROXY=socks5h://127.0.0.1:61078`,
+`NO_PROXY=localhost,127.0.0.1`. No user, no password, for HTTP and for
+SOCKS alike.
+
+- **In the VM**: one more `socat` listener of transparent mode's service
+  (`internal/vmproxy/guest/transparent.sh`), on the VM's `127.0.0.1:61078`.
+  For each connection it opens a `CONNECT relay.devvm.proxy:61078` to the
+  real proxy with the VM's password (`proxyauthfile`, as the listeners of
+  transparent mode do), then passes bytes. It reads nothing of what the
+  tool sends. No new program in the guest: the ateam Linux binary is not
+  in a VM, `python3` is not sure to be there, `socat` is there already.
+- **In the proxy** (`internal/vmproxy/proxy/relay.go`): a `CONNECT` to that
+  reserved name, with the password, is answered 200, and what follows on
+  the connection is served as a proxy connection of its own whose
+  password is already checked: HTTP requests with absolute URLs,
+  `CONNECT`, and SOCKS5 (with no authentication, or with any). The same
+  code judges, limits and logs them as on the proxy's own port. The
+  reserved name is refused inside a relayed connection (no nesting) and
+  for anything but `CONNECT`.
+- **SOCKS**: decided, the relay takes it too. Nothing of SOCKS had to be
+  written in the guest, because the relay passes bytes and the proxy
+  already tells SOCKS5 from HTTP by the first byte. `ALL_PROXY` loses its
+  credentials with the others, so one rule holds: no variable has a
+  password.
+- **The variables** (`Machines.setupRelay`, root, each start, after
+  transparent mode is up): Lima's config still holds the URL with the
+  password, and Lima writes it to `/etc/environment` at each boot. ateam
+  then puts the relay's URLs in their place in `/etc/environment` (for
+  `sudo`, cron, a new ssh session: PAM reads it), and writes
+  `/etc/profile.d/ateam-proxy.sh`, which gives a login shell the same
+  values. The second is needed: `limactl shell` (so `ateam-vm-exec`) runs
+  each command in a login shell over one ssh session opened before the
+  change, whose PAM environment is the old one. The profile script does
+  nothing without `/run/ateam/relay`, which ateam writes once the relay
+  runs with this start's proxy: `/run` is emptied at boot, so nothing uses
+  a relay that still names the last start's port.
+- **What keeps the password**, and why:
+  - Lima's config and the boot (`/etc/environment` until ateam's setup):
+    the relay does not exist at an image's first boot, and its upstream
+    port changes at each start. The image's build (`apt` in `provision`)
+    and a provision script run at each boot work as before. Nothing the
+    build uses changed: no image has to be rebuilt.
+  - Docker's daemon in the VM (its systemd drop-in): a root service, told
+    by ateam, no tool sees it.
+  - A VM whose image lacks `socat`, `dnsmasq` or `nft` (a `clone_image`
+    made elsewhere): no transparent mode and no relay. The variables keep
+    the password, as before, and the start warns of it. A browser there
+    needs the tool's own proxy option with the credentials. Not worth a
+    second relay made of something else.
+- **Containers**: nothing changes. Their loopback is not the VM's, they
+  are given no variable, transparent mode carries them.
+- **What it protects**: the proxy's listener on this machine keeps its
+  password: a connection without it gets 407 as before, and the reserved
+  name is only taken after the password. The relay listens on the VM's
+  `127.0.0.1` alone: a container on a bridge does not reach it, and no
+  port of the VM is published on this machine but those of `ports`, where
+  61078 is refused. Inside the VM the password was never a secret (it was
+  in `/etc/environment`, and is still in Lima's files and transparent
+  mode's): the point is that a tool need not carry it.
+- **It fails closed**: no relay, no listener, the connection is refused.
+  The relay's own check at each start: `curl` through the variables gets
+  the proxy's 403 for a host on no list.
+
+**The relay: done, found, left** (2026-12-22)
+
+- Built as designed: `internal/vmproxy/proxy/relay.go`, the listener in
+  `internal/vmproxy/guest/transparent.sh`, `Machines.setupRelay` and the
+  fourth check of a start in `internal/vm/machines.go`. Unit tests on the
+  proxy's side (HTTP, CONNECT, SOCKS5 with and without a user, no nesting,
+  407 without the password) and on the start's (what the guest is given,
+  a VM without the programs, port 61078 refused in `ports`).
+- Run for real on macOS, 2026-12-22: `make test-vm` passes, 75 checks, 11
+  of them new (step 2c, and one in step 8 after the restarts). In the VM:
+  a command's variables name the relay; `/etc/environment` and `sudo`
+  hold no password; `curl` with the variables as they are, and a client
+  that sends no credentials (https and http), reach a listed host and get
+  the proxy's 403 for another; the proxy's own port answers 407 with no
+  password; SOCKS by `ALL_PROXY`; a container with no variable. With the
+  image kept from before: no image was rebuilt, and none has to be, since
+  the script is put in the VM at each start. Not run: a from-scratch image
+  build (nothing the build uses changed), a real Chromium, Linux.
+  A second run, on the tree as committed (the first ran before the
+  warning for a VM with no relay was added): 74 pass, 1 fails, in step
+  10, on the start check of transparent mode ("names resolve to ''"):
+  the fault 1.1 already notes, not the relay's check.
+- Found: `limactl shell` runs each command in a login shell (`$SHELL -l`),
+  and Lima ends the user's sessions at boot when `/etc/environment`
+  changed, never after. So a change of `/etc/environment` by ateam alone
+  would not reach `ateam-vm-exec`: hence the profile script.
+- Found: nothing in the skill or the docs advised `--no-proxy-server`, so
+  nothing was removed. planify's own `--no-proxy-server` (its
+  `browser-connection.js` and `.playwright/cli.config.json`) can go; with
+  it the browser still works, through transparent mode.
+- Left, a known limit: a container that is handed the VM's variables by
+  hand (`docker run -e HTTP_PROXY`, `--build-arg HTTP_PROXY=$HTTP_PROXY`,
+  a compose file that passes them on) gets `127.0.0.1:61078`, which is
+  its own loopback: refused. Before, the URL with the password worked
+  from a container. A container needs no variable (transparent mode); the
+  skill says so. If a project needs it: the relay could also listen on
+  the stand-in address (`198.18.0.1`), which containers reach; it needs a
+  rule in the nft table and a test.
+- Left: a login shell that reads no `/etc/profile.d` (fish as the VM
+  user's shell) keeps the session's variables, with the password, until
+  the ssh session is opened again.
+- Left: ssh through the relay (`ProxyCommand nc -X 5 -x 127.0.0.1:61078
+  %h %p`) should now work in a VM with no helper: not tried.
+- Not done: the same fault for a sandboxed command on this machine (its
+  variables hold its proxy's password too, ISOLATION.md "The network of a
+  command"). See "Later".
+
+**Later: a browser in a sandbox on the Mac (a Playwright server).** Not
+built. What it would need, and what today's design leaves open:
+
+- The same shape: an endpoint with no password that only that sandbox
+  reaches, which hands to a proxy with that sandbox's own list. The proxy
+  side exists now (a relayed connection is a proxy connection whose
+  password was checked), and is not tied to a VM.
+- What is missing is the "only that sandbox reaches it" part. A TCP port
+  of this machine's loopback is open to every sandbox that has localhost.
+  Candidates: a Unix socket in a folder only that sandbox's rules open
+  (Chromium takes no socket as a proxy, so a small forwarder would sit
+  inside the sandbox), or a per-sandbox port with a Seatbelt rule that
+  names it (nono and ateam-fence would both have to express it).
+- Its own proxy, started for it, with its own allow list: a sandbox's
+  launch has one already.
 
 ### Phase 2: day-to-day use
 
