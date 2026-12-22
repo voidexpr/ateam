@@ -68,6 +68,15 @@ const vmUpCommand = "ateam-vm-up"
 // root in a machine that sees its mounts and reaches its hosts.
 const vmExecCommand = "ateam-vm-exec"
 
+// vmStopCommand and vmLsCommand are the two other outside commands of a
+// launch whose profile has a VM, for that VM alone: one stops it (with
+// vmUpCommand, a restart), the other says its state, its mounts and its
+// ports.
+const (
+	vmStopCommand = "ateam-vm-stop"
+	vmLsCommand   = "ateam-vm-ls"
+)
+
 // launchVMName names the VM of a block for the folder a launch works in:
 // the folder's name, as far as a VM's name takes it, then what tells two
 // folders of that name apart, then the block.
@@ -574,7 +583,7 @@ func (v *launchVM) tellAgent(workDir string) {
 		return
 	}
 	if err := skills.Install(workDir, skills.VM, v.portsSkill()); err != nil {
-		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s and %s all the same\n", err, vmExecCommand, vmUpCommand)
+		fmt.Fprintf(os.Stderr, "ateam: the skill that tells an agent of its VM was not written (%v): the agent has %s, %s, %s and %s all the same\n", err, vmExecCommand, vmUpCommand, vmStopCommand, vmLsCommand)
 	}
 }
 
@@ -623,9 +632,10 @@ func describeMounts(text string) string {
 	return "mounted: " + strings.ReplaceAll(strings.TrimSpace(text), "\n", ", ")
 }
 
-// withVMCommands adds to the outside commands of a launch the two that
-// are its VM's: the one that starts it again, and the one that runs a
-// command in it.
+// withVMCommands adds to the outside commands of a launch those that are
+// its VM's: the ones that start it again, stop it and describe it, and
+// the one that runs a command in it. Each names the launch's VM: none
+// reaches another.
 func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 	if v == nil {
 		return list, nil
@@ -637,6 +647,14 @@ func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 	return append(list, broker.Entry{
 		Text:  vmUpCommand + " => ateam vm up " + v.name + " @ " + broker.Unsandboxed,
 		Asked: []string{vmUpCommand}, Run: []string{self, "vm", "up", v.name},
+		Where: broker.Unsandboxed, Source: v.source(),
+	}, broker.Entry{
+		Text:  vmStopCommand + " => ateam vm stop " + v.name + " @ " + broker.Unsandboxed,
+		Asked: []string{vmStopCommand}, Run: []string{self, "vm", "stop", v.name},
+		Where: broker.Unsandboxed, Source: v.source(),
+	}, broker.Entry{
+		Text:  vmLsCommand + " => ateam vm ls " + v.name + " @ " + broker.Unsandboxed,
+		Asked: []string{vmLsCommand}, Run: []string{self, "vm", "ls", v.name},
 		Where: broker.Unsandboxed, Source: v.source(),
 	}, broker.Entry{
 		Text:  vmExecCommand + " * => ateam vm exec " + v.name + " -- @ " + broker.Unsandboxed,

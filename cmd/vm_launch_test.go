@@ -119,6 +119,16 @@ func TestLaunchWithAVM(t *testing.T) {
 	if !ok || entry.Where != broker.Unsandboxed || !slices.Equal(entry.Run[1:], []string{"vm", "up", v.name}) {
 		t.Errorf("the command that starts the VM again: %+v", entry)
 	}
+	// The ones that stop and describe it: the launch's VM, and no argument.
+	for asked, verb := range map[string]string{vmStopCommand: "stop", vmLsCommand: "ls"} {
+		entry, ok := plan.outside.Match([]string{asked})
+		if !ok || entry.Where != broker.Unsandboxed || entry.Open || !slices.Equal(entry.Run[1:], []string{"vm", verb, v.name}) {
+			t.Errorf("%s: %+v", asked, entry)
+		}
+		if _, ok := plan.outside.Match([]string{asked, "other-ffffff-docker"}); ok {
+			t.Errorf("%s takes a name: another VM than the launch's", asked)
+		}
+	}
 	// The command that runs a command in the VM: any arguments follow.
 	in, ok := plan.outside.Match([]string{vmExecCommand, "sudo", "apt-get", "install", "-y", "jq"})
 	if !ok || in.Where != broker.Unsandboxed || !in.Open || !slices.Equal(in.Run[1:], []string{"vm", "exec", v.name, "--", "sudo", "apt-get", "install", "-y", "jq"}) {

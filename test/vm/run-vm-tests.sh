@@ -25,6 +25,8 @@
 #   7. ateam-vm-up starts it again from inside a session
 #   8. ateam-vm-exec runs a command in it from inside a session, and the
 #      skill that tells an agent of its VM is installed
+#  8b. ateam-vm-ls says the session's VM, its mounts and its ports;
+#      ateam-vm-stop then ateam-vm-up is a restart; neither takes a name
 #   9. a working folder reached through a link, first with
 #      capability/docker-no-mounts (the launch says the folder is not
 #      seen), then with capability/docker-project: the mounts of a VM that
@@ -180,6 +182,19 @@ case "$out" in *"
 "*) pass "sudo is root in the VM" ;; *) fail "ateam-vm-exec sudo" "$out" ;; esac
 case "$out" in *"exit 7"*) pass "the command's exit code comes back" ;; *) fail "the exit code of ateam-vm-exec" "$out" ;; esac
 if [ -f .claude/skills/ateam-vm/SKILL.md ] && [ -f .agents/skills/ateam-vm/SKILL.md ]; then pass "the skill that tells an agent of its VM is installed, for Claude Code and for Codex"; else fail "no ateam-vm/SKILL.md under .claude/skills or .agents/skills"; fi
+
+echo "===== 8b. ateam-vm-ls and ateam-vm-stop, from inside a session: its VM's state, a restart"
+# shellcheck disable=SC2086
+out=$("$ATEAM" run $SESSION -- sh -c 'echo "--- before"; ateam-vm-ls; ateam-vm-stop; echo "stop: exit $?"; echo "--- stopped"; ateam-vm-ls; ateam-vm-ls another-vm; echo "with a name: exit $?"; ateam-vm-up >/dev/null 2>&1; echo "--- up again"; ateam-vm-ls; docker info --format "{{.Name}}"' 2>&1)
+before=${out%%--- stopped*}
+stopped=${out#*--- stopped}; stopped=${stopped%%--- up again*}
+again=${out#*--- up again}
+case "$before" in *"$VM "*Running*"mounted: "*"$WORK:w"*"no port of the VM"*) pass "ateam-vm-ls: the session's VM, running, with its mounts and its ports" ;; *) fail "ateam-vm-ls" "$out" ;; esac
+case "$before" in *"stop: exit 0"*) pass "ateam-vm-stop ends with 0" ;; *) fail "ateam-vm-stop" "$out" ;; esac
+case "$stopped" in *"$VM "*Stopped*) pass "the VM is stopped, as ateam-vm-ls says" ;; *) fail "the VM after ateam-vm-stop" "$out" ;; esac
+case "$stopped" in *"with a name: exit 0"*) fail "ateam-vm-ls took the name of another VM" "$out" ;; *) pass "ateam-vm-ls takes no name: the session's VM alone" ;; esac
+case "$again" in *"$VM "*Running*lima-vmtest-*) pass "ateam-vm-up after it: a restart, and docker answers" ;; *) fail "the restart" "$out" ;; esac
+case "$out" in *img-docker-*) fail "ateam-vm-ls listed another VM (the image)" "$out" ;; *) pass "no other VM is listed" ;; esac
 
 echo "===== 9. a folder reached through a link: no mount, then the folder mounted on the VM that exists"
 BASE=$(dirname "$WORK")

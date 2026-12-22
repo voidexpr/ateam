@@ -578,10 +578,20 @@ var vmKeeperCmd = &cobra.Command{
 }
 
 var vmLsCmd = &cobra.Command{
-	Use:   "ls",
-	Short: "List the VMs",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error {
+	Use:   "ls [NAME]",
+	Short: "List the VMs, or say one VM's state, mounts and ports",
+	Long: `Lists the VMs and the images: status, CPUs, memory, what each takes
+on disk, the ports published on this machine. This folder's VMs come
+first.
+
+With a name (a vm block's, for this folder's VM of that block, or a
+VM's own), that VM alone, then what it sees of this machine and the port
+of this machine each of its published ports is on.
+
+A sandboxed session whose profile has a VM runs the second for its own
+VM as ` + "`ateam-vm-ls`" + `, an outside command ateam adds to it.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
 		// Listing starts nothing: the driver needs no ateam executable.
 		driver := vmDriver("")
 		if err := driver.Check(cmd.Context(), ""); err != nil {
@@ -595,9 +605,36 @@ var vmLsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		printVMList(os.Stdout, list, prefix, (&vm.Machines{State: vmStateRoot()}).Ports)
+		machines := &vm.Machines{State: vmStateRoot()}
+		if len(args) == 0 {
+			printVMList(os.Stdout, list, prefix, machines.Ports)
+			return nil
+		}
+		names, err := vmTargets(list, prefix, args, false)
+		if err != nil {
+			return err
+		}
+		list = slices.DeleteFunc(list, func(i vm.Instance) bool { return i.Name != names[0] })
+		mounts, _ := os.ReadFile(filepath.Join(machines.Dir(names[0]), "mounts"))
+		printVM(os.Stdout, list, prefix, string(mounts), machines.Ports(names[0]))
 		return nil
 	},
+}
+
+// printVM prints one VM, the only one of list: its line of the list,
+// what it sees of this machine by the record of its mounts ("" for a VM
+// with none: made by hand), and its ports.
+func printVM(w io.Writer, list []vm.Instance, prefix, mounts string, ports []vm.Port) {
+	printVMList(w, list, prefix, func(string) []vm.Port { return ports })
+	if mounts != "" {
+		fmt.Fprintln(w, describeMounts(mounts))
+	}
+	for _, p := range ports {
+		fmt.Fprintf(w, "localhost:%d on this machine reaches port %d of the VM\n", p.Host, p.Guest)
+	}
+	if len(ports) == 0 {
+		fmt.Fprintln(w, "no port of the VM is reachable from this machine")
+	}
 }
 
 // printVMList prints the VMs, with what each really takes on disk beside

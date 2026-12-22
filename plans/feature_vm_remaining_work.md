@@ -39,8 +39,9 @@ Built, and run for real on macOS and on Linux:
 - A VM's network held to its proxy by a rule on this machine, checked at
   each start. Transparent mode in the VM.
 - One proxy for a sandbox and a VM, HTTP and SOCKS5 on one port.
-- `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up` and
-  `ateam-vm-exec` from a session; the skill file that tells the agent.
+- `ateam vm up`, `stop`, `rm`, `ls`, `log`, `exec`; `ateam-vm-up`,
+  `ateam-vm-stop`, `ateam-vm-ls` and `ateam-vm-exec` from a session; the
+  skill file that tells the agent.
 - `make test-vm`.
 - On macOS only so far: Docker and the working folder (1.0), port
   mapping (1.1).
@@ -611,6 +612,28 @@ with a VM, for that launch's VM alone.
 - `ateam-vm-stop`: with `ateam-vm-up`, a restart.
 - `ateam-vm-ls`: the launch's VM, its state, its ports.
 
+**Done (2026-12-22, branch `worktree-agent-a8f2ece563504cee3`).**
+
+- The two are added with `ateam-vm-up` and `ateam-vm-exec`
+  (`withVMCommands`): `ateam vm stop NAME` and `ateam vm ls NAME`, with
+  the launch's VM as `NAME`, no sandbox, no argument taken. A place's VM
+  gets none of the four, as before.
+- `ateam vm ls [NAME]` is new for it: one VM's line of the list, then
+  what it mounts (ateam's record, `state/vm/NAME/mounts`) and a line a
+  port, with the port of this machine first.
+- The skill names the two, says a stop ends what other sessions of the
+  folder run in the VM, and that cloning and removing are the user's.
+- `make test-vm`, step 8b.
+
+Choices taken, to look at:
+
+- `ateam-vm-stop` stops the VM whatever uses it, like `ateam vm stop` by
+  hand. A VM is shared by the launches of a folder: another session's
+  containers end with it. Not refused under another launch, as a change
+  of mounts is: a restart is what the command is for.
+- `ateam-vm-ls` shows the mounts as the last launch gave them. A VM made
+  by hand has no such record, and gets no mounts line.
+
 Answered (owner, 2026-12-22): what a clone is for.
 
 - One set-up of planify needs one VM. For another feature built on the
@@ -748,7 +771,7 @@ accident.
 | 5 | 2.3 The clock | After finding out what happened |
 | 6 | Phase 3 | Before calling the VM work finished |
 | 7 | 2.4 Script files | The workaround holds |
-| 8 | 2.2 clone and removal from a session | Needs the owner's answer first |
+| 8 | 2.2 clone and removal from a session | Not wanted (owner, 2026-12-22): 2.1 is typed in a terminal |
 
 Beside the fence work (`plans/fix_sandbox_refusal_fence_base_profile.md`):
 the two do not share code. They share `defaults/ateam.hcl`, CONFIG.md and
