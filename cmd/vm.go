@@ -13,6 +13,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -143,13 +144,27 @@ func vmMachines() (*vm.Machines, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &vm.Machines{Driver: vmDriver(self), State: vmStateRoot(), Self: self}
+	m := &vm.Machines{Driver: vmDriver(self), State: vmStateRoot(), Self: self, Upstream: envUpstream()}
 	if home, err := os.UserHomeDir(); err == nil {
 		if plugins := filepath.Join(home, ".docker", "cli-plugins"); dirExists(plugins) {
 			m.UserDockerPlugins = plugins
 		}
 	}
 	return m, nil
+}
+
+var envUpstreamSaid sync.Once
+
+// envUpstream is the proxy this machine is behind, which ateam's proxies
+// send what they allow through. A variable it cannot use is said once.
+func envUpstream() *proxy.Upstream {
+	up, skipped := vm.EnvUpstream(os.Getenv)
+	if len(skipped) > 0 {
+		envUpstreamSaid.Do(func() {
+			fmt.Fprintf(os.Stderr, "ateam: warning: %s: only an http:// proxy can carry what ateam's proxy allows; the variable is not used, and connections are direct\n", strings.Join(skipped, ", "))
+		})
+	}
+	return up
 }
 
 func dirExists(path string) bool {
@@ -845,7 +860,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	defer os.RemoveAll(dir)
 	files, err := vm.WriteProxy(vm.ProxySpec{
 		Name: "ateam-try", Dir: dir, Listen: listen,
-		Allow: vmProxyDomains, Deny: vmProxyDenied, Foreground: true,
+		Allow: vmProxyDomains, Deny: vmProxyDenied, Foreground: true, Upstream: envUpstream(),
 	})
 	if err != nil {
 		return err

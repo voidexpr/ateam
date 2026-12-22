@@ -539,3 +539,25 @@ error. Every project would have had to find a flag per tool.
   sandbox has the same fault. A relay there needs an endpoint only that
   sandbox reaches, which a port of this machine's loopback is not
   (`plans/feature_vm_remaining_work.md` 1.5, "Later").
+
+## 15. ateam behind a proxy: an upstream from the environment (built 2026-12-23)
+
+Found by running ateam's sandbox probes inside a VM of ateam's: the
+sandbox's proxy connected directly, and reached nothing.
+
+- A proxy of ateam's (a sandbox's, a VM's) takes the proxy of ateam's own
+  environment as its upstream: `HTTPS_PROXY` for tunnels, `HTTP_PROXY` for
+  plain HTTP, `NO_PROXY` for what goes directly (`vm.EnvUpstream`, read by
+  `cmd`'s `envUpstream`). The upstream code is the one that came with the
+  proxy; ateam did not configure it before.
+- The list is applied by ateam's proxy before anything is sent upstream.
+- A name sent upstream is resolved there. ateam's proxy still asks this
+  machine's resolver, and refuses a name that resolves to a local address.
+  In a VM of ateam's the resolver gives every name the address of
+  transparent mode: that is taken as no answer, and such a name goes
+  upstream only when the list names it, as for a name that does not
+  resolve (`floorUpstream`).
+- Only an `http://` proxy can be an upstream. Another kind is named in a
+  warning and not used.
+- Run for real: `make test-sandbox-ateam-fence` in the Linux VM of ateam's
+  own development, where every check now passes as a plain user.

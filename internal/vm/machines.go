@@ -30,6 +30,9 @@ type Machines struct {
 	State string
 	// Self is the ateam executable, which a VM's proxy is a run of.
 	Self string
+	// Upstream is the proxy this machine is behind (EnvUpstream), which
+	// the VMs' proxies send what they allow through. nil: none.
+	Upstream *proxy.Upstream
 	// UserDockerPlugins is the folder of the user's Docker plugins
 	// (buildx), linked into a VM's Docker client config; "" for none.
 	UserDockerPlugins string
@@ -240,7 +243,7 @@ func (m *Machines) reuse(inst Instance, spec RunSpec) error {
 	if !spec.SetHosts {
 		return nil
 	}
-	_, err = WriteProxy(ProxySpec{Name: inst.Name, Dir: dir, Listen: cfg.Listen, Allow: spec.Allow, Deny: spec.Deny, Lifeline: cfg.Lifeline})
+	_, err = WriteProxy(ProxySpec{Name: inst.Name, Dir: dir, Listen: cfg.Listen, Allow: spec.Allow, Deny: spec.Deny, Lifeline: cfg.Lifeline, Upstream: m.Upstream})
 	return err
 }
 
@@ -268,7 +271,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	}
 	files, err := WriteProxy(ProxySpec{
 		Name: name, Dir: dir, Listen: listen, Allow: spec.Allow, Deny: spec.Deny, KeepPolicy: !spec.SetHosts,
-		Lifeline: m.Driver.PIDFile(name),
+		Lifeline: m.Driver.PIDFile(name), Upstream: m.Upstream,
 	})
 	if err != nil {
 		return false, err

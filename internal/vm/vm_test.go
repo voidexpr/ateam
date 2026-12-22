@@ -242,3 +242,25 @@ func TestSamePorts(t *testing.T) {
 		t.Error("no port and an empty list differ")
 	}
 }
+
+// The proxy this process is behind is read from its environment, upper
+// case first, and a proxy that cannot be an upstream is left out and named.
+func TestEnvUpstream(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if up, skipped := EnvUpstream(env(nil)); up != nil || len(skipped) != 0 {
+		t.Errorf("no variable: %+v %v", up, skipped)
+	}
+	up, skipped := EnvUpstream(env(map[string]string{
+		"HTTPS_PROXY": "http://127.0.0.1:61078", "http_proxy": "http://u:p@proxy.corp:3128", "no_proxy": "localhost,.corp",
+	}))
+	if up == nil || up.HTTPS != "http://127.0.0.1:61078" || up.HTTP != "http://u:p@proxy.corp:3128" || up.NoProxy != "localhost,.corp" || len(skipped) != 0 {
+		t.Errorf("both: %+v %v", up, skipped)
+	}
+	up, skipped = EnvUpstream(env(map[string]string{"HTTPS_PROXY": "socks5://127.0.0.1:1080", "https_proxy": "http://127.0.0.1:8080"}))
+	if up == nil || up.HTTPS != "http://127.0.0.1:8080" || len(skipped) != 1 || skipped[0] != "HTTPS_PROXY" {
+		t.Errorf("a kind that cannot be an upstream: %+v %v", up, skipped)
+	}
+	if up, skipped := EnvUpstream(env(map[string]string{"HTTPS_PROXY": "socks5://127.0.0.1:1080"})); up != nil || len(skipped) != 1 {
+		t.Errorf("only such a proxy: %+v %v", up, skipped)
+	}
+}

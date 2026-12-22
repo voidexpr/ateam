@@ -39,6 +39,41 @@ type ProxySpec struct {
 	// ignores Allow and Deny: for a start that was given no entries, which
 	// must not empty the list of the start before.
 	KeepPolicy bool
+	// Upstream is the proxy this machine itself is behind (EnvUpstream):
+	// what the list allows goes through it. nil: connections are direct.
+	Upstream *proxy.Upstream
+}
+
+// EnvUpstream reads the proxy this process is behind from its
+// environment (HTTPS_PROXY, HTTP_PROXY, NO_PROXY, upper case first), as
+// getenv gives it: a company's proxy, or the proxy of the VM of ateam's
+// that ateam runs in. A proxy of ateam's then sends what its list allows
+// through it, where a direct connection would reach nothing. nil when
+// the environment names none. skipped are the variables whose proxy is
+// of a kind that cannot be an upstream (socks5://, https://).
+func EnvUpstream(getenv func(string) string) (up *proxy.Upstream, skipped []string) {
+	first := func(names ...string) string {
+		for _, name := range names {
+			value := strings.TrimSpace(getenv(name))
+			if value == "" {
+				continue
+			}
+			if _, err := proxy.ParseUpstream(value); err != nil {
+				skipped = append(skipped, name)
+				continue
+			}
+			return value
+		}
+		return ""
+	}
+	u := proxy.Upstream{HTTPS: first("HTTPS_PROXY", "https_proxy"), HTTP: first("HTTP_PROXY", "http_proxy")}
+	if u.HTTPS == "" && u.HTTP == "" {
+		return nil, skipped
+	}
+	if u.NoProxy = getenv("NO_PROXY"); u.NoProxy == "" {
+		u.NoProxy = getenv("no_proxy")
+	}
+	return &u, skipped
 }
 
 // ProxyFiles are the files of a written proxy, and how to reach it.
@@ -87,7 +122,7 @@ func WriteProxy(spec ProxySpec) (ProxyFiles, error) {
 	}
 	cfg := proxy.Config{
 		Listen: spec.Listen, VM: name, Password: redact.NewSecret(password),
-		Policies: []string{files.Policy}, Lifeline: spec.Lifeline,
+		Policies: []string{files.Policy}, Lifeline: spec.Lifeline, Upstream: spec.Upstream,
 	}
 	if !spec.Foreground {
 		if err := os.MkdirAll(LogDir(spec.Dir), 0o700); err != nil {

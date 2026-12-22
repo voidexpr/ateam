@@ -87,7 +87,7 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, reach []string, w
 	if err != nil {
 		return nil, err
 	}
-	machines := &vm.Machines{Self: self}
+	machines := &vm.Machines{Self: self, Upstream: envUpstream()}
 	name := sandboxProxyName(workDir)
 	if err := vm.CheckName(name); err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func startSandboxProxy(ctx context.Context, cfg *fence.Config, reach []string, w
 	if err != nil {
 		return nil, err
 	}
-	files, err := vm.WriteProxy(vm.ProxySpec{Name: name, Dir: dir, Listen: listen, Allow: hosts, Deny: denied, Lifeline: lifeline})
+	files, err := vm.WriteProxy(vm.ProxySpec{Name: name, Dir: dir, Listen: listen, Allow: hosts, Deny: denied, Lifeline: lifeline, Upstream: machines.Upstream})
 	if err != nil {
 		return nil, err
 	}

@@ -976,6 +976,7 @@ profile "web" {
 ```
 
 - A `domains` entry is a host (`github.com`, `*.github.com`), with or without a port, an address, `localhost` (this machine's localhost, every port) or `localhost:PORT`.
+- **Behind a proxy.** When ateam itself runs with `HTTPS_PROXY` or `HTTP_PROXY` set (a company's proxy, or ateam inside a VM of ateam's), its own proxies send what the list allows through that proxy, and `NO_PROXY` names what goes directly. The list is applied first, by ateam's proxy. Only an `http://` proxy can be used: another kind is said in a warning, and connections are direct. A name is then resolved by that proxy, so ateam allows it only when the list names it (the host, or `*.domain`).
 - Everything not listed is refused. A profile without `domains` has no network at all, localhost included.
 - The rules are tool-agnostic: each sandbox backend maps them to its own, and a rule it cannot express is an error that names it.
 - `HOST:PORT` opens that port alone (`github.com:22`); a host with no port is 443 and 80. An address or a range of addresses is an entry too, with or without a port (`10.0.0.5:5432`, `192.168.1.0/24`). Under ateam-fence only: nono refuses these forms.

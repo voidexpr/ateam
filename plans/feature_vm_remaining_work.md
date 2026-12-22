@@ -768,6 +768,12 @@ and not by the owner on another machine.
 - Found by the first run, fixed: five proxy tests counted on `.test`
   names not resolving (in a VM of ateam's every name resolves), and a
   launch test needed a real `claude` on the PATH.
+- Found by the probes there, fixed (2026-12-23): ateam's sandbox proxy
+  connected directly, so a sandbox had no network when ateam itself was
+  behind a proxy (in a VM of ateam's, or behind a company's). ateam's
+  proxies now take `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` of their own
+  environment as upstream (`VM_DOCKER_PROXY_DESIGN.md`, section 15). With
+  it `make test-sandbox-ateam-fence` passes whole in the VM.
 - Not there yet: Docker in the VM (`make test-docker`), and Lima in the VM
   for `make test-vm` on Linux (the Mac's chip has nested virtualization;
   not tried).

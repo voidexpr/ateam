@@ -857,3 +857,45 @@ func checkNoProxyHit(t *testing.T, e string, h Host, port int) {
 		t.Fatalf("%q sent %q direct", e, h)
 	}
 }
+
+// In a VM of ateam's this machine's resolver gives every name the address of transparent mode:
+// that is no answer about the name, which goes upstream when the policy names it, as a name that
+// does not resolve does, and is refused when only ** allows it.
+func TestUpstreamNameAnsweredByTransparentMode(t *testing.T) {
+	t.Parallel()
+	far, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { _ = far.Close() })
+	go func() {
+		for {
+			c, err := far.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	f := newFakeUpstream(t, far.Addr().String(), http.StatusOK)
+	s := testServer(t, Config{}, "allowed.test\n**:5432\n")
+	useUpstream(t, s, f, "")
+	s.egress.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr(SentinelAddr)}, nil
+	}
+	addr := listen(t, s)
+	if code, body := roundTrip(t, addr, "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n"); code == http.StatusForbidden {
+		t.Errorf("a named host is refused: %d %s", code, body)
+	}
+	if reqs := f.requests(); len(reqs) != 1 || !strings.HasPrefix(reqs[0], "CONNECT allowed.test:443 ") {
+		t.Errorf("the upstream saw %v", reqs)
+	}
+	if code, _ := roundTrip(t, addr, "CONNECT other.test:5432 HTTP/1.1\r\nHost: other.test:5432\r\n\r\n"); code != http.StatusForbidden {
+		t.Errorf("a host only ** allows: %d, want 403", code)
+	}
+	// Another local address is the floor's refusal, as before.
+	s.egress.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil
+	}
+	if code, _ := roundTrip(t, addr, "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n"); code != http.StatusForbidden {
+		t.Errorf("a name that resolves to a private address: %d, want 403", code)
+	}
+}

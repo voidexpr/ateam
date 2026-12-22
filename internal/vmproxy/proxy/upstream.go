@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -411,6 +412,11 @@ func (e *egress) floorUpstream(ctx context.Context, host string, port int) error
 	lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	ips, err := e.lookupName(lctx, host)
+	// In a VM of ateam's every name gets the one address of transparent mode: no answer of this
+	// machine's about the name, which its proxy, the upstream, resolves.
+	if err == nil && len(ips) > 0 && !slices.ContainsFunc(ips, func(a netip.Addr) bool { return !IsSentinelAddr(a) }) {
+		err = errors.New("resolved to the address of transparent mode")
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
