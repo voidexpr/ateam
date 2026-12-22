@@ -670,6 +670,25 @@ built. What it would need, and what today's design leaves open:
 - Its own proxy, started for it, with its own allow list: a sandbox's
   launch has one already.
 
+#### 1.6 Waiting on planify (owner, 2026-12-22)
+
+Merged on main: the Docker profiles by name, ports (written and left to
+ateam), a folder's VM from another VM, `ateam-vm-stop` and `ateam-vm-ls`,
+the writable clone, the relay with no password. planify tries them next;
+what it finds is written here.
+
+Put off until planify has verified the above:
+
+- **The start check that fails now and then** ("names resolve to ''",
+  transparent mode's check, seen on 2026-12-21 and 2026-12-22, each time
+  at a start that follows a stop closely). A guess, not checked: the
+  guest's resolver still holds its local DNS as failed when transparent
+  mode's service starts again. To do then: reproduce it (stop and start
+  in a loop), read the guest's resolver state at the failure, and either
+  wait for it in the check or reset it in the set-up.
+- **The relay on the address containers reach**, for a container that is
+  handed the VM's proxy variables by hand: when a project needs it.
+
 ### Phase 2: day-to-day use
 
 #### 2.1 This folder's VM made from another VM
