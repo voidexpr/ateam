@@ -41,7 +41,9 @@
 #      own mount is writable
 #  12. `ateam vm up BLOCK --from VM`: a second folder's VM of a block is
 #      made from the first folder's VM, with the mounts and the ports of
-#      its own configuration; refused while the source runs
+#      its own configuration; refused while the source runs. Its port
+#      is one left to ateam ("0:8000"): it answers, and the launch is
+#      told its number
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -293,7 +295,7 @@ echo "===== 12. this folder's VM made from the VM of another folder (ateam vm up
 SECOND="$BASE/second"
 mkdir -p "$SECOND" && cd "$SECOND" || exit 2
 echo "seen in the second folder" > marker.txt
-printf 'profile "vmtest-second" {\n  vm "docker" { ports = ["47817:8000"] }\n}\n' > second.hcl
+printf 'profile "vmtest-second" {\n  vm "docker" { ports = ["0:8000"] }\n}\n' > second.hcl
 FROM_ARGS="--profile capability/docker-project --profile ./second.hcl"
 "$ATEAM" vm up "$VM" >/dev/null 2>&1
 limactl shell --start=false "$VM" -- sh -c 'echo "made in the first" > "$HOME/from-first.txt"' 2>/dev/null
@@ -309,14 +311,19 @@ out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
 VM3=$(vm_name second)
 if [ -n "$VM3" ] && [ "$(vm_status "$VM3")" = Running ]; then pass "the folder's VM of the block is made and runs ($VM3)"; else fail "the folder's VM from $VM" "$out"; fi
 case "$out" in *"DOCKER_HOST="*"$VM3"*) pass "what reaches its Docker is printed" ;; *) fail "no DOCKER_HOST of $VM3" "$out" ;; esac
-if [ "$(vm_ports "$VM3")" = "47817:8000" ]; then pass "its ports are the configuration's, not its source's ($(vm_ports "$VM3"))"; else fail "its ports: '$(vm_ports "$VM3")', want 47817:8000" "$out"; fi
+AUTO=$(vm_ports "$VM3")
+AUTO=${AUTO%:8000}
+if [ "${AUTO:-0}" -ge 20000 ] 2>/dev/null && [ "$AUTO" -lt 32768 ]; then pass "its ports are the configuration's, not its source's: a port left to ateam (0:8000) is $AUTO here"; else fail "its ports: '$(vm_ports "$VM3")', want one from 20000 to 32767 to 8000" "$out"; fi
+vm_serve "$VM3" 127.0.0.1 8000
+if wait_port "$AUTO" "guest port 8000"; then pass "and it answers on this machine"; else fail "$AUTO to 8000" "$(tail -5 "$LIMA_HOME/$VM3/ha.stderr.log")"; fi
 out=$("$ATEAM" vm exec docker -- sh -c 'cat "$HOME/from-first.txt"; cat marker.txt; [ -e "$1" ] && echo source-folder-seen' sh "$WORK/marker.txt" 2>&1)
 case "$out" in *"made in the first"*) pass "it has the disk of its source" ;; *) fail "the disk of the source" "$out" ;; esac
 case "$out" in *"seen in the second folder"*) pass "it mounts this folder" ;; *) fail "this folder in the VM" "$out" ;; esac
 case "$out" in *source-folder-seen*) fail "it sees the folder of its source" "$out" ;; *) pass "and not the folder of its source" ;; esac
 # shellcheck disable=SC2086
-out=$("$ATEAM" run --profile sandbox/ateam-fence/project $FROM_ARGS -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl cat /w/marker.txt' 2>&1)
+out=$("$ATEAM" run --profile sandbox/ateam-fence/project $FROM_ARGS -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl cat /w/marker.txt; echo "port of 8000: $ATEAM_VM_PORT_8000"' 2>&1)
 case "$out" in *"seen in the second folder"*) pass "a launch here uses it" ;; *) fail "a launch with the VM made from another" "$out" ;; esac
+case "$out" in *"port of 8000: $AUTO"*) pass "the launch is told the port in ATEAM_VM_PORT_8000" ;; *) fail "ATEAM_VM_PORT_8000 in the launch, want $AUTO" "$out" ;; esac
 case "$out" in *"was made from the image"*|*"its mounts change"*|*"its ports change"*) fail "the launch changed it, or said it is from another image" "$out" ;; *) pass "the launch does not say it is from another image, and restarts nothing" ;; esac
 # shellcheck disable=SC2086
 out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)

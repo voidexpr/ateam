@@ -370,4 +370,15 @@ profile "two" {
 	if host, guest, err := ParseVMPort("39496"); err != nil || host != 39496 || guest != 39496 {
 		t.Errorf("39496: %d, %d, %v", host, guest, err)
 	}
+	// A port of this machine left to ateam: no number yet, and two of
+	// them in one list are not the same port twice.
+	if host, guest, err := ParseVMPort("0:3000"); err != nil || host != 0 || guest != 3000 {
+		t.Errorf("0:3000: %d, %d, %v", host, guest, err)
+	}
+	if err := CheckVMPorts([]string{"0:3000", "0:5173", "8080"}); err != nil {
+		t.Errorf("two ports left to ateam: %v", err)
+	}
+	if err := CheckVMPorts([]string{"0:3000", "8080:3000"}); err == nil || !strings.Contains(err.Error(), "of the VM is given twice") {
+		t.Errorf("a port of the VM twice, once left to ateam: %v", err)
+	}
 }

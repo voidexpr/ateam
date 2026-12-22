@@ -68,7 +68,9 @@ that starts it.
 - **Ports:** nothing that listens in the VM is reachable from this
   machine, unless a section "Ports of the VM reachable from this machine"
   ends this file. Without it, reach a server in the VM from inside the VM:
-  `ateam-vm-exec curl -s http://localhost:PORT/`.
+  `ateam-vm-exec curl -s http://localhost:PORT/`. For a published port,
+  the variable `ATEAM_VM_PORT_<port of the VM>` holds the port of this
+  machine: give the user that number, not the VM's.
 
 ## What it is not
 

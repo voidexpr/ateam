@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -358,5 +359,40 @@ func TestSayStaleNotOfAVMMadeFromAnother(t *testing.T) {
 	v.sayStale()
 	if !fileExists(v.staleFile()) {
 		t.Error("a VM from another image than its block's was not said so")
+	}
+}
+
+// A port of this machine left to ateam ("0:GUEST_PORT"): the launch is
+// told its number, with every published port, in a variable.
+func TestLaunchWithAPortLeftToAteam(t *testing.T) {
+	needFence(t)
+	launchFixture(t)
+	home := shortHome(t)
+	text := `profile "vmtest" {
+  use = ["capability/docker-no-mounts"]
+  vm "docker" { ports = ["0:3000", "8080:80"] }
+}
+`
+	if err := os.WriteFile(filepath.Join(home, "ateam.hcl"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planLaunch(&launchFlags{profiles: []string{"sandbox/ateam-fence/project", "vmtest"}, ruleFlags: ruleFlags{read: readOwnBinary(t)}}, modeRun, []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := plan.vm
+	want := vm.AutoPorts(v.name, []vm.Port{{Guest: 3000}, {Host: 8080, Guest: 80}})
+	if !slices.Equal(v.ports, want) || v.ports[0].Host == 0 {
+		t.Fatalf("ports %v, want %v", v.ports, want)
+	}
+	env := map[string]string{}
+	for _, e := range plan.policy.SetEnv {
+		env[e.Name] = e.Value
+	}
+	if env["ATEAM_VM_PORT_3000"] != strconv.Itoa(want[0].Host) || env["ATEAM_VM_PORT_80"] != "8080" {
+		t.Errorf("env: %v", env)
+	}
+	if !strings.Contains(v.portsSkill(), "`$ATEAM_VM_PORT_3000` is "+strconv.Itoa(want[0].Host)) {
+		t.Errorf("the skill: %s", v.portsSkill())
 	}
 }

@@ -258,7 +258,9 @@ var vmNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?$`)
 var vmImageRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
 // ParseVMPort reads a port of a VM to reach from this machine's
-// localhost: "PORT", the same on both sides, or "HOST_PORT:GUEST_PORT".
+// localhost: "PORT", the same on both sides, "HOST_PORT:GUEST_PORT", or
+// "0:GUEST_PORT" for a port of this machine left to ateam (host is 0
+// then: vm.AutoPorts gives it its number, which follows the VM's name).
 // TCP only.
 func ParseVMPort(entry string) (host, guest int, err error) {
 	hostText, guestText, two := strings.Cut(entry, ":")
@@ -268,14 +270,17 @@ func ParseVMPort(entry string) (host, guest int, err error) {
 	number := func(text string) (int, error) {
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != text {
-			return 0, fmt.Errorf("port %q: want \"PORT\" or \"HOST_PORT:GUEST_PORT\", each a number from 1 to 65535", entry)
+			return 0, fmt.Errorf("port %q: want \"PORT\", \"HOST_PORT:GUEST_PORT\" or \"0:GUEST_PORT\", each port a number from 1 to 65535", entry)
 		}
 		return n, nil
 	}
-	if host, err = number(hostText); err != nil {
+	if guest, err = number(guestText); err != nil {
 		return 0, 0, err
 	}
-	if guest, err = number(guestText); err != nil {
+	if two && hostText == "0" {
+		return 0, guest, nil
+	}
+	if host, err = number(hostText); err != nil {
 		return 0, 0, err
 	}
 	if host < 1024 {
@@ -288,7 +293,8 @@ func ParseVMPort(entry string) (host, guest int, err error) {
 }
 
 // CheckVMPorts checks the ports of one VM: each is a port (ParseVMPort),
-// and no port of this machine or of the VM comes twice. A VM's port that
+// and no port of this machine or of the VM comes twice (a port of this
+// machine left to ateam, "0:GUEST_PORT", is given a number of its own). A VM's port that
 // came twice would be reached by the first one only.
 func CheckVMPorts(entries []string) error {
 	hosts, guests := map[int]string{}, map[int]string{}
@@ -297,7 +303,7 @@ func CheckVMPorts(entries []string) error {
 		if err != nil {
 			return err
 		}
-		if before, ok := hosts[host]; ok {
+		if before, ok := hosts[host]; ok && host != 0 {
 			return fmt.Errorf("ports %q and %q: the port %d of this machine is given twice", before, entry, host)
 		}
 		if before, ok := guests[guest]; ok {

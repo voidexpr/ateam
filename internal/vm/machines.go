@@ -145,6 +145,7 @@ func (m *Machines) stopProxy(name string) {
 // spec.Open. A confined VM that cannot be shown to be confined is stopped
 // and an error returned: it never runs with more network than asked.
 func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
+	spec.Ports = AutoPorts(spec.Name, spec.Ports)
 	inst, created, err := m.Create(ctx, spec.UpSpec)
 	if err != nil {
 		return Running{}, err

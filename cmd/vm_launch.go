@@ -153,6 +153,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		}
 		v.ports = append(v.ports, vm.Port{Host: host, Guest: guest})
 	}
+	v.ports = vm.AutoPorts(v.name, v.ports)
 	// The VM reaches the hosts written for it, in its definition and in
 	// the profile's block, and those of the profiles they name
 	// (domain_profiles).
@@ -286,12 +287,25 @@ func (v *launchVM) goos() string {
 	return goruntime.GOOS
 }
 
-// grant adds to a launch what reaches its VM's Docker, for a VM whose
-// block exports it: the socket, the two variables the docker command
-// reads, and the Docker client config ateam writes for the VM, which
-// hands its proxy to the containers and builds docker starts.
+// vmPortEnv starts the name of the variable that tells a launch the port
+// of this machine a port of its VM is published on: ATEAM_VM_PORT_3000
+// for the VM's port 3000.
+const vmPortEnv = "ATEAM_VM_PORT_"
+
+// grant adds to a launch what its VM gives it. The port of this machine
+// each published port of the VM is on, in a variable. And for a VM whose
+// block exports its Docker, what reaches it: the socket, the two
+// variables the docker command reads, and the Docker client config ateam
+// writes for the VM, which hands its proxy to the containers and builds
+// docker starts.
 func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolicy.EnvEntry, extra []sandboxpolicy.LaunchRule) ([]sandboxpolicy.SocketEntry, []sandboxpolicy.EnvEntry, []sandboxpolicy.LaunchRule) {
-	if v == nil || !v.docker {
+	if v == nil {
+		return connect, env, extra
+	}
+	for _, p := range v.ports {
+		env = append(env, sandboxpolicy.EnvEntry{Entry: fmt.Sprintf("%s%d=%d", vmPortEnv, p.Guest, p.Host), Source: v.source()})
+	}
+	if !v.docker {
 		return connect, env, extra
 	}
 	extra = slices.Clone(extra)
@@ -572,7 +586,7 @@ func (v *launchVM) portsSkill() string {
 	var b strings.Builder
 	b.WriteString("\n## Ports of the VM reachable from this machine\n\n")
 	for _, p := range v.ports {
-		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM.\n", p.Host, p.Guest)
+		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM (`$%s%d` is %d).\n", p.Host, p.Guest, vmPortEnv, p.Guest, p.Host)
 	}
 	b.WriteString("\nA server in the VM that listens on one of these ports is reachable there\na few seconds after it starts listening. No other port of the VM is.\nFrom this session `localhost:PORT` answers only when the profile's\n`domains` list it: tell the user when it is refused.\n")
 	return b.String()

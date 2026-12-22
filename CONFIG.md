@@ -774,7 +774,7 @@ vm "app" {
 
 - This machine's side is `127.0.0.1` alone, always: not another machine of your network. There is no option for another address.
 - In the VM, a server that listens on `127.0.0.1` or on every address (`0.0.0.0`) is reached alike. It answers on this machine a few seconds after it starts listening.
-- A port of this machine is a number from 1024 to 65535, and comes once in a VM's list; so does a port of the VM, from 1. For a server on a port under 1024 in the VM: `"8080:80"`.
+- A port of this machine is a number from 1024 to 65535 (or `0`, left to ateam, below), and comes once in a VM's list; so does a port of the VM, from 1. For a server on a port under 1024 in the VM: `"8080:80"`.
 - With no `ports`, nothing of a VM is reachable from this machine, as before.
 - **Who reaches a published port: any process of yours on this machine.** Nothing of ateam's stands in front of it: the server's own login is the only one. A sandboxed launch reaches it like any port of this machine: under ateam-fence only with `localhost:PORT` in its `domains`, under nono with any host in its `domains` (nono opens all of localhost then). Another VM never does.
 - A port of this machine that something already listens on: the start fails and names it, and the VM is not started.
@@ -782,7 +782,12 @@ vm "app" {
 - Checked at each start of a VM with ports: a port of the VM that is not listed does not answer on this machine. The check takes about 6 seconds.
 - A server restarted on the same port within a few seconds, on another address than before (`127.0.0.1` then `0.0.0.0`), can lose its port on this machine until it is started again: Lima opens the new forward before it closes the one of before.
 - A VM made as a clone of another (`ateam vm up NAME --from VM`, `ateam vm up BLOCK --from VM`) gets the ports written for it, never its source's.
-- Two checkouts of one project that list the same port cannot both run: the second start is refused, with the port named. Give each its own number (a profile file a checkout).
+- **A port of this machine left to ateam**: `"0:3000"`. ateam gives it a number from 20000 to 32767 that follows the VM's name and the VM's port: the same at every start and after the VM is made again, and another for the VM of another folder. So two checkouts of one project, with one profile, each get a port of their own for their VM's 3000.
+  - The number is shown by `ateam vm ls`, on the `vm` line of a launch and of `--dry-run`, and in the `ateam-vm` skill file.
+  - A launch gets every published port in a variable, `ATEAM_VM_PORT_<GUEST_PORT>`: `ATEAM_VM_PORT_3000=27412`.
+  - The number is not looked for among the free ones: when something already listens on it, the start is refused and names it, as for a number you wrote. Write one then (`"8080:3000"`).
+  - A sandboxed session reaches it only with `localhost:NUMBER` in its `domains`, like any published port, and a profile shared by two checkouts cannot write that number. From such a session, reach the server in the VM: `ateam-vm-exec curl -s http://localhost:3000/`.
+- Two checkouts of one project that list the same number for this machine cannot both run: the second start is refused, with the port named. Leave the number to ateam (`"0:3000"`), or give each checkout its own.
 - By hand: `ateam vm up NAME --port PORT[:GUEST_PORT]`. `ateam vm ls` shows the ports of each VM.
 
 ##### Hosts from profiles
