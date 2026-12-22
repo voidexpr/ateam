@@ -88,6 +88,8 @@ Authenticate Claude Code or Codex if you haven't already (`claude` / `codex`). F
 
 Requires Go 1.27+ (installed automatically by `install.sh`) and one coding agent CLI. On Linux the default sandbox needs bubblewrap (`bwrap`). Docker is optional.
 
+Optional programs, installed by `scripts/install-deps.sh` (macOS, Homebrew): the `usage` list (Lima, the `docker` command and its buildx plugin, for a profile with a VM such as `capability/docker-project`), and with `scripts/install-deps.sh dev` the `dev` list too (nono, the second sandbox backend, which only ateam's own tests need).
+
 ### Upgrading
 
 ```bash
