@@ -37,6 +37,11 @@
 #      reaches one only with localhost:PORT in its domains; a changed
 #      list is applied; a port of this machine that is taken stops the
 #      start; a clone publishes none; `ateam vm up --port`
+#  11. a clone of a VM that had a folder read-only writes in it when its
+#      own mount is writable
+#  12. `ateam vm up BLOCK --from VM`: a second folder's VM of a block is
+#      made from the first folder's VM, with the mounts and the ports of
+#      its own configuration; refused while the source runs
 #
 # The scratch folder is outside any project (~/.cache/ateam-vm-test): in
 # this repository the launch's folder would be the repository itself, and
@@ -283,6 +288,41 @@ $wrote
 $("$ATEAM" vm exec "$RW" -- sh -c "findmnt -no OPTIONS '$HERE'" 2>&1)"; fi
 "$ATEAM" vm rm "$RW" >/dev/null 2>&1
 "$ATEAM" vm rm "$RO" >/dev/null 2>&1
+
+echo "===== 12. this folder's VM made from the VM of another folder (ateam vm up BLOCK --from VM)"
+SECOND="$BASE/second"
+mkdir -p "$SECOND" && cd "$SECOND" || exit 2
+echo "seen in the second folder" > marker.txt
+printf 'profile "vmtest-second" {\n  vm "docker" { ports = ["47817:8000"] }\n}\n' > second.hcl
+FROM_ARGS="--profile capability/docker-project --profile ./second.hcl"
+"$ATEAM" vm up "$VM" >/dev/null 2>&1
+limactl shell --start=false "$VM" -- sh -c 'echo "made in the first" > "$HOME/from-first.txt"' 2>/dev/null
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+case "$out" in *"is Running"*"ateam vm stop $VM"*) pass "a source that runs is refused, with the command that stops it" ;; *) fail "a running source" "$out" ;; esac
+if [ "$(vm_status "$VM")" = Running ] && [ -z "$(vm_name second)" ]; then pass "and it is left running, with no VM made"; else fail "the source is $(vm_status "$VM"), the folder's VM '$(vm_name second)'"; fi
+"$ATEAM" vm stop "$VM" >/dev/null 2>&1
+out=$("$ATEAM" vm up docker --from "$VM" --mount "$SECOND" 2>&1)
+case "$out" in *"do not apply"*) pass "--mount is refused with a vm block and --from" ;; *) fail "--mount with a vm block and --from" "$out" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+VM3=$(vm_name second)
+if [ -n "$VM3" ] && [ "$(vm_status "$VM3")" = Running ]; then pass "the folder's VM of the block is made and runs ($VM3)"; else fail "the folder's VM from $VM" "$out"; fi
+case "$out" in *"DOCKER_HOST="*"$VM3"*) pass "what reaches its Docker is printed" ;; *) fail "no DOCKER_HOST of $VM3" "$out" ;; esac
+if [ "$(vm_ports "$VM3")" = "47817:8000" ]; then pass "its ports are the configuration's, not its source's ($(vm_ports "$VM3"))"; else fail "its ports: '$(vm_ports "$VM3")', want 47817:8000" "$out"; fi
+out=$("$ATEAM" vm exec docker -- sh -c 'cat "$HOME/from-first.txt"; cat marker.txt; [ -e "$1" ] && echo source-folder-seen' sh "$WORK/marker.txt" 2>&1)
+case "$out" in *"made in the first"*) pass "it has the disk of its source" ;; *) fail "the disk of the source" "$out" ;; esac
+case "$out" in *"seen in the second folder"*) pass "it mounts this folder" ;; *) fail "this folder in the VM" "$out" ;; esac
+case "$out" in *source-folder-seen*) fail "it sees the folder of its source" "$out" ;; *) pass "and not the folder of its source" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" run --profile sandbox/ateam-fence/project $FROM_ARGS -- sh -c 'docker run --rm -v "$PWD:/w" curlimages/curl cat /w/marker.txt' 2>&1)
+case "$out" in *"seen in the second folder"*) pass "a launch here uses it" ;; *) fail "a launch with the VM made from another" "$out" ;; esac
+case "$out" in *"was made from the image"*|*"its mounts change"*|*"its ports change"*) fail "the launch changed it, or said it is from another image" "$out" ;; *) pass "the launch does not say it is from another image, and restarts nothing" ;; esac
+# shellcheck disable=SC2086
+out=$("$ATEAM" vm up docker --from "$VM" $FROM_ARGS 2>&1)
+case "$out" in *"already"*) pass "a second --from is refused: the VM exists" ;; *) fail "--from on a VM that exists" "$out" ;; esac
+"$ATEAM" vm rm "$VM3" >/dev/null 2>&1
+cd "$WORK" || exit 2
 
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'

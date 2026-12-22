@@ -297,3 +297,66 @@ func TestPlaceWithAVM(t *testing.T) {
 		t.Errorf("the launch does not show the place's VM:\n%s", out.String())
 	}
 }
+
+// `ateam vm up BLOCK --from VM`: a vm block's name is this folder's VM of
+// that block, planned as a launch would, with a profile's additions when
+// one is named. Another name keeps its meaning, a VM named so.
+func TestFolderVMOfBlock(t *testing.T) {
+	work := launchFixture(t)
+	vmTestProfile(t, shortHome(t))
+	t.Cleanup(func() { vmUpProfile = nil })
+
+	v, err := folderVMOfBlock("docker")
+	if err != nil || v == nil {
+		t.Fatalf("a vm block: %+v, %v", v, err)
+	}
+	if v.name != launchVMName(work, "docker") || len(v.mounts) != 0 || len(v.ports) != 0 || !v.idleEver || slices.Contains(v.allow, "ghcr.io") {
+		t.Errorf("the block's own lists: %s, mounts %v, ports %v, hosts %v", v.name, v.mounts, v.ports, v.allow)
+	}
+	if other, err := folderVMOfBlock("my-clone"); err != nil || other != nil {
+		t.Errorf("a name that is no vm block: %+v, %v", other, err)
+	}
+
+	vmUpProfile = []string{"vmtest"}
+	v, err = folderVMOfBlock("docker")
+	if err != nil || v == nil {
+		t.Fatalf("with a profile: %+v, %v", v, err)
+	}
+	if !slices.Equal(v.mounts, []vm.Mount{{Path: work, Writable: true}}) || !slices.Equal(v.ports, []vm.Port{{Host: 8080, Guest: 3000}, {Host: 39496, Guest: 39496}}) || !slices.Contains(v.allow, "ghcr.io") {
+		t.Errorf("the profile's additions: mounts %v, ports %v, hosts %v", v.mounts, v.ports, v.allow)
+	}
+	vmUpProfile = []string{"dev/go"}
+	if _, err := folderVMOfBlock("docker"); err == nil || !strings.Contains(err.Error(), `no vm "docker" block`) {
+		t.Errorf("a profile with no vm block: %v", err)
+	}
+}
+
+// A VM made from another VM on purpose is not said to be from another
+// image than its block's.
+func TestSayStaleNotOfAVMMadeFromAnother(t *testing.T) {
+	launchFixture(t)
+	shortHome(t)
+	v, err := folderVMOfBlock("docker")
+	if err != nil || v == nil {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	if err := os.MkdirAll(v.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range map[string]string{v.imageFile(): "other-folder-docker\n", v.madeFromFile(): "other-folder-docker\n"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.sayStale()
+	if fileExists(v.staleFile()) {
+		t.Error("a VM made from another on purpose was said to be from another image")
+	}
+	if err := os.Remove(v.madeFromFile()); err != nil {
+		t.Fatal(err)
+	}
+	v.sayStale()
+	if !fileExists(v.staleFile()) {
+		t.Error("a VM from another image than its block's was not said so")
+	}
+}

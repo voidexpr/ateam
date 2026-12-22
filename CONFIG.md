@@ -781,7 +781,7 @@ vm "app" {
 - Ports are set when a VM starts. A launch that finds its VM running with another list stops it and starts it again, and is refused while another launch uses the VM, as for `mounts`.
 - Checked at each start of a VM with ports: a port of the VM that is not listed does not answer on this machine. The check takes about 6 seconds.
 - A server restarted on the same port within a few seconds, on another address than before (`127.0.0.1` then `0.0.0.0`), can lose its port on this machine until it is started again: Lima opens the new forward before it closes the one of before.
-- A VM made as a clone of another (`ateam vm up NAME --from VM`) gets the ports written for it, never its source's.
+- A VM made as a clone of another (`ateam vm up NAME --from VM`, `ateam vm up BLOCK --from VM`) gets the ports written for it, never its source's.
 - Two checkouts of one project that list the same port cannot both run: the second start is refused, with the port named. Give each its own number (a profile file a checkout).
 - By hand: `ateam vm up NAME --port PORT[:GUEST_PORT]`. `ateam vm ls` shows the ports of each VM.
 

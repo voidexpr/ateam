@@ -708,7 +708,7 @@ ateam run --profile sandbox/ateam-fence/project,capability/docker-project -- doc
 - **Ports**: no port of the VM is reachable from this machine but those of `ports` in the `vm` block or the profile's block (`ports = ["8080:3000"]`: `localhost:8080` here is port 3000 of the VM), on `127.0.0.1` alone. See [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm). A VM that runs with other ports than the profile's now is stopped and started again, as for mounts. `ateam shell --dry-run ...` and `ateam vm ls` show them.
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A VM made with other mounts than the profile's now is stopped, given the profile's, and started again: its disk, with Docker's images and build cache, stays. Not while another launch uses it: that one is told so and refused.
-- A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image.
+- A VM made from another image than its block's now (the block was changed) is kept as it is. A launch says so once: `ateam vm rm NAME` to have it made again from the new image. Not said of a VM made from another VM on purpose (`ateam vm up BLOCK --from VM`, below).
 - After its command, a launch says in one line what its own proxy and its VM's refused, by host.
 - **Idle stop**: none by default (`idle_stop`, default `"never"`). With `idle_stop = "30m"` in the `vm` block, the VM is stopped once no launch that uses it still runs and its proxy let nothing through for that long. Nothing on disk is lost.
 - **Stopped under a session** (by hand, a sleep of the machine): `docker` then fails with "cannot connect". Inside the sandbox, `ateam-vm-up` starts it again: an outside command ateam adds to a launch whose profile has a `vm` block.
@@ -729,6 +729,8 @@ ateam vm prune --dry-run                       # the images nothing uses
 # a VM by hand, outside any profile:
 eval "$(ateam vm up build --image docker --domain registry-1.docker.io --domain auth.docker.io)" && docker ps
 ateam vm up build --port 8080:3000             # localhost:8080 here is port 3000 of the VM (set at a start)
+# this folder's VM of the block planify, made from the VM of another checkout (stopped):
+ateam vm up planify --from planify-998869-planify --profile planify
 ```
 
 **Which VMs a command means.** `up`, `stop`, `rm`, `log` and `rebuild` take the same argument. The folder is the current one (the project's root inside a project).
@@ -753,13 +755,28 @@ A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from`
 | Flag | Description |
 |---|---|
 | `--image BLOCK` | The `vm` block (`ateam.hcl`; `docker` is built in) whose image is cloned when `NAME` does not exist. The image is built first when it is missing. |
-| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. |
+| `--from VM` | Instead of `--image`: a stopped VM of your own making to clone, by its name. With a `vm` block's name as `NAME`: this folder's VM of that block, made from `VM` (below). |
+| `--profile NAME` | Only with a `vm` block's name and `--from`: the profile a launch here uses, for what it adds to the block. Repeatable. |
 | `--mount PATH[:w]` | A folder of this machine a new clone sees, at the same path; `:w` for writable, read-only otherwise. Repeatable. None by default: the VM then sees nothing of this machine. |
 | `--domain HOST` | A host the VM reaches: `HOST`, `*.HOST`, or either with `:PORT`; without a port, 443 and 80. Repeatable. The hosts given replace the VM's list, also while it runs. |
 | `--deny-domain HOST` | A host it is refused, even when a `--domain` covers it. Repeatable. |
 | `--port PORT[:GUEST_PORT]` | A port of the VM reachable from this machine's `127.0.0.1`: `PORT` here leads to `GUEST_PORT` there, the same number when one is given. Repeatable. The ports given replace the VM's list and are kept with it: a later `up` with no `--port` publishes the same. They are set at a start: a VM that runs with other ports is refused, `ateam vm stop` it first. For one VM. Not with `--open`. |
 | `--open` | Lima's own network, not confined: the internet and this machine's localhost. |
 | `--all` | Every folder's VMs, not this folder's. |
+
+**This folder's VM made from another VM**: `ateam vm up BLOCK --from VM`, where `BLOCK` is a `vm` block of this folder's configuration. It makes the VM a launch here uses for that block (`FOLDER-HASH-BLOCK`) as a clone of `VM`, and starts it. For a second checkout of a project: its VM starts from the first one's, with the dependencies installed and the database. Typed once per checkout; on macOS the clone shares its disk's blocks with its source until one writes them.
+
+```bash
+ateam vm stop planify-998869-planify           # the first checkout's VM: a VM is cloned while stopped
+cd ~/projects/planify-2 && ateam vm up planify --from planify-998869-planify --profile planify
+```
+
+- `VM` must be stopped: when it runs, the command is refused and says to stop it. It is not stopped for you.
+- The new VM's mounts, hosts and ports are those the configuration writes for the block, never those of `VM`. With `--profile` (the profiles of a launch here, repeatable): what a launch with them gives the VM. Without: the block's own lists, and the first launch adds what its profile adds, with a restart of the VM when the mounts or the ports differ.
+- `--image`, `--mount`, `--domain`, `--deny-domain`, `--port` and `--open` are refused with it.
+- Only when this folder has no VM of the block: one that exists is not changed, and the command is refused (`ateam vm rm BLOCK` first).
+- ateam records that the VM was made from `VM` on purpose (`~/.ateam/state/vm/NAME/made-from`): a launch does not say it is from another image than its block's.
+- A name that is no `vm` block of the configuration keeps the other meaning: a VM named so, by hand.
 
 - **The network of a VM is held to its proxy**: the VM reaches the `--domain` hosts through it and nothing else, not the internet, not this machine's localhost. No `--domain`, no network. The rule is on this machine: root in the VM cannot change it. On macOS it is a sandbox on the process of Lima that carries the VM's traffic. On Linux it is QEMU's own (`restrict=on`), with one address of the VM's network carried to the proxy: Lima starts QEMU through a program ateam writes for the VM, which refuses a command line it cannot restrict.
 - **Checked at each start**: from inside the VM, a connection that skips the proxy must fail, and the proxy must refuse a host on no list. A VM that fails the check is stopped, and `up` fails.

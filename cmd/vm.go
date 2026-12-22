@@ -128,6 +128,7 @@ func vmCommandTargets(cmd *cobra.Command, machines *vm.Machines, args []string) 
 var (
 	vmUpImage   string
 	vmUpFrom    string
+	vmUpProfile []string
 	vmUpMounts  []string
 	vmUpPorts   []string
 	vmUpDomains []string
@@ -157,7 +158,7 @@ func dirExists(path string) bool {
 }
 
 var vmUpCmd = &cobra.Command{
-	Use:   "up [NAME] [--all] [--image BLOCK | --from VM] [--mount PATH[:w]]... [--domain HOST]... [--port PORT[:GUEST_PORT]]...",
+	Use:   "up [NAME] [--all] [--image BLOCK | --from VM [--profile NAME]...] [--mount PATH[:w]]... [--domain HOST]... [--port PORT[:GUEST_PORT]]...",
 	Short: "Have VMs running: this folder's, or the one named, started when stopped",
 	Long: `With no name, starts the VMs of this folder that are stopped, each as
 its last launch left it: the same folders, the same hosts. With a name,
@@ -173,6 +174,21 @@ image is built when missing) or --from (a stopped VM) is made as a clone
 when it does not exist, seeing the --mount folders (at the same path as
 on this machine) and nothing else. A VM that exists keeps the mounts it
 was made with.
+
+This folder's VM made from another VM: when NAME is a vm block of the
+configuration and this folder has no VM of it, --from VM makes that VM
+(the one a launch here uses) as a clone of VM, which must be stopped,
+and starts it. A second checkout of a project starts that way from the
+first one's VM, with what was installed in it; typed once.
+
+  ateam vm stop planify-998869-planify
+  ateam vm up planify --from planify-998869-planify --profile planify
+
+Its mounts, hosts and ports are those the configuration writes for the
+block, never those of VM: with --profile, what a launch with those
+profiles gives it; without, the block's own lists, and the first launch
+adds its profile's (a restart when mounts or ports differ). --mount,
+--domain and --port do not apply.
 
 Its network is held to a proxy that allows the --domain hosts and no
 other, by a rule on this machine that root in the VM cannot change: no
@@ -215,6 +231,25 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 			spec.Ports = append(spec.Ports, vm.Port{Host: host, Guest: guest})
 		}
 	}
+	if vmUpFrom != "" && len(args) == 1 && !vmAll {
+		v, err := folderVMOfBlock(args[0])
+		if err != nil {
+			return err
+		}
+		if v != nil {
+			if vmUpImage != "" || len(vmUpMounts) > 0 || spec.SetHosts || spec.SetPorts || spec.Open {
+				return fmt.Errorf("%q is a vm block: --from makes this folder's VM of it (%s), with the mounts, the hosts and the ports the configuration writes for the block. --image, --mount, --domain, --deny-domain, --port and --open do not apply", args[0], v.name)
+			}
+			if err := v.upFrom(cmd.Context(), vmUpFrom); err != nil {
+				return err
+			}
+			spec.UpSpec = vm.UpSpec{Name: v.name}
+			return upVM(cmd, machines, spec, false, true)
+		}
+	}
+	if len(vmUpProfile) > 0 {
+		return fmt.Errorf("--profile is for a vm block's name with --from: this folder's VM of that block, made from another VM")
+	}
 	// A VM made by hand is named in full.
 	if vmUpImage != "" || vmUpFrom != "" || len(vmUpMounts) > 0 {
 		if len(args) != 1 || vmAll {
@@ -239,6 +274,35 @@ func runVMUp(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+// folderVMOfBlock plans this folder's VM of the vm block name, as a
+// launch here would: nil when the configuration has no block of that
+// name. With --profile it is the VM a launch with those profiles gets,
+// and without, the VM of the block's own lists: the first launch then
+// gives it what its profile adds.
+func folderVMOfBlock(name string) (*launchVM, error) {
+	grantDir, _, layers, err := launchPlaces()
+	if err != nil {
+		return nil, err
+	}
+	cfg, composed, _, err := composeLaunch(&launchFlags{profiles: vmUpProfile}, layers)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := cfg.VMs[name]; !ok {
+		return nil, nil
+	}
+	prof := &runtime.ProfileConfig{Name: "ateam vm up", VMs: []runtime.ProfileVM{{Name: name}}}
+	if len(vmUpProfile) > 0 {
+		if prof, _, _, err = cfg.ResolveComposed(composed); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(prof.VMs, func(v runtime.ProfileVM) bool { return v.Name == name }) {
+			return nil, fmt.Errorf("--profile %s: no vm %q block there", strings.Join(vmUpProfile, ","), name)
+		}
+	}
+	return planLaunchVM(cfg, prof, grantDir)
 }
 
 // handMadeVM is what --image, --from and --mount make the VM name of,
@@ -873,7 +937,8 @@ func init() {
 	vmLogCmd.Flags().BoolVar(&vmLogBlocked, "blocked", false, "only what was blocked")
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
 	vmUpCmd.Flags().StringVar(&vmUpImage, "image", "", "the vm block (ateam.hcl) whose image is cloned when NAME does not exist; built when missing")
-	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist, by its own name")
+	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist, by its own name; with a vm block as NAME, this folder's VM of that block is made from it")
+	vmUpCmd.Flags().StringArrayVar(&vmUpProfile, "profile", nil, "with a vm block as NAME and --from: the profile a launch here uses, for what it adds to the block's mounts, hosts and ports (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpPorts, "port", nil, "port of the VM reachable from this machine's 127.0.0.1: PORT, or PORT:GUEST_PORT; replaces the VM's list (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpDomains, "domain", nil, "host the VM reaches: HOST, *.HOST, or either with :PORT; replaces the VM's list (repeatable)")

@@ -33,6 +33,9 @@ type launchVM struct {
 	// instead a VM of the user's to clone, which ateam does not build.
 	image      vm.Image
 	cloneImage string
+	// madeFrom names the VM this one is to be made from, in place of its
+	// block's image: `ateam vm up BLOCK --from VM`.
+	madeFrom string
 	// docker says the launch gets the VM's Docker daemon.
 	docker bool
 	// workDir is the folder the launch works in, resolved.
@@ -367,14 +370,17 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 		_, err := v.syncMounts(ctx)
 		return err
 	}
-	image := v.cloneImage
-	if image == "" {
+	image, what := v.cloneImage, "image"
+	switch {
+	case v.madeFrom != "":
+		image, what = v.madeFrom, "VM"
+	case image == "":
 		var err error
 		if image, err = v.machines.BuildImage(ctx, v.image, false, sayAteam); err != nil {
 			return err
 		}
 	}
-	sayAteam(fmt.Sprintf("VM %s: cloning the image %s", v.name, image))
+	sayAteam(fmt.Sprintf("VM %s: cloning the %s %s", v.name, what, image))
 	if _, _, err := v.machines.Create(ctx, vm.UpSpec{Name: v.name, From: image, Mounts: v.mounts}); err != nil {
 		return err
 	}
@@ -384,24 +390,48 @@ func (v *launchVM) createLocked(ctx context.Context) error {
 	if err := os.WriteFile(v.imageFile(), []byte(image+"\n"), 0o600); err != nil {
 		return err
 	}
+	if v.madeFrom != "" {
+		if err := os.WriteFile(v.madeFromFile(), []byte(v.madeFrom+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
 	return os.WriteFile(v.mountsFile(), []byte(v.mountsText()), 0o600)
 }
 
 // imageFile records the image a VM was cloned from, and staleFile the
-// image the user was last told the VM is not a clone of.
-func (v *launchVM) imageFile() string { return v.machines.ImageFile(v.name) }
-func (v *launchVM) staleFile() string { return filepath.Join(v.dir(), "image-told") }
+// image the user was last told the VM is not a clone of. madeFromFile
+// records the VM it was made from on purpose (`ateam vm up BLOCK --from
+// VM`), in place of its block's image.
+func (v *launchVM) imageFile() string    { return v.machines.ImageFile(v.name) }
+func (v *launchVM) staleFile() string    { return filepath.Join(v.dir(), "image-told") }
+func (v *launchVM) madeFromFile() string { return filepath.Join(v.dir(), "made-from") }
+
+// upFrom makes the VM as a clone of the VM source, with the mounts, the
+// hosts and the ports of its block, and starts it. Only a VM that is not
+// there yet: one that exists is not made again behind the user's back.
+func (v *launchVM) upFrom(ctx context.Context, source string) error {
+	if err := v.machines.Driver.Check(ctx, v.name); err != nil {
+		return err
+	}
+	if _, found, err := v.machines.Find(ctx, v.name); err != nil {
+		return err
+	} else if found {
+		return fmt.Errorf("this folder has a VM of vm %q already (%s): --from makes it, and does not change one that exists. `ateam vm rm %s` first to have it made again from %s", v.block, v.name, v.name, source)
+	}
+	v.madeFrom = source
+	return v.up(ctx)
+}
 
 // sayStale says, once for each new image, that the VM is a clone of
 // another image than its block's now: the VM is kept, with what was
-// installed and built in it.
+// installed and built in it. Not of a VM made from another on purpose.
 func (v *launchVM) sayStale() {
 	now := v.cloneImage
 	if now == "" {
 		now = v.machines.ImageName(v.image)
 	}
 	had, err := os.ReadFile(v.imageFile())
-	if err != nil || strings.TrimSpace(string(had)) == now {
+	if err != nil || strings.TrimSpace(string(had)) == now || fileExists(v.madeFromFile()) {
 		return
 	}
 	if told, _ := os.ReadFile(v.staleFile()); strings.TrimSpace(string(told)) == now {
