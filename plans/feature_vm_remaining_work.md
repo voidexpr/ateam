@@ -734,6 +734,10 @@ decision or a larger change:
 
 Put off until planify has verified the above:
 
+- Done for the first of the two below (2026-12-22): the check asks for
+  the name up to ten times, a second apart, before it fails, and a failure
+  then says how the guest's resolver is set. Not reproduced, so not shown
+  to cure it: the next sighting says more.
 - **The start check that fails now and then** ("names resolve to ''",
   transparent mode's check, seen on 2026-12-21 and 2026-12-22, each time
   at a start that follows a stop closely). A guess, not checked: the

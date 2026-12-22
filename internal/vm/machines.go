@@ -679,8 +679,12 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 	// And a connection to that address is carried to the proxy, which
 	// refuses the host it names: the same 403, for a tool told no proxy.
 	code, err = m.Driver.Exec(ctx, name, nil, "sh", "-c",
-		`a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
-			`[ "$a" = `+proxy.SentinelAddr+` ] || { echo "names resolve to '$a'"; exit 0; }; `+
+		// Asked again for a while: right after a start that follows a stop
+		// closely, the VM's resolver was seen to answer nothing at first
+		// (2026-12-21, 2026-12-22).
+		`i=0; while :; do a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
+			`[ "$a" = `+proxy.SentinelAddr+` ] && break; i=$((i+1)); `+
+			`[ "$i" -ge 10 ] && { echo "names resolve to '$a' (asked $i times in $i s; resolver: $(resolvectl dns 2>/dev/null | tr '\n' ' '))"; exit 0; }; sleep 1; done; `+
 			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))
