@@ -438,7 +438,7 @@ for backend in "$@"; do
 
     # A host with a port: ateam's own proxy holds it, nono's does not.
     port_host=()
-    [ "$backend" = ateam-fence ] && port_host=(--domain github.com:22)
+    [ "$backend" = ateam-fence ] && port_host=(--domain whois.iana.org:43)
     launch "$backend" base \
         --write "$ROOT/extra" \
         --exclude "$ROOT/secret" --exclude "$ROOT/proj/private" \

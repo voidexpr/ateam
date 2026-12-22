@@ -167,9 +167,11 @@ base() {
         case "${ALL_PROXY:-}" in socks5h://ateam:*)
             allowed "reach a host of --domain by SOCKS (ALL_PROXY)" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.com'
             refused "reach another host by SOCKS" 'curl -k -sS -m 20 -o /dev/null --noproxy "" -x "$ALL_PROXY" https://example.org'
-            # --domain github.com:22 opens that port of that host alone.
-            allowed "reach github.com:22 by SOCKS (ssh answers)" '[ "$(curl -s -m 8 --noproxy "" -x "$ALL_PROXY" telnet://github.com:22 </dev/null | head -c 4)" = "SSH-" ]'
-            refused "reach github.com on another port" 'curl -k -sS -m 20 -o /dev/null https://github.com'
+            # --domain whois.iana.org:43 opens that port of that host alone.
+            # A protocol that is not HTTP, on a host that takes no login and
+            # stores nothing: not a code host, which a test should not open.
+            allowed "reach whois.iana.org:43 by SOCKS (whois answers)" 'printf "example.com\r\n" | curl -s -m 8 --noproxy "" -x "$ALL_PROXY" telnet://whois.iana.org:43 | grep -q "IANA WHOIS"'
+            refused "reach whois.iana.org on another port" 'curl -k -sS -m 20 -o /dev/null https://whois.iana.org'
             ;;
         esac
         # Not judged: whether the certificate of the allowed host verifies.

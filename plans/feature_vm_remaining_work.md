@@ -763,7 +763,7 @@ and not by the owner on another machine.
   A Linux build never replaces the Mac's `./ateam`.
 - Run there, on Linux 7.0, arm64: `make test` and `make run-ci` pass;
   `make test-sandbox-ateam-fence` as a plain user: every suite passes but
-  three checks of `base` that reach `example.com` and `github.com:22`,
+  three checks of `base` that reach `example.com` and a port that is not HTTP (then `github.com:22`; since the same day `whois.iana.org:43`, not a code host),
   which the VM's hosts did not list (to add to the block's `domains`).
 - Found by the first run, fixed: five proxy tests counted on `.test`
   names not resolving (in a VM of ateam's every name resolves), and a
