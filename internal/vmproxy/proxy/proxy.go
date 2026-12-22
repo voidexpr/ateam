@@ -642,17 +642,13 @@ func (e *egress) dialFirst(ctx context.Context, addrs []netip.Addr, port uint16)
 				return r.c, nil
 			}
 			err = r.err
-			if next < len(addrs) {
-				start(addrs[next])
-				next, pending = next+1, pending+1
-				timer.Reset(nextAddrWait)
-			}
 		case <-timer.C:
-			if next < len(addrs) {
-				start(addrs[next])
-				next, pending = next+1, pending+1
-				timer.Reset(nextAddrWait)
-			}
+		}
+		// An attempt failed, or the last one started has had its wait: the next address.
+		if next < len(addrs) {
+			start(addrs[next])
+			next, pending = next+1, pending+1
+			timer.Reset(nextAddrWait)
 		}
 	}
 	return nil, err
