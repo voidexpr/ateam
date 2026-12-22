@@ -292,7 +292,26 @@ func (l *Driver) CreateBase(ctx context.Context, name string, def vm.BaseDefinit
 // environment of both.
 func (l *Driver) startUnder(ctx context.Context, name string, wrap, env []string, timeout string) error {
 	_, err := l.call(ctx, limaCall{args: []string{"start", "--tty=false", "--timeout", timeout, name}, out: l.Out, wrap: wrap, env: env})
-	return err
+	if err != nil {
+		return fmt.Errorf("%w%s", err, l.bigLog(name))
+	}
+	return nil
+}
+
+// bigLogBytes is past what the log of Lima's host process holds after a
+// start, even a failed one: some hundred kilobytes.
+const bigLogBytes = 64 << 20
+
+// bigLog is what a failed start adds when the log of Lima's host process
+// is far larger than a start writes: that process was writing in a loop
+// (637 GB in a night, 2026-12-22), and its log is still on the disk.
+func (l *Driver) bigLog(name string) string {
+	log := filepath.Join(l.dir(name), "ha.stderr.log")
+	info, err := os.Stat(log)
+	if err != nil || info.Size() < bigLogBytes {
+		return ""
+	}
+	return fmt.Sprintf("\nThe log of Lima's host process is %d MiB (%s): it was writing in a loop. Remove the file once the VM is stopped", info.Size()>>20, log)
 }
 
 // How long limactl waits for a VM to be ready: a start, and the start an

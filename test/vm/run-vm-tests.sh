@@ -269,6 +269,21 @@ out=$("$ATEAM" vm up "$VM" --port 47816:8000 2>&1)
 vm_serve "$VM" 127.0.0.1 8000
 if [ "$(vm_ports "$VM")" = "47816:8000" ] && wait_port 47816 "guest port 8000"; then pass "ateam vm up --port: the port answers"; else fail "ateam vm up --port (ports '$(vm_ports "$VM")')" "$out"; fi
 
+echo "===== 11. a clone of a VM that had the folder read-only, given it writable"
+RO=vmtest-ro
+RW=vmtest-rw
+HERE=$(pwd -P)
+"$ATEAM" vm up "$RO" --image docker --mount "$HERE" >/dev/null 2>&1
+"$ATEAM" vm stop "$RO" >/dev/null 2>&1
+out=$("$ATEAM" vm up "$RW" --from "$RO" --mount "$HERE:w" 2>&1)
+rm -f "$HERE/rw-probe"
+wrote=$("$ATEAM" vm exec "$RW" -- sh -c "touch '$HERE/rw-probe' && echo wrote" 2>&1)
+if [ "$wrote" = wrote ] && [ -e "$HERE/rw-probe" ]; then pass "the clone writes in the folder"; else fail "the clone's folder is not writable" "$out
+$wrote
+$("$ATEAM" vm exec "$RW" -- sh -c "findmnt -no OPTIONS '$HERE'" 2>&1)"; fi
+"$ATEAM" vm rm "$RW" >/dev/null 2>&1
+"$ATEAM" vm rm "$RO" >/dev/null 2>&1
+
 echo "===== what the VM was refused"
 "$ATEAM" vm log "$VM" --blocked 2>/dev/null | awk '{print $3}' | sort | uniq -c | sed 's/^/      /'
 echo "===== cleanup: the test's VM (the image is kept)"

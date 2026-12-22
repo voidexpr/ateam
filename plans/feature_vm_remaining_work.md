@@ -125,8 +125,12 @@ To build with it:
   is mounted, and that both work.
 - Changed mounts applied to a VM that exists: its first real run.
 
-Also reported: `ateam env --print-org` is gone (`--print-home` now), and
-prints only the usage. To decide: an alias, or nothing.
+Also reported: `ateam env --print-org` is gone, and prints only the usage.
+It printed the organisation's folder, which no longer exists as such:
+`--print-home` (the user's ateam folder) took its place (1deb36e). The
+owner's idea (2026-12-22): `--print-parent` or `--print-parents`. What it
+would print is to settle (the `.ateam` folders above the project, which
+are its layers?).
 
 **Done (2026-12-21, branch `worktree-agent-a1bda3ec8678e14c6`).**
 
@@ -433,7 +437,8 @@ own ateam home) never finished, and Lima's host process wrote
   (`lima.Driver.Stop`), so a VM whose start failed is not left running.
 - Kept: the proxy tries a host's addresses side by side (0bc41b2). Not
   shown to have been the cause of anything.
-- Not done: a look at the log's size when a start fails.
+- Done: a start that fails names a log of Lima's host process past 64 MiB
+  (`lima.Driver.bigLog`).
 
 **A clone's folder read-only though its profile says `:w`** (planify's
 request 7). Seen in `planify-998869-planify`: Lima's config says writable,
@@ -521,14 +526,16 @@ with a VM, for that launch's VM alone.
 - `ateam-vm-stop`: with `ateam-vm-up`, a restart.
 - `ateam-vm-ls`: the launch's VM, its state, its ports.
 
-To decide (owner): a clone and a removal from a session.
+Answered (owner, 2026-12-22): what a clone is for.
 
-- A removal destroys a disk: the folder's database and what was installed.
-- A clone under a name is a new VM. It must get the mounts and hosts of
-  the launch's block and no other, and something has to remove it later.
-- What is it for in planify? If it is "try something and go back", a pair
-  of verbs for that (keep a copy of the launch's VM, put it back) says it
-  better than a free clone and a free removal, and is easier to bound.
+- One set-up of planify needs one VM. For another feature built on the
+  same machine, the first VM is cloned: the new environment is ready
+  faster, and it shares `node_modules`, Playwright's browsers and the
+  rest with the first as long as neither writes them (a clone's disk
+  shares blocks on macOS).
+- That is 2.1, "this folder's VM made from another VM": typed by the
+  owner in a terminal, once per checkout. No clone and no removal from a
+  session is asked for.
 
 #### 2.3 The clock and the services after a sleep
 

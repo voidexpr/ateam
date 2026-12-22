@@ -2,6 +2,7 @@ package lima
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -30,7 +31,9 @@ type fakeLima struct {
 	vmType string
 	// onCreate is given the template file of a create.
 	onCreate func(file string)
-	t        *testing.T
+	// fails makes a call fail, by its command line as calls has it.
+	fails func(line string) error
+	t     *testing.T
 }
 
 func newFakeLima(t *testing.T, vms map[string]string) (*Driver, *fakeLima) {
@@ -53,6 +56,11 @@ func (f *fakeLima) run(_ context.Context, home string, c limaCall) ([]byte, erro
 	}
 	if f.shell != nil && args[0] == "shell" {
 		return f.shell(args)
+	}
+	if f.fails != nil {
+		if err := f.fails(line); err != nil {
+			return nil, err
+		}
 	}
 	switch args[0] {
 	case "--version":
@@ -570,5 +578,58 @@ func TestStartHeldPorts(t *testing.T) {
 	}
 	if got := portRules(nil); got != "[]" {
 		t.Errorf("no port: %s", got)
+	}
+}
+
+// A stop that fails is tried again with --force: a VM whose start failed
+// may not take an orderly stop, and must not stay.
+func TestStopForcesWhenTheOrderlyStopFails(t *testing.T) {
+	lima, f := newFakeLima(t, map[string]string{"build": "Running"})
+	f.fails = func(line string) error {
+		if line == "stop build" {
+			return errors.New("the VM does not answer")
+		}
+		return nil
+	}
+	if err := lima.Stop(t.Context(), "build"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.called("stop"); len(got) != 2 || got[1] != "stop --force build" {
+		t.Errorf("calls: %v", got)
+	}
+	f.fails = func(string) error { return errors.New("no") }
+	if err := lima.Stop(t.Context(), "build"); err == nil {
+		t.Error("both stops failed and Stop returned no error")
+	}
+}
+
+// A failed start names a log of Lima's host process that is far larger
+// than a start writes.
+func TestFailedStartNamesAHugeLog(t *testing.T) {
+	lima, f := newFakeLima(t, map[string]string{"build": "Stopped"})
+	f.fails = func(line string) error {
+		if strings.HasPrefix(line, "start") {
+			return errors.New("timeout")
+		}
+		return nil
+	}
+	dir := filepath.Join(lima.Home, "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "ha.stderr.log")
+	if err := os.WriteFile(log, []byte("a start's own lines\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := lima.startUnder(t.Context(), "build", nil, nil, startTimeout)
+	if err == nil || strings.Contains(err.Error(), "loop") {
+		t.Errorf("a small log: %v", err)
+	}
+	if err := os.Truncate(log, bigLogBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	err = lima.startUnder(t.Context(), "build", nil, nil, startTimeout)
+	if err == nil || !strings.Contains(err.Error(), "writing in a loop") || !strings.Contains(err.Error(), log) {
+		t.Errorf("a huge log: %v", err)
 	}
 }
