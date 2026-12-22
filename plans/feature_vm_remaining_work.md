@@ -692,6 +692,25 @@ Recommended: the attribute. `ateam profile show --full` then has to print
 the scripts, since the definition is no longer in one file. Last of this
 phase: the workaround holds.
 
+#### Run for real: 2.1, the port left to ateam, 2.2 (2026-12-22)
+
+`make test-vm` on macOS, at a2efc30, in its own ateam home with the image
+kept from before: 63 checks pass, none fails (steps 1 to 12, 3b and 3c
+included).
+
+- Step 8b: `ateam-vm-ls` and `ateam-vm-stop` from a session under
+  ateam-fence; the restart with `ateam-vm-up`; a name given to
+  `ateam-vm-ls` is refused.
+- Step 12: a source that runs is refused and left running; the second
+  folder's VM is made from the first one's, with its disk, this folder
+  mounted and not the source's; its port `"0:8000"` was 22686 and
+  answered; the launch after it got `ATEAM_VM_PORT_8000`, restarted
+  nothing and said nothing of another image.
+- The logs of Lima's host processes, looked at 45 seconds in and at the
+  end: 45 KB at most.
+
+Not run: Linux.
+
 ### Phase 3: prove what is built
 
 - `make test-vm` gains: a block with `clone_image`, `ateam vm rebuild`,
