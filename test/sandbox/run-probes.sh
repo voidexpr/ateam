@@ -506,6 +506,11 @@ profile "probe/refusals" {
 EOF
         PROBE_PROFILE="$ROOT/refusals.hcl" launch "$backend" refusals --exclude "$ROOT/secret"
         judge $? refusals
+        # The same log, of a launch that reports what it allows.
+        if [ "$backend" = ateam-fence ]; then
+            PROBE_PROFILE="$ROOT/refusals.hcl" launch "$backend" report --report-allowed
+            judge $? report
+        fi
     fi
 
     # Terminal multiplexers named by the launch's environment: closed, their

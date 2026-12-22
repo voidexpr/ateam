@@ -480,6 +480,7 @@ ateam shell [flags]                          # $SHELL
 | `--outside-command "COMMAND @ WHERE"` | A command line the sandboxed command may have run outside its sandbox, typed as it is or through `ateam outside-command`: `"ASKED [=> COMMAND] @ WHERE"`. `WHERE` is a profile (a sandbox of its own: `"gh issue * @ tools/gh"`), `current` for the rules of this launch, with flags for a few more (`"gh issue * @ current --domain api.github.com"`), or `unsandboxed` (`"make test-sandbox @ unsandboxed"`); `*` last for any further arguments. Repeatable. See [OUTSIDE_COMMANDS.md](OUTSIDE_COMMANDS.md). |
 | `--command "CMD"` | `run` only: replaces the profile's saved command (split on spaces). |
 | `--no-clipboard` | `chat` only, macOS: keeps the clipboard closed, which a chat opens by default. |
+| `--report-allowed` | Debugging, macOS under ateam-fence. For this launch every system service (Mach), system value and kind of system information is open, whatever the profile lists, and macOS logs each one used: the way to find what a tool asks for when its refusal leaves no line in the log. Shown by `--dry-run` and warned at the launch; no profile can set it. Makes the system log noisy. See [ISOLATION.md](ISOLATION.md#finding-what-a-tool-asks-for---report-allowed). |
 | `--dry-run` | Print what the launch gets, by sections ([`ateam profile show`](#ateam-profile)), and the full command line. Run nothing. |
 | `--full` | With `--dry-run`: every rule in place of the sections. |
 

@@ -47,6 +47,10 @@ type launchFlags struct {
 	full bool
 	// noClipboard closes the clipboard of a chat (chat alone has it).
 	noClipboard bool
+	// reportAllowed is a debugging launch (run, shell, chat): see
+	// sandboxpolicy.Policy.ReportAllowed. A flag alone, never a profile's
+	// attribute: it cannot be left on.
+	reportAllowed bool
 	// backend replaces the profile's container with a sandbox backend, by
 	// its container name: `ateam profile export --backend`.
 	backend string
@@ -351,6 +355,9 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 		}
 		prof.Services = withoutClipboard(prof.Services)
 	}
+	if f.reportAllowed && (goruntime.GOOS != "darwin" || cc.Type != runtime.ContainerTypeFence) {
+		return nil, fmt.Errorf("--report-allowed has macOS log what an ateam-fence sandbox allows: this launch has none (--profile sandbox/ateam-fence/open, on macOS)")
+	}
 	plan := &launchPlan{cfg: cfg, mode: mode, prof: prof, current: current, agentCfg: ac, container: cc, grantDir: grantDir, ateamHome: homeDirFlag(), files: files}
 	// The project of the launch, nil without one: a Docker place of an
 	// outside command is built from it.
@@ -369,6 +376,10 @@ func planLaunch(f *launchFlags, mode launchMode, args []string) (*launchPlan, er
 	case runtime.ContainerTypeNono, runtime.ContainerTypeFence:
 		if err := plan.planSandbox(launchEnv, prof.Name, projectDir); err != nil {
 			return nil, err
+		}
+		if f.reportAllowed {
+			plan.policy.ReportAllowed = true
+			plan.policy.Warnings = append(plan.policy.Warnings, reportAllowedWarning)
 		}
 	case "inside":
 	case "", "none":
@@ -393,6 +404,10 @@ func resolveEnvTemplates(policy *sandboxpolicy.Policy, vars runner.TemplateVars)
 		policy.SetEnv[i].Value = runner.ResolveTemplateString(policy.SetEnv[i].Value, vars)
 	}
 }
+
+// reportAllowedWarning is said at a launch with --report-allowed: it is
+// wider than its profile.
+const reportAllowedWarning = "--report-allowed, a debugging launch: every system service (Mach), system value and kind of system information is open, whatever the profile lists, and macOS logs each one used"
 
 func withoutClipboard(services []string) []string {
 	return slices.DeleteFunc(slices.Clone(services), func(group string) bool { return group == "clipboard" })
@@ -839,6 +854,9 @@ func (p *launchPlan) describe(w io.Writer) {
 		}
 		if len(p.policy.SystemInfo) > 0 {
 			fmt.Fprintf(w, "mac_system_info %s\n", strings.Join(p.policy.SystemInfo, ", "))
+		}
+		if p.policy.ReportAllowed {
+			fmt.Fprintln(w, "report_allowed every system service, system value and kind of system information is open, and logged when used (--report-allowed)")
 		}
 	}
 	printRules(w, "read-only ", p.policy.ReadOnly)

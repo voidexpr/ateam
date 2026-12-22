@@ -110,7 +110,7 @@ $ sandbox-refusals
 - **One tag per ateam process.** The ateam that starts the launch makes it, resolves the entry and runs the broker; each sandbox is held by an `ateam fence-exec` it starts, which is given the tag. So the launch's command and the outside commands that have a sandbox of their own (`@ PROFILE`, `@ current`, under ateam-fence) show together, and all the runs of one unattended runner too.
 - **Exact, on purpose**: no `*`. The whole log holds what other programs write there.
 - **The predicate is ateam's.** `ateam _sandbox-refusals` takes `--tag` (letters, digits and `_`) and `--last` (a number, then `s`, `m`, `h` or `d`), and no predicate: whatever an entry gives it, it reads sandbox refusals and nothing else of the log.
-- **Not everything is logged.** Several refusals leave no line: XPC service lookups, `cfprefsd`, `runningboard`.
+- **Not everything is logged.** Several refusals leave no line: XPC service lookups, `cfprefsd`, `runningboard`. A launch with `--report-allowed` opens them all and has the system log what is used, as `PROCESS(PID) allow OPERATION TARGET` ([ISOLATION.md](ISOLATION.md#finding-what-a-tool-asks-for---report-allowed)).
 
 A longer window is an entry of your own: `"refusals-1h => ateam _sandbox-refusals --last 1h --tag '{{SANDBOX_REFUSAL_TAG}}' @ unsandboxed"`. The log's own lines, whole, are an entry that runs `log`: `"refusals-raw => log show --last 5m --style compact --predicate '{{SANDBOX_REFUSALS_PREDICATE}}' @ unsandboxed"`.
 

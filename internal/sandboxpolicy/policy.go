@@ -139,6 +139,12 @@ type Policy struct {
 	// ("vfs.disk-space", or "*"). nono gives them on its own. No effect on
 	// Linux.
 	SystemInfo []string
+	// ReportAllowed is a debugging launch under ateam-fence on macOS:
+	// every Mach service, system value and kind of system information is
+	// open, whatever Services, Sysctls and SystemInfo list, and the
+	// system logs each one used. It finds what a tool asks for where a
+	// refusal leaves no line in the log. Set by a launch's flag alone.
+	ReportAllowed bool
 	// Sockets lists the Unix sockets the command may connect to. Each is
 	// also a read: a backend needs the path visible. No other socket can
 	// be connected to on macOS; on Linux the fence backend has no rule on
