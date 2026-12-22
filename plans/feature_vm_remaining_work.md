@@ -344,6 +344,11 @@ Traced before building (2026-12-21, Lima 2.2.1: its source,
   twice in a row (two launches that disagreed on its mounts) failed the
   start check of transparent mode the second time ("names resolve to
   ''"), and was stopped. The test's profiles no longer disagree.
+  Seen a second time on 2026-12-22, in step 10's `ateam vm up --port`
+  (the VM's fourth stop and start of that step), in one `make test-vm`
+  of two. Still not looked into. A guess: the VM's resolver
+  (systemd-resolved) still holds 127.0.0.1 as failed from the moment
+  transparent mode's service was restarted with the new proxy port.
 
 Decisions taken, to look at:
 
@@ -620,6 +625,10 @@ SOCKS alike.
   image kept from before: no image was rebuilt, and none has to be, since
   the script is put in the VM at each start. Not run: a from-scratch image
   build (nothing the build uses changed), a real Chromium, Linux.
+  A second run, on the tree as committed (the first ran before the
+  warning for a VM with no relay was added): 74 pass, 1 fails, in step
+  10, on the start check of transparent mode ("names resolve to ''"):
+  the fault 1.1 already notes, not the relay's check.
 - Found: `limactl shell` runs each command in a login shell (`$SHELL -l`),
   and Lima ends the user's sessions at boot when `/etc/environment`
   changed, never after. So a change of `/etc/environment` by ateam alone
