@@ -405,4 +405,16 @@ func TestLaunchWithAPortLeftToAteam(t *testing.T) {
 	if !strings.Contains(v.portsSkill(), "`$ATEAM_VM_PORT_3000` is "+strconv.Itoa(want[0].Host)) {
 		t.Errorf("the skill: %s", v.portsSkill())
 	}
+	// The command reaches its own VM's ports with no line in domains,
+	// and the launch says so.
+	for _, p := range want {
+		if !slices.Contains(plan.policy.HostPorts, p.Host) {
+			t.Errorf("port %d of this machine is not open to the command: %v", p.Host, plan.policy.HostPorts)
+		}
+	}
+	if !slices.ContainsFunc(plan.policy.Warnings, func(w string) bool {
+		return strings.Contains(w, "localhost:"+strconv.Itoa(want[0].Host)) && strings.Contains(w, "localhost:8080") && strings.Contains(w, v.name)
+	}) {
+		t.Errorf("no warning for the VM's ports: %v", plan.policy.Warnings)
+	}
 }

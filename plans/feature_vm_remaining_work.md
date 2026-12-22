@@ -506,6 +506,46 @@ the guest's fstab says `rw`, the mount is `ro`.
 `~/.docker/cli-plugins`), and with `dev` the `dev` list (nono). macOS with
 Homebrew; on Linux it prints the list.
 
+#### 1.5 A browser in a VM cannot use the proxy as it is handed over
+
+planify's report (2026-12-22):
+`~/projects/planify/plans/ateam_vm_proxy_identity.md`. Measured there.
+
+- The VM's proxy variables carry a user and a password. Chromium takes
+  the host and port from them and drops the password; the proxy answers
+  407; a headless Chromium then loses mouse input, with no error and
+  nothing in the blocked log. `curl`, `npm`, `apt` and containers are not
+  affected.
+- planify's way today: `--no-proxy-server`, so transparent mode carries
+  the browser's traffic to the same proxy and the same list.
+
+Answers to its questions:
+
+1. Yes: the password is there so that only the VM uses the VM's list. The
+   proxy listens on this machine's loopback, where another process (a
+   sandbox with localhost open) could connect.
+2. What needs the explicit proxy, which transparent mode cannot carry:
+   what is not HTTP or TLS (ssh by `CONNECT HOST:22`, a database through
+   SOCKS), a listed address by number, more than 34 ports, a VM whose image
+   lacks `dnsmasq`, `socat` and `nft` (a `clone_image`), and the image's
+   own build.
+3. Neither A nor B as written. Not decided; proposed: **the variables
+   name a proxy inside the VM, with no password.** A listener on the VM's
+   own loopback that hands each request to the real proxy and adds the
+   password, as transparent mode's `socat` listeners already do for a
+   connection (`internal/vmproxy/guest/transparent.sh`). Only the VM
+   reaches its own loopback, so nothing is weakened; a browser works with
+   the variables as they are; ssh and SOCKS keep an explicit proxy.
+   - To check: that a plain relay is enough for HTTP proxy requests and
+     for SOCKS (the password is in a header for one, in the handshake for
+     the other); what a container sees (its loopback is not the VM's).
+   - Until then, C: a line in the skill (`--no-proxy-server`, or the
+     tool's own proxy option with the credentials).
+4. A browser in a sandbox on the Mac: not designed. A browser takes a
+   proxy by host and port only, and a port of this machine's loopback is
+   open to every sandbox that has localhost. To take up with the
+   Playwright capability.
+
 ### Phase 2: day-to-day use
 
 #### 2.1 This folder's VM made from another VM

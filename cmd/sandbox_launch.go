@@ -622,12 +622,13 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 		return nil, err
 	}
 	connect, env, extra := machine.grant(connect, env, prof.Extra)
+	domains, vmPorts := machine.reachPorts(prof.Domains)
 	policy, err := sandboxpolicy.Build(sandboxpolicy.Input{
 		Name: prof.Name, Home: home, WorkDir: grantDir, Backend: cfg.Containers[prof.Container].Type,
 		Filters: cfg.FilterSource(), Profiles: prof.FilterUses, Extra: extra,
 		Agent: prof.FilterAgent, AddAgent: prof.FilterAgentAdded, AgentDir: prof.AgentConfigDir,
 		MaxPaths: prof.WildcardMaxPaths, MaxEntries: prof.WildcardMaxEntries,
-		Domains: prof.Domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services, Sysctls: prof.Sysctls, SystemInfo: prof.SystemInfo,
+		Domains: domains, Deny: prof.DenyDomains, Listen: prof.Listen, Services: prof.Services, Sysctls: prof.Sysctls, SystemInfo: prof.SystemInfo,
 		OpenAteam: prof.AteamFiles == "open",
 		AteamHome: ateamHome, ProjectDir: projectDir, ProfileFiles: launchProfileFiles(files),
 		Sockets: outside.sockets(), SocketWhy: "the command broker of this launch", Connect: connect, Env: env,
@@ -635,6 +636,9 @@ func buildSandboxPolicy(cfg *runtime.Config, prof *runtime.ProfileConfig, grantD
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(vmPorts) > 0 {
+		policy.Warnings = append(policy.Warnings, fmt.Sprintf("the command reaches %s of this machine: the ports its VM %s publishes here, opened for it without a line in `domains`, since a port ateam chooses differs from one folder to the next", strings.Join(vmPorts, ", "), machine.name))
 	}
 	if drift := policy.Drift(installedBackend(policy.Backend), cfg.FilterSource(), goruntime.GOOS); drift != "" {
 		policy.Warnings = append(policy.Warnings, drift)

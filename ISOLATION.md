@@ -486,7 +486,7 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm)) sees **nothing of this machi
 **A port of a VM is published on this machine only when the configuration lists it** (`ports` in a `vm` block or a profile's block: [CONFIG.md → Ports of a VM](CONFIG.md#ports-of-a-vm)). Without `ports`, nothing that listens in a VM is reachable from here. A listed port is a local service like any other, and the first thing ateam starts that is one:
 
 - It listens on `127.0.0.1` of this machine. Any process of yours reaches it, with no login of ateam's in front: the server's own is the only one.
-- A sandboxed launch reaches it as it reaches any local port: under ateam-fence with `localhost:PORT` in its `domains`, under nono with any host in its `domains`. So two sandboxes that both list the port can talk through the server behind it.
+- A sandboxed launch reaches it as it reaches any local port: under ateam-fence with `localhost:PORT` in its `domains`, under nono with any host in its `domains`. The launch whose own VM publishes the port reaches it without listing it, and says so. So two sandboxes that both reach the port can talk through the server behind it.
 - Another VM does not reach it: a VM has no way to this machine's localhost.
 - What is behind it is root's in the VM: a session that has the VM decides what answers on the port.
 

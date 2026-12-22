@@ -341,6 +341,23 @@ func (v *launchVM) grant(connect []sandboxpolicy.SocketEntry, env []sandboxpolic
 	return connect, env, extra
 }
 
+// reachPorts adds to a launch's hosts the ports of this machine its VM is
+// published on, and returns those it added: a command reaches the
+// servers of its own VM without its profile naming a number.
+func (v *launchVM) reachPorts(domains []string) ([]string, []string) {
+	if v == nil {
+		return domains, nil
+	}
+	var added []string
+	for _, p := range v.ports {
+		entry := fmt.Sprintf("localhost:%d", p.Host)
+		if !slices.Contains(domains, entry) && !slices.Contains(added, entry) {
+			added = append(added, entry)
+		}
+	}
+	return slices.Concat(domains, added), added
+}
+
 // logFile is the log of the VM's proxy, and logSize how long it is now:
 // what a launch reads after its command to say what the VM was refused.
 func (v *launchVM) logFile() string {
@@ -597,7 +614,7 @@ func (v *launchVM) portsSkill() string {
 	for _, p := range v.ports {
 		fmt.Fprintf(&b, "- `localhost:%d` on this machine reaches port %d of the VM (`$%s%d` is %d).\n", p.Host, p.Guest, vmPortEnv, p.Guest, p.Host)
 	}
-	b.WriteString("\nA server in the VM that listens on one of these ports is reachable there\na few seconds after it starts listening. No other port of the VM is.\nFrom this session `localhost:PORT` answers only when the profile's\n`domains` list it: tell the user when it is refused.\n")
+	b.WriteString("\nA server in the VM that listens on one of these ports is reachable there\na few seconds after it starts listening. No other port of the VM is.\nThis session reaches them too, at `localhost:PORT` with the port of this\nmachine.\n")
 	return b.String()
 }
 

@@ -36,7 +36,7 @@
 #  10. ports: a listed port of the VM answers on this machine's
 #      127.0.0.1, for a server on 127.0.0.1 and for one on 0.0.0.0, under
 #      another number too; a port that is not listed does not; a session
-#      reaches one only with localhost:PORT in its domains; a changed
+#      reaches the ports of its own VM, another one does not; a changed
 #      list is applied; a port of this machine that is taken stops the
 #      start; a clone publishes none; `ateam vm up --port`
 #  11. a clone of a VM that had a folder read-only writes in it when its
@@ -254,11 +254,11 @@ if [ -z "$(from_here 47813)" ]; then pass "a port that is not listed does not an
 if [ -z "$(from_here 8000)" ]; then pass "a port listed under another number does not answer under its own"; else fail "8000 answers on this machine"; fi
 grep -e 'orwarding TCP' "$LIMA_HOME/$VM/ha.stderr.log" | tail -6 | sed 's/.*"msg":"\([^"]*\)".*/      Lima: \1/'
 # shellcheck disable=SC2086
-out=$("$ATEAM" run $WITH ./vmports.hcl --domain localhost:47811 -- curl -s -m 5 http://localhost:47811/id 2>&1)
-case "$out" in *"guest port 47811"*) pass "a session reaches the port with localhost:47811 in its domains" ;; *) fail "a session with localhost:47811 in its domains" "$out" ;; esac
-# shellcheck disable=SC2086
 out=$("$ATEAM" run $WITH ./vmports.hcl -- curl -s -m 5 http://localhost:47811/id 2>&1)
-case "$out" in *"guest port 47811"*) fail "a session with no localhost in its domains reached the port" "$out" ;; *) pass "a session without it does not" ;; esac
+case "$out" in *"guest port 47811"*) pass "a session reaches the ports of its own VM, with no line in its domains" ;; *) fail "a session and the port of its own VM" "$out" ;; esac
+case "$out" in *"the ports its VM"*) pass "and the launch says so" ;; *) fail "no line about the VM's ports at the launch" "$out" ;; esac
+out=$("$ATEAM" run --profile sandbox/ateam-fence/project --domain example.com -- curl -s -m 5 http://localhost:47811/id 2>&1)
+case "$out" in *"guest port 47811"*) fail "a session without the VM reached its port" "$out" ;; *) pass "a session of the folder without the VM does not" ;; esac
 
 # shellcheck disable=SC2086
 out=$("$ATEAM" run $WITH ./vmports2.hcl -- true 2>&1)

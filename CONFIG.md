@@ -777,7 +777,7 @@ vm "app" {
 - In the VM, a server that listens on `127.0.0.1` or on every address (`0.0.0.0`) is reached alike. It answers on this machine a few seconds after it starts listening.
 - A port of this machine is a number from 1024 to 65535 (or `0`, left to ateam, below), and comes once in a VM's list; so does a port of the VM, from 1. For a server on a port under 1024 in the VM: `"8080:80"`.
 - With no `ports`, nothing of a VM is reachable from this machine, as before.
-- **Who reaches a published port: any process of yours on this machine.** Nothing of ateam's stands in front of it: the server's own login is the only one. A sandboxed launch reaches it like any port of this machine: under ateam-fence only with `localhost:PORT` in its `domains`, under nono with any host in its `domains` (nono opens all of localhost then). Another VM never does.
+- **Who reaches a published port: any process of yours on this machine.** Nothing of ateam's stands in front of it: the server's own login is the only one. A sandboxed launch reaches it like any port of this machine: under ateam-fence only with `localhost:PORT` in its `domains`, under nono with any host in its `domains` (nono opens all of localhost then). The launch whose own VM publishes the port reaches it with no such line: ateam opens it, and says so at the launch. Another VM never does.
 - A port of this machine that something already listens on: the start fails and names it, and the VM is not started.
 - Ports are set when a VM starts. A launch that finds its VM running with another list stops it and starts it again, and is refused while another launch uses the VM, as for `mounts`.
 - Checked at each start of a VM with ports: a port of the VM that is not listed does not answer on this machine. The check takes about 6 seconds.
@@ -787,7 +787,7 @@ vm "app" {
   - The number is shown by `ateam vm ls`, on the `vm` line of a launch and of `--dry-run`, and in the `ateam-vm` skill file.
   - A launch gets every published port in a variable, `ATEAM_VM_PORT_<GUEST_PORT>`: `ATEAM_VM_PORT_3000=27412`.
   - The number is not looked for among the free ones: when something already listens on it, the start is refused and names it, as for a number you wrote. Write one then (`"8080:3000"`).
-  - A sandboxed session reaches it only with `localhost:NUMBER` in its `domains`, like any published port, and a profile shared by two checkouts cannot write that number. From such a session, reach the server in the VM: `ateam-vm-exec curl -s http://localhost:3000/`.
+  - The session whose VM publishes it reaches it at `localhost:$ATEAM_VM_PORT_3000` with no line in its `domains`: a profile shared by two checkouts could not write a number that differs. The launch names the ports it opened that way.
 - Two checkouts of one project that list the same number for this machine cannot both run: the second start is refused, with the port named. Leave the number to ateam (`"0:3000"`), or give each checkout its own.
 - By hand: `ateam vm up NAME --port PORT[:GUEST_PORT]`. `ateam vm ls` shows the ports of each VM.
 
