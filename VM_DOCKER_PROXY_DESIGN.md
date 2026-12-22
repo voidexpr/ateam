@@ -4,7 +4,8 @@ The reference design of ateam's network proxies: how they work today,
 what each piece protects against, the direction decided with the owner,
 and the future work. Started 2026-12-10, after the VM work was built.
 **What runs today is in section 13** (one proxy for the sandbox and for
-VMs, HTTP and SOCKS on one port), with sections 11 and 12 for how it
+VMs, HTTP and SOCKS on one port) and section 14 (what a tool in a VM is
+told: a relay with no password), with sections 11 and 12 for how it
 came to be. Section 2 is the first state, with two proxies, kept for the
 reasons. What is left to build: section 10 (ssh).
 
@@ -56,7 +57,7 @@ Who is told, and how:
 
 | Who | How | Where the URL is |
 |---|---|---|
-| Programs in the VM | the VM's environment (Lima's config, `/etc/environment`) | in the VM |
+| Programs in the VM | the VM's environment (Lima's config, `/etc/environment`). Since section 14: the relay's address, with no password | in the VM |
 | The Docker daemon (pulls) | a systemd drop-in ateam writes at each start | in the VM |
 | Programs in containers and build steps (`apt-get`, `go mod download`, `npm`) | Docker's only built-in way: `proxies` in the **client's** `config.json`; the `docker` command then puts the variables in each container | on the host: `~/.ateam/state/vm/NAME/docker/config.json`, which the launch's sandbox reads (`DOCKER_CONFIG`) |
 
@@ -489,4 +490,52 @@ command (fence's, then ateam's) is one now.
 - **A VM** is told `ALL_PROXY` beside `HTTP_PROXY`, the same port.
 - **Not built:** ssh through the proxy (section 10). ssh does not read
   `ALL_PROXY`, and `nc -X 5` has no SOCKS password: it needs a small
-  command of ateam's as its `ProxyCommand`.
+  command of ateam's as its `ProxyCommand`. In a VM the relay of section
+  14 asks no password: `ProxyCommand nc -X 5 -x 127.0.0.1:61078 %h %p`
+  is enough there (not run for real).
+
+## 14. In a VM, a tool is told a relay that asks no password (built 2026-12-22)
+
+The problem (planify's report, `plans/feature_vm_remaining_work.md` 1.5):
+the VM's variables were `http://ateam:PASSWORD@192.168.5.2:PORT`. A
+browser takes the host and the port and drops the rest, the proxy
+answers 407, and a headless Chromium then loses its mouse input with no
+error. Every project would have had to find a flag per tool.
+
+- **The variables name a relay**: `HTTP_PROXY`, `HTTPS_PROXY` =
+  `http://127.0.0.1:61078`, `ALL_PROXY` = `socks5h://127.0.0.1:61078`. No
+  user, no password.
+- **In the VM**: one more `socat` listener of transparent mode's service
+  (`internal/vmproxy/guest/transparent.sh`), on `127.0.0.1:61078`. Each
+  connection becomes a `CONNECT relay.devvm.proxy:61078` to the VM's
+  proxy, with the VM's password from the same file transparent mode
+  uses. It reads nothing of what the tool sends.
+- **In the proxy** (`internal/vmproxy/proxy/relay.go`): what follows
+  that `CONNECT` is served as a proxy connection whose password was
+  checked: absolute-form HTTP, `CONNECT`, SOCKS5 with no authentication.
+  Same rules, limits and log as the proxy's own port. The reserved name
+  is not taken without the password, nor inside a relayed connection.
+- **Who writes the variables**: Lima's config keeps the URL with the
+  password, and Lima writes it to `/etc/environment` at each boot: the
+  image's build and the boot need a proxy before any relay runs. At each
+  start, once the relay runs, ateam puts the relay's URLs in their place
+  in `/etc/environment` and writes `/etc/profile.d/ateam-proxy.sh` for
+  login shells (Lima's shell runs every command in one, over an ssh
+  session opened before the change). The profile script does nothing
+  until `/run/ateam/relay` exists, which ateam writes at each start.
+- **What still holds the password**: Lima's config, the files of
+  transparent mode and of the relay, Docker's daemon in the VM. A VM
+  whose image has no `socat` has no relay and keeps the old variables.
+- **What the password protects is unchanged.** The proxy's port on this
+  machine asks it of every connection. The relay is on the VM's
+  loopback: no container on a bridge and nothing on this machine reaches
+  it, and 61078 is refused in `ports`. Inside the VM the password was
+  readable before and still is: the change is that a tool need not
+  carry it.
+- **A start checks it**: through the relay, with no password, a host on
+  no list gets the proxy's 403.
+- **Not covered**: a sandboxed command on this machine. Its variables
+  hold its proxy's password (section 13), so a browser started in a
+  sandbox has the same fault. A relay there needs an endpoint only that
+  sandbox reaches, which a port of this machine's loopback is not
+  (`plans/feature_vm_remaining_work.md` 1.5, "Later").
