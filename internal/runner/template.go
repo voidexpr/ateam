@@ -92,7 +92,6 @@ func (v TemplateVars) Replacer() *strings.Replacer {
 		"{{container.type}}", v.ContainerType, "{{CONTAINER_TYPE}}", v.ContainerType,
 		"{{container.name}}", v.ContainerName, "{{CONTAINER_NAME}}", v.ContainerName,
 		"{{SANDBOX_REFUSAL_TAG}}", v.SandboxRefusalTag,
-		"{{SANDBOX_REFUSALS_PREDICATE}}", v.SandboxRefusalsPredicate(),
 		// ateam.* — ateam's own embedded docs.
 		"{{ateam.own_readme}}", defaults.SelfDocs["README"], "{{ATEAM_OWN_README}}", defaults.SelfDocs["README"],
 		"{{ateam.own_commands}}", defaults.SelfDocs["COMMANDS"], "{{ATEAM_OWN_COMMANDS}}", defaults.SelfDocs["COMMANDS"],
@@ -101,18 +100,6 @@ func (v TemplateVars) Replacer() *strings.Replacer {
 		"{{ateam.own_roles}}", defaults.SelfDocs["ROLES"], "{{ATEAM_OWN_ROLES}}", defaults.SelfDocs["ROLES"],
 		"{{ateam.auto_roles_marker}}", promptdata.AutoRolesMarker, "{{AUTO_ROLES_MARKER}}", promptdata.AutoRolesMarker,
 	)
-}
-
-// SandboxRefusalsPredicate selects, in macOS's unified log, the sandbox
-// refusals of this process's launches when the backend tags them, and
-// every sandbox refusal of the machine when it does not. It never
-// compares with an empty tag.
-func (v TemplateVars) SandboxRefusalsPredicate() string {
-	const anySandbox = `sender == "Sandbox"`
-	if v.SandboxRefusalTag == "" {
-		return anySandbox
-	}
-	return anySandbox + ` AND eventMessage ENDSWITH "` + v.SandboxRefusalTag + `"`
 }
 
 // ResolveTemplateArgs replaces {{VAR}} placeholders in each arg string.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -667,7 +668,7 @@ func withVMCommands(list broker.List, v *launchVM) (broker.List, error) {
 		Where: broker.Unsandboxed, Source: v.source(),
 	}, broker.Entry{
 		Text:  vmStopCommand + " => ateam vm stop " + v.name + " @ " + broker.Unsandboxed,
-		Asked: []string{vmStopCommand}, Run: []string{self, "vm", "stop", v.name},
+		Asked: []string{vmStopCommand}, Run: []string{self, "vm", "stop", "--launch", strconv.Itoa(os.Getpid()), v.name},
 		Where: broker.Unsandboxed, Source: v.source(),
 	}, broker.Entry{
 		Text:  vmLsCommand + " => ateam vm ls " + v.name + " @ " + broker.Unsandboxed,

@@ -63,7 +63,7 @@ ASKED [=> RUN] @ WHERE
   - `@ current`: in a sandbox of its own, with the rules of this launch. See [The profile of the launch, and a little more](#the-profile-of-the-launch-and-a-little-more).
   - `@ unsandboxed`: with no sandbox.
 - **Word for word.** `"make test-sandbox @ unsandboxed"` allows exactly that: no other target, no extra argument.
-- **`{{VAR}}` resolves** as in the other lines of a profile (CONFIG.md, Template Variables): `"make -C {{PROJECT_FULL_PATH}} test @ unsandboxed"`. An unattended runner resolves its list when it starts, before a run has a role or an exec id. `{{SANDBOX_REFUSAL_TAG}}` and `{{SANDBOX_REFUSALS_PREDICATE}}` are for an entry that reads macOS's log of sandbox refusals: those of this launch under ateam-fence, every sandbox's under nono (see [Sandbox refusals](#sandbox-refusals)).
+- **`{{VAR}}` resolves** as in the other lines of a profile (CONFIG.md, Template Variables): `"make -C {{PROJECT_FULL_PATH}} test @ unsandboxed"`. An unattended runner resolves its list when it starts, before a run has a role or an exec id. `{{SANDBOX_REFUSAL_TAG}}` is for an entry that reads macOS's log of sandbox refusals: those of this launch under ateam-fence, every sandbox's under nono (see [Sandbox refusals](#sandbox-refusals)).
 - **`*` as the last word: any further arguments.** `"gh issue * @ tools/gh"` allows `gh issue`, `gh issue list`, `gh issue view 12`. With `@ unsandboxed` it gives the session all of that program with your access, and ateam prints a warning for it at the launch. An unquoted `*` anywhere else is an error.
 - **Quotes group words.** `'...'` keeps every character, `"..."` every one but `\"` and `\\`, and `\` keeps the next character: `"refusals => log show --predicate 'sender == \"Sandbox\"' @ unsandboxed"` runs `log` with `sender == "Sandbox"` as one argument. A quoted `@`, `=>` or `*` is a plain word: `"echo '*' @ unsandboxed"` allows `echo *` and nothing more.
 - **No shell.** The words are run as they are: no variable, no glob, no pipe, also in the arguments a `*` lets through. An entry that needs a shell names it.
@@ -112,7 +112,7 @@ $ sandbox-refusals
 - **The predicate is ateam's.** `ateam _sandbox-refusals` takes `--tag` (letters, digits and `_`) and `--last` (a number, then `s`, `m`, `h` or `d`), and no predicate: whatever an entry gives it, it reads sandbox refusals and nothing else of the log.
 - **Not everything is logged.** Several refusals leave no line: XPC service lookups, `cfprefsd`, `runningboard`. A launch with `--report-allowed` opens them all and has the system log what is used, as `PROCESS(PID) allow OPERATION TARGET` ([ISOLATION.md](ISOLATION.md#finding-what-a-tool-asks-for---report-allowed)).
 
-A longer window is an entry of your own: `"refusals-1h => ateam _sandbox-refusals --last 1h --tag '{{SANDBOX_REFUSAL_TAG}}' @ unsandboxed"`. The log's own lines, whole, are an entry that runs `log`: `"refusals-raw => log show --last 5m --style compact --predicate '{{SANDBOX_REFUSALS_PREDICATE}}' @ unsandboxed"`.
+A longer window is an entry of your own: `"refusals-1h => ateam _sandbox-refusals --last 1h --tag '{{SANDBOX_REFUSAL_TAG}}' @ unsandboxed"`.
 
 ## `ps` on macOS
 

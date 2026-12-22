@@ -37,7 +37,6 @@ var knownRunnerTemplates = map[string]struct{}{
 	"CONTAINER_TYPE":                   {},
 	"CONTAINER_NAME":                   {},
 	"SANDBOX_REFUSAL_TAG":              {},
-	"SANDBOX_REFUSALS_PREDICATE":       {},
 	"OUTPUT_DIR":                       {},
 	"OUTPUT_FILE":                      {},
 	"PROMPT_FILE":                      {},

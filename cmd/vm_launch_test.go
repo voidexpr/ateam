@@ -120,9 +120,14 @@ func TestLaunchWithAVM(t *testing.T) {
 		t.Errorf("the command that starts the VM again: %+v", entry)
 	}
 	// The ones that stop and describe it: the launch's VM, and no argument.
-	for asked, verb := range map[string]string{vmStopCommand: "stop", vmLsCommand: "ls"} {
+	// The stop names this launch, which is not one of the others that
+	// lose the VM.
+	for asked, run := range map[string][]string{
+		vmStopCommand: {"vm", "stop", "--launch", strconv.Itoa(os.Getpid()), v.name},
+		vmLsCommand:   {"vm", "ls", v.name},
+	} {
 		entry, ok := plan.outside.Match([]string{asked})
-		if !ok || entry.Where != broker.Unsandboxed || entry.Open || !slices.Equal(entry.Run[1:], []string{"vm", verb, v.name}) {
+		if !ok || entry.Where != broker.Unsandboxed || entry.Open || !slices.Equal(entry.Run[1:], run) {
 			t.Errorf("%s: %+v", asked, entry)
 		}
 		if _, ok := plan.outside.Match([]string{asked, "other-ffffff-docker"}); ok {

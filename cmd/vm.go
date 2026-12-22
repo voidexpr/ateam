@@ -764,9 +764,20 @@ var vmStopCmd = &cobra.Command{
 	Short: "Stop VMs: this folder's, or the one named (their disks are kept)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return eachVMTarget(cmd, args, "stopping", func(m *vm.Machines, name string) error { return m.Stop(cmd.Context(), name) })
+		return eachVMTarget(cmd, args, "stopping", func(m *vm.Machines, name string) error {
+			// Stopped all the same: a VM that misbehaves or idles must
+			// stay easy to stop, and a launch starts it again.
+			if n := m.OtherUsers(name, vmStopLaunch); n > 0 {
+				fmt.Fprintf(os.Stderr, "ateam: warning: %d other launch(es) use the VM %s and lose it now, with what runs in it (ateam-vm-up from their session, or ateam vm up %s, starts it again)\n", n, name, name)
+			}
+			return m.Stop(cmd.Context(), name)
+		})
 	},
 }
+
+// vmStopLaunch is the process of the launch that asks for the stop
+// (ateam-vm-stop), which is not one of the others that use the VM.
+var vmStopLaunch int
 
 var vmRmCmd = &cobra.Command{
 	Use:   "rm [NAME] [--all]",
@@ -974,6 +985,8 @@ func init() {
 	vmLogCmd.Flags().BoolVar(&vmLogBlocked, "blocked", false, "only what was blocked")
 	vmLogCmd.Flags().BoolVar(&vmLogJSON, "json", false, "the log's own JSON lines")
 	vmUpCmd.Flags().StringVar(&vmUpImage, "image", "", "the vm block (ateam.hcl) whose image is cloned when NAME does not exist; built when missing")
+	vmStopCmd.Flags().IntVar(&vmStopLaunch, "launch", 0, "the process of the launch that asks (ateam-vm-stop)")
+	_ = vmStopCmd.Flags().MarkHidden("launch")
 	vmUpCmd.Flags().StringVar(&vmUpFrom, "from", "", "the stopped VM to clone when NAME does not exist, by its own name; with a vm block as NAME, this folder's VM of that block is made from it")
 	vmUpCmd.Flags().StringArrayVar(&vmUpProfile, "profile", nil, "with a vm block as NAME and --from: the profile a launch here uses, for what it adds to the block's mounts, hosts and ports (repeatable)")
 	vmUpCmd.Flags().StringArrayVar(&vmUpMounts, "mount", nil, "folder of this machine a new clone sees, at the same path; :w for writable (repeatable)")

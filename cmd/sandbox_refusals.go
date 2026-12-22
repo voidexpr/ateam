@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ateam/internal/runner"
 	"github.com/ateam/internal/runtime"
 	"github.com/spf13/cobra"
 )
@@ -84,7 +83,13 @@ func sandboxRefusalsLog(tag, last string) ([]string, error) {
 	if !refusalLastForm.MatchString(last) {
 		return nil, fmt.Errorf("--last %q: a number, then s, m, h or d (5m)", last)
 	}
-	predicate := runner.TemplateVars{SandboxRefusalTag: tag}.SandboxRefusalsPredicate()
+	// The refusals of this process's launches when the backend tags
+	// them, every sandbox refusal of the machine when it does not: never
+	// a comparison with an empty tag.
+	predicate := `sender == "Sandbox"`
+	if tag != "" {
+		predicate += ` AND eventMessage ENDSWITH "` + tag + `"`
+	}
 	return []string{"/usr/bin/log", "show", "--last", last, "--style", "compact", "--predicate", predicate}, nil
 }
 

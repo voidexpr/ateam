@@ -203,20 +203,6 @@ func TestResolveTemplateStringDottedAndLegacyForms(t *testing.T) {
 	}
 }
 
-// The predicate of the sandbox refusals filters on the launch's tag where
-// there is one, and never compares with an empty tag: `ENDSWITH ""` has no
-// defined meaning in a log predicate.
-func TestSandboxRefusalsPredicate(t *testing.T) {
-	const entry = "log show --predicate '{{SANDBOX_REFUSALS_PREDICATE}}' # {{SANDBOX_REFUSAL_TAG}}"
-	if got, want := ResolveTemplateString(entry, TemplateVars{SandboxRefusalTag: "_0123abcde_SBX"}),
-		`log show --predicate 'sender == "Sandbox" AND eventMessage ENDSWITH "_0123abcde_SBX"' # _0123abcde_SBX`; got != want {
-		t.Errorf("with a tag:\n got %s\nwant %s", got, want)
-	}
-	if got, want := ResolveTemplateString(entry, TemplateVars{}), `log show --predicate 'sender == "Sandbox"' # `; got != want {
-		t.Errorf("without a tag:\n got %s\nwant %s", got, want)
-	}
-}
-
 // --- ResolveTemplateMap ---
 
 func TestResolveTemplateMap(t *testing.T) {

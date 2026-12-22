@@ -685,6 +685,11 @@ Answered (owner, 2026-12-22): what a clone is for.
   owner in a terminal, once per checkout. No clone and no removal from a
   session is asked for.
 
+Decided (owner, 2026-12-22): `ateam-vm-stop`, and `ateam vm stop`, stop a
+VM that other launches use, with a warning that counts them. Refusing
+would make a VM that misbehaves or idles harder to stop, and a start is
+one command. Built: the session's own launch is not counted (`--launch`).
+
 #### 2.3 The clock and the services after a sleep
 
 - Seen 2026-12-21: the Mac idled during a long test, the VM froze, and on

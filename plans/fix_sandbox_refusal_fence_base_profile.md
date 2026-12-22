@@ -415,3 +415,15 @@ read and write rules, the PTY rules.
    SANDBOX_DIFFERENCES.md.
 4. Before the push: build ateam with a scratch `-modfile` whose replace
    points at the fork's folder; `go.mod` stays as it is.
+
+## Decided on 2026-12-22 (owner)
+
+- `--report-allowed` opens Mach lookups, sysctl reads and system
+  information for its launch, with a warning: accepted. The name stays.
+- `ateam` as the program of an `@ unsandboxed` entry is the ateam that
+  started the launch: accepted.
+- `{{SANDBOX_REFUSALS_PREDICATE}}` is removed: nothing built in used it.
+  `{{SANDBOX_REFUSAL_TAG}}` stays.
+- Checked for real (`make test-sandbox`, fence c162059): an allowed
+  operation's line carries the tag (8 of 8, `cfprefsd` among them), so
+  `sandbox-refusals` shows them under `--report-allowed`.
