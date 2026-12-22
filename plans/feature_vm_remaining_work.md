@@ -677,6 +677,40 @@ ateam), a folder's VM from another VM, `ateam-vm-stop` and `ateam-vm-ls`,
 the writable clone, the relay with no password. planify tries them next;
 what it finds is written here.
 
+planify's check (2026-12-22, second pass, a rebuilt VM; its file
+`ateam_vm_feature_requests.md`):
+
+- Works for real: the relay with a real Chromium and Playwright
+  (`--no-proxy-server` removed, mouse input kept, its fast suite green in
+  the VM); the folder writable after a restart; `ports = ["0:18080"]`
+  (`ATEAM_VM_PORT_18080`, reached from the session, the same number after
+  a restart); `ateam-vm-ls`, `ateam-vm-stop`, `ateam-vm-up`; systemd units
+  back after a restart; file watching with `mountInotify: true` in the
+  template.
+- Not checked there: `capability/docker-project` (that checkout uses no
+  Docker now), `ateam vm up BLOCK --from VM` (no second checkout yet).
+
+Follow-ups from it:
+
+1. **`ateam-vm-up` prints `DOCKER_HOST` and `DOCKER_CONFIG` for a VM whose
+   block has no `export_docker_socket`.** A defect of ateam's, small.
+2. **With `mountInotify`, a burst of new files written from the VM to the
+   mount fails now and then** (`vite build`: `EACCES` one build in three;
+   a fresh folder owned by root for a moment). Measured by planify: gone
+   with Lima's guest agent stopped, gone with the output on the VM's own
+   disk. So it is Lima's guest agent acting on the mount for the file
+   events. Not ateam's code. To do: a line in CONFIG.md and the skill (build
+   output on the VM's disk, as planify does with a bind mount), and a look
+   at Lima's source for what the agent does there.
+3. **A variable added to the VM's `/etc/environment` did not reach
+   `ateam-vm-exec`**, though a login as the user had it. Not understood.
+   Related: commands go through one ssh session opened at boot, and since
+   the relay ateam writes the proxy variables in `/etc/profile.d` for that
+   reason. To do: reproduce; until then the skill says not to count on
+   `/etc/environment` for `ateam-vm-exec`.
+4. The start check that fails now and then was not seen (one stop and
+   start, 4 s apart).
+
 Put off until planify has verified the above:
 
 - **The start check that fails now and then** ("names resolve to ''",
