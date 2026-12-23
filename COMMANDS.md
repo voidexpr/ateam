@@ -751,7 +751,7 @@ ateam vm up planify --from planify-998869-planify --profile planify
 
 The VMs run on [Lima](https://lima-vm.io) (`limactl` 2.2 or newer, `brew install lima`), in a Lima home of ateam's own, `~/.ateam/lima`: apart from your own Lima and Colima VMs. `LIMA_HOME=~/.ateam/lima limactl ...` reaches them directly. What ateam writes for a VM (its proxy's config and logs, its sandbox profile) is in `~/.ateam/state/vm/NAME/`.
 
-**`ateam vm up [NAME] [--all]`** returns once the VMs it means run. With no name it starts this folder's VMs that are stopped, each as its last launch left it: the same folders, the same hosts. For one VM it prints on stdout what reaches its Docker daemon from this machine: `DOCKER_HOST`, and for a confined VM `DOCKER_CONFIG`, a Docker client config that hands the VM's proxy to the containers and builds `docker` starts.
+**`ateam vm up [NAME] [--all]`** returns once the VMs it means run. With no name it starts this folder's VMs that are stopped, each as its last launch left it: the same folders, the same hosts. For one VM it prints on stdout what reaches its Docker daemon from this machine: `DOCKER_HOST`, and for a confined VM `DOCKER_CONFIG`, a Docker client config that hands the VM's proxy to the containers and builds `docker` starts. For a VM without Docker it prints neither, and says so on stderr.
 
 A VM by hand, outside any profile: `ateam vm up NAME` with `--image` or `--from` makes `NAME` as a clone when it does not exist. These two flags and `--mount` make one VM: they need a `NAME`, and refuse `--all`.
 

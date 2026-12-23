@@ -586,7 +586,7 @@ func (v *launchVM) up(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	sayNoRelay(run)
+	sayNetwork(run)
 	if inst.Running() {
 		// Its keeper runs already, and sees the lease.
 		return nil

@@ -543,7 +543,7 @@ func (e *egress) resolve(ctx context.Context, host string, port int) ([]netip.Ad
 	}
 	var ok []netip.Addr
 	for _, a := range addrs {
-		if e.addrOK(a, port) && !(named && !e.namesToInternal && e.own.internal(a)) {
+		if e.addrOK(a, port) && !(named && e.nameToInternal(a)) {
 			ok = append(ok, a)
 		}
 	}
@@ -552,6 +552,10 @@ func (e *egress) resolve(ctx context.Context, host string, port int) ([]netip.Ad
 	}
 	return ok, nil
 }
+
+// nameToInternal reports whether a, an address a name resolved to, is an internal one, where no
+// name is carried: directly (resolve) or through the company proxy (floorUpstream).
+func (e *egress) nameToInternal(a netip.Addr) bool { return !e.namesToInternal && e.own.internal(a) }
 
 // addrOK is the floor's check of a, an address to dial on port: no deny names it, and it's
 // neither internal nor this machine's own, or a rule names it (or the VM is open). The child

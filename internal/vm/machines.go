@@ -81,6 +81,9 @@ type Running struct {
 	// lacks the programs of transparent mode): its tools are told the
 	// proxy with its password, which a browser drops.
 	NoRelay bool
+	// OtherUpstream: the VM ran already, and its proxy was started with
+	// another upstream than Machines.Upstream, which it keeps.
+	OtherUpstream bool
 	// DockerHost reaches the VM's Docker daemon from this machine.
 	DockerHost string
 	// DockerConfig is a Docker client config folder that gives the
@@ -145,6 +148,20 @@ func (m *Machines) stopProxy(name string) {
 	if pid, err := ReadPID(filepath.Join(m.Dir(name), "proxy.pid")); err == nil {
 		StopProxy(pid)
 	}
+	m.forgetUpstream(name)
+}
+
+// forgetUpstream takes the upstream out of the config of a VM's proxy that
+// has ended: its URL may hold a company's password, and each start writes
+// the one of its own environment.
+func (m *Machines) forgetUpstream(name string) {
+	path := filepath.Join(m.Dir(name), "proxy.json")
+	cfg, err := proxy.ReadConfig(path)
+	if err != nil || cfg.Upstream == nil {
+		return
+	}
+	cfg.Upstream = nil
+	_ = WritePrivate(path, cfg.Encode())
 }
 
 // Up returns the VM of spec running, cloned when it does not exist and
@@ -177,7 +194,8 @@ func (m *Machines) Up(ctx context.Context, spec RunSpec) (Running, error) {
 	}
 	run.Confined, run.DockerConfig = true, m.DockerConfig(inst.Name)
 	if inst.Running() {
-		return run, m.reuse(inst, spec)
+		run.OtherUpstream, err = m.reuse(inst, spec)
+		return run, err
 	}
 	relay, err := m.startConfined(ctx, inst, spec)
 	if err != nil {
@@ -224,27 +242,37 @@ func (m *Machines) startedByUs(name string) bool {
 
 // reuse checks a running VM is the one ateam started confined, with its
 // proxy alive, and gives it the hosts of spec when it names some: the
-// proxy reads its policy file again by itself.
-func (m *Machines) reuse(inst Instance, spec RunSpec) error {
+// proxy reads its policy file again by itself. Its upstream it reads at its
+// start alone: the config keeps that one, and otherUpstream says it is not
+// m.Upstream.
+func (m *Machines) reuse(inst Instance, spec RunSpec) (otherUpstream bool, err error) {
 	dir := m.Dir(inst.Name)
 	if !m.startedByUs(inst.Name) {
-		return fmt.Errorf("the VM %s runs, and not as ateam started it: its network is not confined. Stop it (ateam vm stop %s) and start it again, or use --open", inst.Name, inst.Name)
+		return false, fmt.Errorf("the VM %s runs, and not as ateam started it: its network is not confined. Stop it (ateam vm stop %s) and start it again, or use --open", inst.Name, inst.Name)
 	}
 	cfg, err := proxy.ReadConfig(filepath.Join(dir, "proxy.json"))
 	if err != nil {
-		return fmt.Errorf("the proxy of the VM %s: %w", inst.Name, err)
+		return false, fmt.Errorf("the proxy of the VM %s: %w", inst.Name, err)
 	}
 	if pid, _ := ReadPID(filepath.Join(dir, "proxy.pid")); !daemon.Alive(pid) {
-		return fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
+		return false, fmt.Errorf("the proxy of the VM %s no longer runs: the VM has no network. ateam vm stop %s, then start it again", inst.Name, inst.Name)
 	}
 	if had := m.Ports(inst.Name); spec.SetPorts && !SamePorts(had, spec.Ports) {
-		return fmt.Errorf("the VM %s runs, and publishes other ports on this machine (%s) than asked (%s): ports are set at a start. ateam vm stop %s, then start it again", inst.Name, PortsText(had), PortsText(spec.Ports), inst.Name)
+		return false, fmt.Errorf("the VM %s runs, and publishes other ports on this machine (%s) than asked (%s): ports are set at a start. ateam vm stop %s, then start it again", inst.Name, PortsText(had), PortsText(spec.Ports), inst.Name)
 	}
+	otherUpstream = !sameUpstream(cfg.Upstream, m.Upstream)
 	if !spec.SetHosts {
-		return nil
+		return otherUpstream, nil
 	}
-	_, err = WriteProxy(ProxySpec{Name: inst.Name, Dir: dir, Listen: cfg.Listen, Allow: spec.Allow, Deny: spec.Deny, Lifeline: cfg.Lifeline, Upstream: m.Upstream})
-	return err
+	_, err = WriteProxy(ProxySpec{Name: inst.Name, Dir: dir, Listen: cfg.Listen, Allow: spec.Allow, Deny: spec.Deny, Lifeline: cfg.Lifeline, Upstream: cfg.Upstream})
+	return otherUpstream, err
+}
+
+func sameUpstream(a, b *proxy.Upstream) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // startConfined starts a stopped VM with its network held to a proxy
@@ -283,6 +311,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 
 	proxyPID, err := m.launchProxy(ctx, files.Config, filepath.Join(LogDir(dir), "proxy.log"), listen)
 	if err != nil {
+		m.forgetUpstream(name)
 		return false, err
 	}
 	if err := WritePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
@@ -292,6 +321,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		// Whatever went wrong, no VM is left running half confined.
 		_ = m.Driver.Stop(context.WithoutCancel(ctx), name)
 		_ = daemon.Signal(proxyPID, 15)
+		m.forgetUpstream(name)
 		return false, err
 	}
 	hold := Hold{Listen: listen, URL: files.URL, StateDir: dir, Build: spec.Build, Ports: ports}
@@ -571,6 +601,19 @@ echo has-docker`
 	return nil
 }
 
+// HasDocker reports whether a running VM has a Docker. The VM is asked: on
+// this machine the socket is there for a VM without Docker too, as its
+// driver forwards it whatever the VM holds, and it is not there yet right
+// after an open start.
+func (m *Machines) HasDocker(ctx context.Context, name string) (bool, error) {
+	out, err := m.Driver.Exec(ctx, name, nil, "sh", "-c",
+		"if [ -S /var/run/docker.sock ] || command -v dockerd >/dev/null 2>&1; then echo has-docker; fi")
+	if err != nil {
+		return false, fmt.Errorf("asking the VM %s for its Docker: %w", name, err)
+	}
+	return strings.Contains(string(out), "has-docker"), nil
+}
+
 // waitDockerAnswers waits for a Docker daemon to answer a ping on its
 // socket.
 func waitDockerAnswers(ctx context.Context, socket string) error {
@@ -687,7 +730,7 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 		// (2026-12-21, 2026-12-22).
 		`i=0; while :; do a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
 			`[ "$a" = `+proxy.SentinelAddr+` ] && break; i=$((i+1)); `+
-			`[ "$i" -ge 10 ] && { echo "names resolve to '$a' (asked $i times in $i s; resolver: $(resolvectl dns 2>/dev/null | tr '\n' ' '))"; exit 0; }; sleep 1; done; `+
+			`[ "$i" -ge 10 ] && { echo "names resolve to '$a' (asked $i times, a second apart; resolver: $(resolvectl dns 2>/dev/null | tr '\n' ' '))"; exit 0; }; sleep 1; done; `+
 			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))
