@@ -711,8 +711,8 @@ Follow-ups from it:
 4. The start check that fails now and then was not seen (one stop and
    start, 4 s apart).
 
-Follow-up 1 is done (2026-12-22): `ateam vm up` prints the Docker
-variables only when the VM's Docker socket is there on this machine.
+Follow-up 1 was done wrongly on 2026-12-22 (the socket file is there for
+a VM without Docker too) and rightly on 2026-12-23: the VM is asked (1.8).
 
 From the review of the two days' commits (2026-12-22; fixed then: ports
 compared as sets, an unusable profile gives a VM no hosts). Left, each a
@@ -777,6 +777,57 @@ and not by the owner on another machine.
 - Not there yet: Docker in the VM (`make test-docker`), and Lima in the VM
   for `make test-vm` on Linux (the Mac's chip has nested virtualization;
   not tried).
+
+#### 1.8 The second review (2026-12-23), of what followed the first
+
+Fixed by it (0684dcd):
+
+- `ateam vm up` printed the Docker variables when the socket file was
+  there on this machine. Lima makes that file for a VM without Docker too
+  (the dev VM has it). The VM itself is asked now (`HasDocker`).
+- Behind a proxy, an allowed name that resolved to a local address was
+  sent upstream when the list also held that address. Refused now, as
+  without a proxy.
+- A running VM that is used again kept its proxy while its config file was
+  given another upstream: the file keeps the one in use, and a launch
+  with other proxy variables says so.
+- The upstream's URL, which may hold a company's password, is taken out
+  of the proxy's config when a VM stops and after a failed start; a
+  sandboxed command's config is deleted once its proxy has started.
+
+Left, each a decision of the owner's:
+
+1. **A VM outlives the shell that started it.** Started with a session's
+   or a VPN's `HTTPS_PROXY`, it loses its network when that proxy goes; a
+   later launch only warns. Options: keep it; start the VM's proxy again
+   when the variables change; the upstream for VMs only where the
+   configuration asks.
+2. **A VM's proxy config holds the upstream's URL while the VM runs**
+   (mode 600, in `~/.ateam`, closed to sandboxes). Options: accept; or
+   `ateam secret` with the proxy's own `Upstream.Secret`.
+3. **The warning for a proxy of a kind that cannot be used** (`socks5://`,
+   `https://`) is printed by every command that looks at VMs, whether it
+   starts a proxy or not.
+4. Old config files of launches that were killed are left in
+   `~/.ateam/state/proxy/` until the pruning (30 folders kept).
+
+Seen by the simplify pass that followed (508bbf2), by reading, not
+reproduced, not fixed; both in `startConfined`:
+
+- When writing the ports record or the proxy's pid file fails, the
+  upstream's URL is left in the proxy's config until the next stop or
+  start. One cleanup on every failed exit would cover it.
+- When writing the pid file fails, the proxy just started is not ended
+  (its lifeline may end it: not checked).
+
+Checked by it and found sound: no way for a sandboxed command to reach
+what its list does not hold; the variables are those of ateam's own
+environment, never the sandboxed caller's; the upstream's password is in
+no log or error; localhost never goes upstream; only the exact address
+`198.18.0.1` is taken as "no answer", and only with an upstream.
+
+Not checked by it: a command with no `domains` gets no proxy of ateam's,
+and may inherit the proxy variables of ateam's environment as they are.
 
 ### Phase 2: day-to-day use
 
