@@ -214,12 +214,7 @@ func TestMountsOfALinkedFolder(t *testing.T) {
 	if got := typedDir(filepath.Join(root, "other")); got != "" {
 		t.Errorf("typedDir of a folder that is not above: %q", got)
 	}
-	mounts := withTypedPaths([]vm.Mount{{Path: real, Writable: true}, {Path: filepath.Join(real, "sub")}, {Path: "/opt/data"}}, real, typed)
-	want := []vm.Mount{{Path: real, Writable: true}, {Path: filepath.Join(real, "sub")}, {Path: "/opt/data"},
-		{Path: typed, Writable: true}, {Path: filepath.Join(typed, "sub")}}
-	if !slices.Equal(mounts, want) {
-		t.Errorf("mounts: %+v", mounts)
-	}
+	mounts := []vm.Mount{{Path: real, Writable: true}}
 	t.Chdir(real)
 	if got := typedDir(real); got != "" {
 		t.Errorf("typedDir from the resolved path: %q", got)

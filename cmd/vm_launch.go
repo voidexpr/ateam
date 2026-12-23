@@ -52,9 +52,14 @@ type launchVM struct {
 	// os is the system; "" for this one.
 	os string
 
+	// typed is the path the working folder was reached by when it is not
+	// workDir itself (a link above it); "" otherwise.
+	typed string
+
 	mu       sync.Mutex
 	unseen   sync.Once
 	shadowed sync.Once
+	linked   sync.Once
 }
 
 // vmUpCommand is what a sandboxed command types to have the VM of its
@@ -155,7 +160,7 @@ func planLaunchVM(cfg *runtime.Config, prof *runtime.ProfileConfig, workDir stri
 		}
 		v.mounts = append(v.mounts, mount)
 	}
-	v.mounts = withTypedPaths(v.mounts, workDir, typedDir(workDir))
+	v.typed = typedDir(workDir)
 	if v.ports, err = vmPorts(def.Ports); err != nil {
 		return fail(err)
 	}
@@ -208,24 +213,36 @@ func typedDir(dir string) string {
 	return typed
 }
 
-// withTypedPaths adds, for each mount in the working folder, the same
-// folder under the path the working folder was typed with (typedDir):
-// a VM sees a folder at the path it is mounted by, and both name it.
-func withTypedPaths(mounts []vm.Mount, workDir, typed string) []vm.Mount {
-	if typed == "" {
-		return mounts
+// linkTypedScript makes, in a VM, the path its first argument a link to
+// its second. A link or a mount that is there is left (a VM made before
+// had the folder mounted there). A plain folder of the VM's own disk is
+// in the way: Docker made it for a `-v "$PWD":...` from when the folder
+// was not mounted. It is moved aside, never removed, and named.
+const linkTypedScript = `[ -L "$1" ] && exit 0
+mountpoint -q "$1" && exit 0
+if [ -e "$1" ]; then aside="$1.before-ateam-$$"; mv "$1" "$aside" && echo "$aside" || exit 1; fi
+mkdir -p "$(dirname "$1")" && ln -s "$2" "$1"`
+
+// linkTyped gives the VM the working folder under the path it was typed
+// with too, when that is a link on this machine: a VM sees a folder at
+// the path it is mounted by, the resolved one, and `docker run -v
+// "$PWD":...` names the typed one. A link in the VM, not a second mount:
+// it needs no restart, so a launch from either path uses the VM as the
+// other left it.
+func (v *launchVM) linkTyped(ctx context.Context) {
+	if v.typed == "" || !v.seesWorkDir() {
+		return
 	}
-	for _, m := range slices.Clone(mounts) {
-		if !pathInside(m.Path, workDir) {
-			continue
+	v.linked.Do(func() {
+		out, err := v.machines.Driver.Exec(ctx, v.name, nil, "sudo", "sh", "-c", linkTypedScript, "sh", v.typed, v.workDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ateam: VM %s: the working folder is not linked under %s in it (%v): there it is at %s only\n", v.name, v.typed, err, v.workDir)
+			return
 		}
-		rel, _ := filepath.Rel(workDir, m.Path)
-		also := vm.Mount{Path: filepath.Join(typed, rel), Writable: m.Writable}
-		if !slices.Contains(mounts, also) {
-			mounts = append(mounts, also)
+		if aside := strings.TrimSpace(string(out)); aside != "" {
+			fmt.Fprintf(os.Stderr, "ateam: VM %s: its own disk held a folder at %s, where the working folder is linked now (made by a `docker run -v` before the folder was mounted, or by hand). It is kept, as %s\n", v.name, v.typed, aside)
 		}
-	}
-	return mounts
+	})
 }
 
 // seesWorkDir reports whether the VM mounts the folder the launch works
@@ -496,9 +513,9 @@ func (v *launchVM) syncMounts(ctx context.Context) (stopped bool, err error) {
 	if err != nil || string(had) == v.mountsText() {
 		return false, nil
 	}
-	// A launch started from a link to the folder gave the VM the folder
-	// under that path too (withTypedPaths). It is the same folder: a
-	// launch started from another path keeps it, and restarts nothing.
+	// A VM made before 2026-12-23 by a launch started from a link to the
+	// folder has the folder mounted under that path too. It is the same
+	// folder: it is kept, and nothing is restarted for it.
 	for line := range strings.Lines(string(had)) {
 		m, err := vm.ParseMount(strings.TrimSpace(line))
 		if err != nil || slices.Contains(v.mounts, m) {
@@ -587,6 +604,7 @@ func (v *launchVM) up(ctx context.Context) error {
 		return err
 	}
 	sayNetwork(run)
+	v.linkTyped(ctx)
 	if inst.Running() {
 		// Its keeper runs already, and sees the lease.
 		return nil

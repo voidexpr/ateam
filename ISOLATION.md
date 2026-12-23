@@ -476,7 +476,7 @@ A profile's VM ([`ateam vm`](COMMANDS.md#ateam-vm)) sees **nothing of this machi
   }
   ```
 - A launch whose VM gives Docker and does not see the working folder says so in one line: `docker run -v "$PWD":...` gets an empty folder there, made by Docker on the VM's own disk, with no error.
-- A working folder reached through a link (`~/projects` to `~/SyncDatabox/projects`) is mounted under both paths, the one typed and the one it resolves to: `$PWD` in a shell is the first, `pwd -P` and git give the second.
+- A working folder reached through a link (`~/projects` to `~/SyncDatabox/projects`) is mounted at the path it resolves to, and the VM has a link to it at the path typed: `$PWD` in a shell is the typed one, `pwd -P` and git give the other.
 - The configuration is where this is read and decided: a folder is in a VM only because a line of a `vm` block says so. `ateam shell --dry-run ...` shows the mounts on the `vm` line.
 - **A VM reaches only the hosts written for it**: the `domains` of its `vm` block and those of the profile's block for it. The profile's own `domains` are the command's, not the VM's. The rule is on this machine: root in the VM cannot change it.
 - **A tool in the VM is told a proxy with no password**: `http://127.0.0.1:61078`, a relay on the VM's own loopback that adds the VM's password and hands the connection to the VM's proxy ([`ateam vm`](COMMANDS.md#ateam-vm)). Only what runs in the VM reaches it: not a container on a bridge, not this machine (the port cannot be published). The password stays on the proxy's port on this machine, where it keeps other local processes off the VM's list. It is no secret inside the VM, and never was: root there reads it in the relay's files.

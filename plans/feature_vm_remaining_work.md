@@ -826,6 +826,14 @@ ended); the relay's port is refused when the configuration is read
 (`runtime.VMRelayPort`); the remount reads the fstab through `findmnt`,
 which decodes a path with a space (checked in the Linux VM).
 
+Changed on 2026-12-23 (owner: "resolve the links and make it always
+work"): a working folder reached through a link is no longer mounted a
+second time under the typed path. It is mounted where it really is, and
+ateam makes a link at the typed path inside the VM (`linkTyped`). A link
+needs no restart, so a launch by either path uses the VM as the other
+left it: the refusal the first review found is gone. A plain folder left
+at the typed path on the VM's disk is moved aside and named.
+
 Checked by it and found sound: no way for a sandboxed command to reach
 what its list does not hold; the variables are those of ateam's own
 environment, never the sandboxed caller's; the upstream's password is in

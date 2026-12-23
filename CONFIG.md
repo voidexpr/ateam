@@ -757,7 +757,7 @@ Both have `domains = ["auth.docker.io"]`, which `docker build` asks for the toke
 
 - The five lists add up across `use`, on top of the definition's.
 - A VM reaches the hosts written for it: the definition's, those of the profile's block, and those of the profiles named in `domain_profiles`. It reaches the profile's own `domains` only when `current` is named, as the built-in `docker` does.
-- A VM sees the folders written for it and no other. `capability/docker-no-mounts` mounts nothing, `capability/docker-project` the working folder; a profile of your own adds others. A working folder reached through a link is mounted under both its paths, the one typed and the one it resolves to. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
+- A VM sees the folders written for it and no other. `capability/docker-no-mounts` mounts nothing, `capability/docker-project` the working folder; a profile of your own adds others. A working folder reached through a link is mounted at the path it resolves to, and the VM has a link to it at the path typed: both name it there, and a launch from either path uses the VM as it is. What is mounted is open to the VM whole: see [ISOLATION.md → What a VM sees of this machine](ISOLATION.md#what-a-vm-sees-of-this-machine).
 - A launch gets one VM for now: a profile with two `vm` blocks is refused.
 - A block that names no `vm` definition is refused.
 

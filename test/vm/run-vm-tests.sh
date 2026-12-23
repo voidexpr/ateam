@@ -252,9 +252,9 @@ case "$out" in *"its mounts change"*) pass "the mounts of the VM that exists wer
 case "$out" in *"typed: seen through the link"*) pass "a container sees the folder by the path typed (\$PWD)" ;; *) fail "the folder by the path typed" "$out" ;; esac
 case "$out" in *"resolved: seen through the link"*) pass "a container sees the folder by the resolved path" ;; *) fail "the folder by the resolved path" "$out" ;; esac
 case "$out" in *"vm-exec in $BASE/"*"linked: seen through the link"*) pass "ateam-vm-exec starts in the folder" ;; *) fail "ateam-vm-exec in the linked folder" "$out" ;; esac
-case "$out" in *"its own disk holds files at $BASE/link/linked"*) pass "what Docker left on the VM's disk under the mount is reported" ;; *) fail "the folder left on the VM's disk was not reported" "$out" ;; esac
+case "$out" in *"its own disk held a folder at $BASE/link/linked"*"It is kept, as"*) pass "what Docker left on the VM's disk at the typed path is moved aside and named" ;; *) fail "the folder left on the VM's disk was not reported" "$out" ;; esac
 out=$("$ATEAM" env 2>&1)
-case "$out" in *"VM $VM2: mounted: "*"$BASE/link/linked:w"*"$BASE/real/linked:w"*) pass "ateam env lists the VM's mounts" ;; *) fail "ateam env and the VM's mounts" "$(echo "$out" | grep -i vm)" ;; esac
+case "$out" in *"VM $VM2: mounted: "*"$BASE/link/linked"*) fail "the folder is mounted twice" "$(echo "$out" | grep -i vm)" ;; *"VM $VM2: mounted: "*"$BASE/real/linked:w"*) pass "ateam env lists the VM's mounts" ;; *) fail "ateam env and the VM's mounts" "$(echo "$out" | grep -i vm)" ;; esac
 cd "$WORK" || exit 2
 
 echo "===== 10. ports of the VM on this machine's 127.0.0.1 (47811 to 47816 here)"
