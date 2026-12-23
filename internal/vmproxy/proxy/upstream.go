@@ -400,10 +400,11 @@ var errUnresolved = errors.New("this machine can't resolve it, and only ** allow
 // floorUpstream is the floor for a host sent upstream, which resolves it: an address is judged as
 // ever; a name by what the host's resolver answers, if it answers, refusing it when any answer is
 // internal, listed or not (resolve), or denied (the upstream may connect to any of them). A name
-// the host can't resolve (common behind a company proxy) goes upstream unjudged only when the policy names it, as itself
-// or under *.domain: one that only ** allows is refused (errUnresolved), so ** alone never sends
-// the company proxy a name it may resolve to its own network's hosts. With Config.UpstreamUnresolved
-// (a build whose VM reaches internal addresses anyway), any such name goes upstream.
+// the host can't resolve (common behind a company proxy) goes upstream unjudged only when the
+// policy names it, as itself or under *.domain: one that only ** allows is refused (errUnresolved),
+// so ** alone never sends the company proxy a name it may resolve to its own network's hosts. With
+// Config.UpstreamUnresolved (a build whose VM reaches internal addresses anyway), any such name
+// goes upstream.
 func (e *egress) floorUpstream(ctx context.Context, host string, port int) error {
 	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		_, err := e.resolve(ctx, host, port)
@@ -414,10 +415,8 @@ func (e *egress) floorUpstream(ctx context.Context, host string, port int) error
 	ips, err := e.lookupName(lctx, host)
 	// In a VM of ateam's every name gets the one address of transparent mode: no answer of this
 	// machine's about the name, which its proxy, the upstream, resolves.
-	if err == nil && len(ips) > 0 && !slices.ContainsFunc(ips, func(a netip.Addr) bool { return !IsSentinelAddr(a) }) {
-		err = errors.New("resolved to the address of transparent mode")
-	}
-	if err != nil {
+	transparent := len(ips) > 0 && !slices.ContainsFunc(ips, func(a netip.Addr) bool { return !IsSentinelAddr(a) })
+	if err != nil || transparent {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

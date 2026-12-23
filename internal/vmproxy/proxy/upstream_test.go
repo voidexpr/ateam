@@ -39,6 +39,25 @@ type fakeUpstream struct {
 	seen   []string // "METHOD request-URI auth"
 }
 
+// closingServer is the address of a server that closes each connection it accepts: what a fake
+// upstream opens a tunnel to when only the tunnel's answer counts.
+func closingServer(t *testing.T) string {
+	t.Helper()
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	return l.Addr().String()
+}
+
 func newFakeUpstream(t *testing.T, target string, status int) *fakeUpstream {
 	t.Helper()
 	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -386,19 +405,7 @@ func TestUpstreamTunnel(t *testing.T) {
 // never resolve.)
 func TestUpstreamUnresolved(t *testing.T) {
 	t.Parallel()
-	echo, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	must(t, err)
-	t.Cleanup(func() { _ = echo.Close() })
-	go func() {
-		for {
-			c, err := echo.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
-	f := newFakeUpstream(t, echo.Addr().String(), http.StatusOK)
+	f := newFakeUpstream(t, closingServer(t), http.StatusOK)
 	s := testServer(t, Config{}, "**\nnamed.test\n*.wild.test\n!denied.wild.test\n")
 	useUpstream(t, s, f, "")
 	out := logs(s)
@@ -863,19 +870,7 @@ func checkNoProxyHit(t *testing.T, e string, h Host, port int) {
 // does not resolve does, and is refused when only ** allows it.
 func TestUpstreamNameAnsweredByTransparentMode(t *testing.T) {
 	t.Parallel()
-	far, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	must(t, err)
-	t.Cleanup(func() { _ = far.Close() })
-	go func() {
-		for {
-			c, err := far.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
-	f := newFakeUpstream(t, far.Addr().String(), http.StatusOK)
+	f := newFakeUpstream(t, closingServer(t), http.StatusOK)
 	s := testServer(t, Config{}, "allowed.test\n**:5432\n")
 	useUpstream(t, s, f, "")
 	s.egress.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
