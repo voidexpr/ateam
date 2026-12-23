@@ -731,11 +731,7 @@ func TestAttendedLaunch(t *testing.T) {
 	launchFixture(t)
 	// The agent's program is looked up on the PATH: a stand-in, for a
 	// machine that has no claude.
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	programOnPath(t, "claude")
 	home, layer := os.Getenv("HOME"), os.Getenv(runtime.HomeEnv)
 	if err := os.MkdirAll(layer, 0o755); err != nil {
 		t.Fatal(err)

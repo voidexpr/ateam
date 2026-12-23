@@ -728,9 +728,9 @@ func (m *Machines) selfCheck(ctx context.Context, name string, transparent bool)
 		// Asked again for a while: right after a start that follows a stop
 		// closely, the VM's resolver was seen to answer nothing at first
 		// (2026-12-21, 2026-12-22).
-		`i=0; while :; do a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
-			`[ "$a" = `+proxy.SentinelAddr+` ] && break; i=$((i+1)); `+
-			`[ "$i" -ge 10 ] && { echo "names resolve to '$a' (asked $i times, a second apart; resolver: $(resolvectl dns 2>/dev/null | tr '\n' ' '))"; exit 0; }; sleep 1; done; `+
+		`i=1; until a=$(getent ahostsv4 `+transparentCheckName+` | awk 'NR==1 {print $1}'); `+
+			`[ "$a" = `+proxy.SentinelAddr+` ] || [ "$i" -ge 10 ]; do sleep 1; i=$((i+1)); done; `+
+			`[ "$a" = `+proxy.SentinelAddr+` ] || { echo "names resolve to '$a' (asked $i times, a second apart; resolver: $(resolvectl dns 2>/dev/null | tr '\n' ' '))"; exit 0; }; `+
 			`curl -s -m 8 --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: `+SelfCheckHost+`' http://`+proxy.SentinelAddr+`/`)
 	if err != nil || strings.TrimSpace(string(code)) != "403" {
 		return fmt.Errorf("in the VM %s a tool that is told no proxy does not reach the proxy (got %q; want names to resolve to %s and a 403 for a host on no list): %w. It was stopped", name, strings.TrimSpace(string(code)), proxy.SentinelAddr, errors.Join(err))

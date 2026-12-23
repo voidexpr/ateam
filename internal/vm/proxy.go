@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -70,9 +71,7 @@ func EnvUpstream(getenv func(string) string) (up *proxy.Upstream, skipped []stri
 	if u.HTTPS == "" && u.HTTP == "" {
 		return nil, skipped
 	}
-	if u.NoProxy = getenv("NO_PROXY"); u.NoProxy == "" {
-		u.NoProxy = getenv("no_proxy")
-	}
+	u.NoProxy = cmp.Or(getenv("NO_PROXY"), getenv("no_proxy"))
 	return &u, skipped
 }
 
