@@ -257,6 +257,10 @@ var vmNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?$`)
 // vmImageRE is a clone_image: the name of a VM of the driver.
 var vmImageRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
+// VMRelayPort is the port of a VM that is never published: its relay's
+// (vm.RelayPort, the same number: a test of cmd holds them together).
+const VMRelayPort = 61078
+
 // ParseVMPort reads a port of a VM to reach from this machine's
 // localhost: "PORT", the same on both sides, "HOST_PORT:GUEST_PORT", or
 // "0:GUEST_PORT" for a port of this machine left to ateam (host is 0
@@ -276,6 +280,9 @@ func ParseVMPort(entry string) (host, guest int, err error) {
 	}
 	if guest, err = number(guestText); err != nil {
 		return 0, 0, err
+	}
+	if guest == VMRelayPort {
+		return 0, 0, fmt.Errorf("port %q: %d is the port of a VM's relay, a proxy that asks no password: it is not published on this machine, where anything could then use the VM's hosts", entry, VMRelayPort)
 	}
 	if two && hostText == "0" {
 		return 0, guest, nil

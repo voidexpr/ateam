@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ateam/internal/runtime"
 	"github.com/ateam/internal/vm"
 )
 
@@ -150,5 +151,21 @@ func TestVMTargets(t *testing.T) {
 		if _, err := vmTargets(c.list, prefix, c.args, c.all); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+}
+
+// The configuration refuses the relay's port by a number of its own:
+// the two must be one.
+func TestRelayPortIsRefusedByTheConfiguration(t *testing.T) {
+	if runtime.VMRelayPort != vm.RelayPort {
+		t.Fatalf("runtime.VMRelayPort = %d, vm.RelayPort = %d", runtime.VMRelayPort, vm.RelayPort)
+	}
+	for _, entry := range []string{"61078", "8080:61078", "0:61078"} {
+		if _, _, err := runtime.ParseVMPort(entry); err == nil || !strings.Contains(err.Error(), "relay") {
+			t.Errorf("%s: %v", entry, err)
+		}
+	}
+	if _, _, err := runtime.ParseVMPort("61078:3000"); err != nil {
+		t.Errorf("the number on this machine's side is any port: %v", err)
 	}
 }

@@ -306,6 +306,7 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 	}
 	_ = os.Remove(m.startedFile(name))
 	if err := m.writePorts(name, ports); err != nil {
+		m.forgetUpstream(name)
 		return false, err
 	}
 
@@ -315,6 +316,9 @@ func (m *Machines) startConfined(ctx context.Context, inst Instance, spec RunSpe
 		return false, err
 	}
 	if err := WritePrivate(filepath.Join(dir, "proxy.pid"), []byte(strconv.Itoa(proxyPID)+"\n")); err != nil {
+		// No record of the proxy: nothing would end it later.
+		_ = daemon.Signal(proxyPID, 15)
+		m.forgetUpstream(name)
 		return false, err
 	}
 	fail := func(err error) (bool, error) {
@@ -549,10 +553,11 @@ func (m *Machines) setupRelay(ctx context.Context, name string) error {
 }
 
 // remountScript mounts writable the shared folders the VM's fstab says
-// writable and that are read-only now.
-const remountScript = `awk '$3=="virtiofs"||$3=="9p"{print $2" "$4}' /etc/fstab | while read -r mp opts; do
-  case ",$opts," in *,ro,*) continue ;; esac
-  case ",$(findmnt -no OPTIONS "$mp" 2>/dev/null)," in *,ro,*) mount -o remount,rw "$mp" || exit 1 ;; esac
+// writable and that are read-only now. findmnt reads the fstab: a path
+// with a space is written \040 there.
+const remountScript = `findmnt -s -n -t virtiofs,9p -o TARGET | while IFS= read -r mp; do
+  case ",$(findmnt -s -n -o OPTIONS -M "$mp")," in *,ro,*) continue ;; esac
+  case ",$(findmnt -n -o OPTIONS -M "$mp" 2>/dev/null)," in *,ro,*) mount -o remount,rw "$mp" || exit 1 ;; esac
 done`
 
 // remountWritable gives a VM's writable mounts their write access at its

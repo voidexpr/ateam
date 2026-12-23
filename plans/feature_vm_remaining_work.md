@@ -820,6 +820,12 @@ reproduced, not fixed; both in `startConfined`:
 - When writing the pid file fails, the proxy just started is not ended
   (its lifeline may end it: not checked).
 
+Fixed on 2026-12-23, from the two reviews and this pass: both failed
+exits of `startConfined` clean up (the upstream forgotten, the proxy
+ended); the relay's port is refused when the configuration is read
+(`runtime.VMRelayPort`); the remount reads the fstab through `findmnt`,
+which decodes a path with a space (checked in the Linux VM).
+
 Checked by it and found sound: no way for a sandboxed command to reach
 what its list does not hold; the variables are those of ateam's own
 environment, never the sandboxed caller's; the upstream's password is in
